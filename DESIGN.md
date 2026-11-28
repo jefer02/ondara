@@ -92,12 +92,33 @@ se aclaró a `#8E93AB` (5,7:1 sobre la superficie). El texto tinta sobre el bloq
 `component/Layout.kt` — `ScreenScaffold` (título grande que colapsa + velo de vidrio), `ChromeState`, `OndaraNavigation` (3 estilos), `OndaraSheet`, `GlassOverlaySheet`, `OndaraDialog`, `OndaraBackground`, `EmptyState`.
 `component/Immersive.kt` — `ImmersiveHeroScaffold`, `GlassIconButton`, `GlassPillButton`, `GlassCard`, `BottomFade`.
 `component/Effects.kt` — `PlayPauseButton` (morphing), `MeshGradientBackground` (AGSL), `Modifier.grain`, `Modifier.twoToneDither` (Bayer 4×4), `ThemeTransitionHost`.
-`icon/OndaraIcons.kt` — 55 iconos propios de trazo. `icon/HandDrawnIcons.kt` — set dibujado a mano + caritas de estado de ánimo.
+`component/ProgressiveBlur.kt` (v5) — `Modifier.progressiveBottomBlur` (RenderEffect con máscara en degradado, API 31+) y `ProgressiveBottomScrim` (velo del color dominante para temas mate y API < 31).
+`component/Snackbar.kt` (v5) — `OndaraSnackbarState`, `OndaraSnackbarHost`, `LocalSnackbar`: píldora de vidrio inferior, un mensaje a la vez, acción en color de acento, 4 s, región *live* educada.
+`icon/OndaraIcons.kt` — 57 iconos propios de trazo (v5: `Headphones`, `Speaker`). `icon/HandDrawnIcons.kt` — set dibujado a mano + caritas de estado de ánimo.
 `Showcase.kt` — catálogo vivo; base de los screenshot tests (`build/outputs/roborazzi/showcase_<tema>.png`).
 
 `:core:ui` añade los compuestos: `Artwork`, `SongRow`, `MusicCard`, `Shelf`, `MusicItemRow`,
 `ParallaxHeader`, `DetailScaffold`, `SongMenuSheet`, `PlaylistPickerSheet`, `PlayingBars`, y en v2
 `ImmersiveDetail`, `TopPickCard`, `MixCover`, `PlaylistCover`, `SourceBadge`, `Avatar`, `AvatarButton`, `Carousel`.
+En v5, `SwipeToQueue` + `LocalSongSwipe`: deslizar a la derecha descubre un panel del color de acento con el
+icono de la cola. Al pasar el 30 % del ancho hay háptica y el icono crece; al soltar, la fila vuelve con un spring.
+
+### Ecualizador (v5)
+- **Curva de respuesta** (`feature/settings/ResponseCurveView.kt`):
+  - Superficie `surface` con esquinas `large`, 200 dp de alto.
+  - Rejilla al 18 % de `onMuted`, con marcas de 50 Hz a 10 kHz y de ±12 dB.
+  - Trazo de acento de 2,5 dp con relleno en degradado vertical (32 % → 4 %) hasta la línea de 0 dB.
+  - Las curvas nuevas se interpolan durante 180 ms (`motion.reduced` → instantáneo).
+  - Los puntos paramétricos miden 6 dp y crecen a 9 dp, con un anillo `background` al seleccionarlos.
+  - Con el EQ apagado o en bypass, todo baja al 40 %.
+- **Pestañas Simple / Gráfico / Paramétrico**: control segmentado sobre `surface`; la activa usa `surfaceHigh`.
+- **Gráfico**: 10 deslizadores verticales dibujados a mano (pista de 4 dp, relleno de acento desde 0 dB y botón
+  de 8 dp), en pasos de 0,5 dB, con háptica al pasar por 0 y `setProgress` para lectores de pantalla.
+- **«Original»**: píldora en la barra superior. Mientras se mantiene presionada se ilumina en acento y se escucha
+  sin efectos.
+- **Encabezado**: interruptor general con estado («Activado» o «Desactivado») y tarjeta de la salida (icono
+  según el tipo, nombre, «Perfil: …») con el botón tonal AutoEQ.
+- **Textos**: ningún preset ni texto propio usa marcas de terceros.
 
 ## Estructura de navegación (v2)
 
