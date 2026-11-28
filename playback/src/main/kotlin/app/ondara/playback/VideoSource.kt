@@ -2,41 +2,68 @@
 package app.ondara.playback
 
 import app.ondara.core.domain.LyricsRepository
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.Canvas
 import app.ondara.core.model.CanvasSource
 import app.ondara.core.model.Song
 import app.ondara.source.canvas.*
+import app.ondara.source.resolver.ResolvedVideo
 import app.ondara.source.resolver.StreamResolver
 import app.ondara.source.resolver.VideoSearchHit
 import java.text.Normalizer
 import kotlin.math.abs
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Respaldo independiente del audio; busca el vídeo oficial antes de probar el ID de la canción. */
+/** Respaldo independiente del audio; busca el vídeo oficial mientras comprueba el ID de la canción. */
 class YouTubeCanvasProvider(
     private val resolver: StreamResolver,
     private val lyrics: LyricsRepository,
     private val allowed: () -> Boolean,
 ) : CanvasProvider {
-    /** O(r log r) candidatos; cálculo del clip O(n) líneas. */
+    override val timeoutMs = 6_000L
+
+    /** O(r log r) candidatos; O(n) líneas de letra local. Ambas rutas de vídeo arrancan juntas. */
     override suspend fun resolve(song: Song): CanvasResult? {
         if (!allowed()) return null
-        val hits = resolver.searchVideos("${song.title} ${song.artistLine}")
-            .filter { canvasArtistMatches(song, it.author) }
-            .map { it to VideoSearchScore.score(song, it) }.filter { it.second > 0 }.sortedByDescending { it.second }
-        val ids = (hits.map { it.first.videoId } + song.id).distinct()
-        for (id in ids) {
-            val video = resolver.resolveVideo(id)?.takeIf { it.hasVideo && !it.isArtTrack && it.durationSec > 0 } ?: continue
-            if (id == song.id && !canvasArtistMatches(song, video.author.orEmpty())) continue
-            if (video.author?.let { canvasArtistMatches(song, it) } == false) continue
-            val stream = video.videoOnly ?: video.muxed ?: continue
-            val words = canvasAttempt { lyrics.lyrics(song) }
-            val clip = canvasClip(video.durationSec * 1000L, words)
-            return CanvasResult(
-                Canvas(song.id, stream.url, CanvasSource.YOUTUBE_CLIP, clip.first, clip.second, stream.width, stream.height),
-                song.artistLine, video.expiresAtMs,
-            )
+        val event = PerfLog.event(song.id)
+        val start = PerfLog.now()
+        val video = findVideo(song)
+        PerfLog.record(song.id, "resolucion_video", event, PerfLog.now() - start)
+        video ?: return null
+        val stream = video.videoOnly ?: video.muxed ?: return null
+        val words = withTimeoutOrNull(300) { canvasAttempt { lyrics.cachedLyrics(song.id) } }
+        val clip = canvasClip(video.durationSec * 1000L, words)
+        return CanvasResult(
+            Canvas(song.id, stream.url, CanvasSource.YOUTUBE_CLIP, clip.first, clip.second, stream.width, stream.height),
+            song.artistLine, video.expiresAtMs,
+        )
+    }
+
+    private suspend fun findVideo(song: Song): ResolvedVideo? = coroutineScope {
+        val direct = async { resolveCandidate(song, song.id) }
+        val official = async {
+            resolver.searchVideos("${song.title} ${song.artistLine}")
+                .filter { it.videoId != song.id && canvasArtistMatches(song, it.author) }
+                .map { it to VideoSearchScore.score(song, it) }.filter { it.second > 0 }.sortedByDescending { it.second }
+                .distinctBy { it.first.videoId }.firstNotNullOfOrNull { resolveCandidate(song, it.first.videoId) }
         }
-        return null
+        try {
+            select {
+                official.onAwait { it ?: direct.await() }
+                direct.onAwait { it ?: official.await() }
+            }
+        } finally {
+            direct.cancel()
+            official.cancel()
+        }
+    }
+
+    private suspend fun resolveCandidate(song: Song, id: String): ResolvedVideo? = resolver.resolveVideo(id, song.id)?.takeIf { video ->
+        video.hasVideo && !video.isArtTrack && video.durationSec > 0 &&
+            (video.author?.let { canvasArtistMatches(song, it) } ?: (id != song.id))
     }
 }
 

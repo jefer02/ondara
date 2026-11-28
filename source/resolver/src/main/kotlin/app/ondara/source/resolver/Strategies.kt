@@ -1,6 +1,7 @@
 package app.ondara.source.resolver
 
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.MusicItem
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.network.array
 import app.ondara.core.network.double
@@ -15,11 +16,14 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -28,6 +32,7 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.VideoStream
@@ -41,14 +46,14 @@ private inline fun <T> resultOf(block: () -> T): Result<T> = try {
 }
 
 /**
- * Motor principal: NewPipeExtractor (descifra `signatureCipher` y el parámetro `n` ejecutando
- * el JS del reproductor con Rhino). Es bloqueante, por eso corre en `Dispatchers.IO`.
+ * Motor de respaldo: NewPipeExtractor (descifra `signatureCipher` y el parámetro `n` ejecutando
+ * el JS del reproductor con Rhino). Sus cachés estáticas se acceden en un hilo dedicado.
  */
 class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
     override val name = "newpipe"
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = resultOf {
-        runInterruptible(Dispatchers.IO) {
+        extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
@@ -72,7 +77,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
      * Una extracción de red; la selección es O(f) con f formatos.
      */
     override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> = resultOf {
-        runInterruptible(Dispatchers.IO) {
+        extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
@@ -98,7 +103,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
 
     /** Búsqueda de vídeos en YouTube Music (filtro `music_videos`). Una llamada de red, O(r) con r resultados. */
     override suspend fun searchVideos(query: String): Result<List<VideoSearchHit>> = resultOf {
-        runInterruptible(Dispatchers.IO) {
+        extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS), "")
             extractor.fetchPage()
@@ -117,6 +122,44 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         bitrate = bitrate.coerceAtLeast(0),
         hasAudio = hasAudio,
     )
+
+    /**
+     * v0.27.1 guarda el JS, el timestamp y las funciones de firma y n en campos estáticos.
+     * El timestamp carga iframe_api y base.js; el id solo se usa si falla iframe_api.
+     */
+    suspend fun warmUp(): Result<Unit> = resultOf {
+        extract {
+            ensureInit()
+            try {
+                YoutubeJavaScriptPlayerManager.getSignatureTimestamp("5NV6Rdv1a3I")
+            } catch (error: Exception) {
+                // El extractor también memoriza errores de parseo. Permitir un intento real posterior.
+                YoutubeJavaScriptPlayerManager.clearAllCaches()
+                throw error
+            }
+        }
+    }
+
+    /** Serializa el acceso al HashMap estático del extractor. Cancelar abandona Rhino y cierra la red. */
+    private suspend fun <T> extract(block: () -> T): T = suspendCancellableCoroutine { continuation ->
+        val call = AtomicReference<Call?>()
+        val task = FutureTask {
+            beforeRequest.set { request ->
+                call.set(request)
+                if (!continuation.isActive) throw CancellationException()
+            }
+            try {
+                continuation.resumeWith(runCatching(block))
+            } finally {
+                beforeRequest.remove()
+            }
+        }
+        continuation.invokeOnCancellation {
+            task.cancel(true)
+            call.get()?.cancel()
+        }
+        worker.execute(task)
+    }
 
     private fun ensureInit() {
         if (initialized) return
@@ -137,7 +180,9 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
                 builder.removeHeader(name)
                 values.forEach { builder.addHeader(name, it) }
             }
-            client.newCall(builder.build()).execute().use { response ->
+            val call = client.newCall(builder.build())
+            beforeRequest.get()?.invoke(call)
+            call.execute().use { response ->
                 if (response.code == 429) throw ReCaptchaException("reCaptcha", request.url())
                 return Response(
                     response.code, response.message, response.headers.toMultimap(),
@@ -148,21 +193,31 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     }
 
     private companion object {
+        val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "Ondara-NewPipe").apply { isDaemon = true } }
+        val beforeRequest = ThreadLocal<(Call) -> Unit>()
+
         @Volatile var initialized = false
         val VIDEO_ID = Regex("""(?:[?&]v=|youtu\.be/)([\w-]{11})""")
     }
 }
 
 /**
- * Respaldo: endpoint `player` de InnerTube rotando identidades de cliente (ANDROID → IOS → ANDROID_VR).
+ * Endpoint `player` de InnerTube con rotación IOS → ANDROID.
  * Estos clientes devuelven URLs directas (sin cifrado de firma) y además la loudness de la pista.
  * O(c) peticiones en el peor caso con c clientes.
  */
 class InnerTubeClientStrategy(
     private val client: InnerTubeClient,
     private val rotation: List<YouTubeClient> = YouTubeClient.PLAYER_ROTATION,
-) : StreamStrategy, VideoStreamStrategy {
+) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
     override val name = "innertube"
+
+    /** Una petición al filtro de vídeos musicales; O(r) sobre los resultados. */
+    override suspend fun searchVideos(query: String): Result<List<VideoSearchHit>> = resultOf {
+        client.searchMusicVideos(query).items.filterIsInstance<MusicItem.SongItem>().map { (song) ->
+            VideoSearchHit(song.id, song.title, song.artistLine, song.durationSec)
+        }
+    }
 
     /** Igual que [resolve] pero para las pistas de vídeo: O(c) peticiones en el peor caso con c clientes. */
     override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> {

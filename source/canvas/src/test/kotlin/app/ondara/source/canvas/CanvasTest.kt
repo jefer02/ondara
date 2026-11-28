@@ -2,22 +2,28 @@ package app.ondara.source.canvas
 
 import app.ondara.core.model.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import java.io.File
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CanvasTest {
-    @TempDir lateinit var directory: File
+    private class Store : CanvasStore {
+        private val rows = mutableMapOf<String, CanvasEntry>()
+        override suspend fun get(key: String) = rows[key]
+        override suspend fun put(key: String, entry: CanvasEntry) { rows[key] = entry }
+        override suspend fun remove(key: String) { rows.remove(key) }
+    }
     private val song = Song("id", "Azul", listOf(ArtistRef(null, "Artista")), durationSec = 200)
     private fun result(source: CanvasSource = CanvasSource.APPLE_MUSIC, artist: String = "Artista") =
         CanvasResult(Canvas(song.id, "https://canvas", source), artist, 1_000_000)
 
     @Test
-    fun `cadena respeta orden primer acierto e identidad normalizada`() = runBlocking {
+    fun `cadena respeta orden primer acierto e identidad normalizada`() = runTest {
         val calls = mutableListOf<Int>()
         val expected = result(artist = "ÁRTISTA")
         val chain = CanvasChain(listOf(
@@ -28,31 +34,32 @@ class CanvasTest {
         ), now = { 0L })
         assertEquals(expected, chain.resolve(song))
         assertEquals(expected, chain.resolve(song))
-        assertEquals(listOf(1, 2, 3), calls)
+        assertEquals(listOf(1, 2, 3, 4), calls)
     }
 
     @Test
-    fun `todos nulos se cachean hasta TTL negativo`() = runBlocking {
+    fun `todos nulos se cachean hasta TTL negativo`() = runTest {
         var now = 0L
         var calls = 0
         val chain = CanvasChain(listOf(CanvasProvider { calls++; null }), now = { now })
         assertEquals(listOf(CanvasState.Loading(song.id), CanvasState.None(song.id)), chain.observeCanvas(song).toList())
         assertNull(chain.resolve(song))
         assertEquals(1, calls)
-        now = 300_001
+        now = 86_400_001
         assertNull(chain.resolve(song))
         assertEquals(2, calls)
     }
 
     @Test
-    fun `cache de disco evita red y caduca con la URL`() = runBlocking {
+    fun `cache de disco evita red y caduca con la URL`() = runTest {
         var now = 0L
         var calls = 0
-        val file = File(directory, "canvas.json")
+        val store = Store()
         val providers = listOf(CanvasProvider { calls++; result() })
-        CanvasChain(providers, file) { now }.resolve(song)
-        val restored = CanvasChain(providers, file) { now }
-        assertEquals(result(), restored.resolve(song))
+        CanvasChain(providers, store) { now }.resolve(song)
+        val restored = CanvasChain(providers, store) { now }
+        val alias = song.copy(id = "otro-id", title = "  ÁZUL!", artists = listOf(ArtistRef(null, "Ártista")))
+        assertEquals(result().canvas.copy(songId = alias.id), restored.resolve(alias)?.canvas)
         assertEquals(1, calls)
         now = 940_001
         assertNull(restored.resolve(song))
@@ -60,7 +67,46 @@ class CanvasTest {
     }
 
     @Test
-    fun `error delega pero cancelacion se propaga`() = runBlocking {
+    fun `negativo persiste tras recrear la cadena`() = runTest {
+        val store = Store()
+        var calls = 0
+        val providers = listOf(CanvasProvider { calls++; null })
+        assertNull(CanvasChain(providers, store) { 0 }.resolve(song))
+        assertNull(CanvasChain(providers, store) { 86_399_999 }.resolve(song.copy(id = "alias")))
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `canciones diferentes se resuelven a la vez y los alias comparten trabajo`() = runTest {
+        var calls = 0
+        val chain = CanvasChain(listOf(CanvasProvider {
+            calls++
+            delay(500)
+            result().copy(canvas = result().canvas.copy(songId = it.id))
+        }), now = { 0 })
+        val a = async { chain.resolve(song) }
+        val b = async { chain.resolve(song.copy(id = "b", title = "Rojo")) }
+        val alias = async { chain.resolve(song.copy(id = "alias")) }
+        assertEquals("id", a.await()?.canvas?.songId)
+        assertEquals("b", b.await()?.canvas?.songId)
+        assertEquals("alias", alias.await()?.canvas?.songId)
+        assertEquals(500L, testScheduler.currentTime)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `tidal espera el plazo de apple sin retrasar el arranque de los demas proveedores`() = runTest {
+        val chain = CanvasChain(listOf(
+            CanvasProvider { delay(2_000); result() },
+            CanvasProvider { delay(500); result(CanvasSource.TIDAL) },
+            CanvasProvider { delay(20); result(CanvasSource.YOUTUBE_CLIP) },
+        ), now = { 0 })
+        assertEquals(CanvasSource.TIDAL, chain.resolve(song)?.canvas?.source)
+        assertEquals(1_200L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `error delega pero cancelacion se propaga`() = runTest {
         val chain = CanvasChain(listOf(CanvasProvider { error("red") }, CanvasProvider { result() }), now = { 0L })
         assertEquals(result(), chain.resolve(song))
         val cancelled = CanvasChain(listOf(CanvasProvider { throw CancellationException() }))
@@ -70,7 +116,18 @@ class CanvasTest {
     }
 
     @Test
-    fun `politica distingue cache movil y wifi`() = runBlocking {
+    fun `un timeout no escribe un negativo de un dia`() = runTest {
+        var attempts = 0
+        val chain = CanvasChain(listOf(CanvasProvider {
+            if (++attempts == 1) delay(2_000)
+            result()
+        }), now = { 0 })
+        assertNull(chain.resolve(song))
+        assertEquals(result(), chain.resolve(song))
+    }
+
+    @Test
+    fun `politica distingue cache movil y wifi`() = runTest {
         val chain = CanvasChain(listOf(CanvasProvider { result(CanvasSource.YOUTUBE_CLIP) }), now = { 0L })
         assertNull(chain.resolve(song, youtubeAllowed = false))
         assertEquals(result(CanvasSource.YOUTUBE_CLIP), chain.resolve(song, youtubeAllowed = true))

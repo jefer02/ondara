@@ -22,12 +22,12 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import java.security.MessageDigest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.security.MessageDigest
 
 /** Identidad con la que nos presentamos a InnerTube. */
 data class YouTubeClient(
@@ -70,7 +70,7 @@ data class YouTubeClient(
         )
 
         /** Orden de rotación para el endpoint `player` (verificado: ANDROID e IOS devuelven URLs directas). */
-        val PLAYER_ROTATION = listOf(ANDROID, IOS, ANDROID_VR)
+        val PLAYER_ROTATION = listOf(IOS, ANDROID)
     }
 }
 
@@ -93,6 +93,12 @@ class InnerTubeClient(
         }
         return InnerTubeParser.search(json)
     }
+
+    /** Mismo filtro de vídeos musicales que usa NewPipe, sin inicializar su extractor. */
+    suspend fun searchMusicVideos(query: String): SearchPage = InnerTubeParser.search(call("search") {
+        put("query", query)
+        put("params", "Eg-KAQwIABABGAAgACgAMABqChAEEAUQAxAKEAk%3D")
+    })
 
     suspend fun searchContinuation(token: String): SearchPage =
         InnerTubeParser.searchContinuation(call("search", continuation = token) {})

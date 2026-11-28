@@ -13,18 +13,20 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasController
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.model.Canvas
 import app.ondara.core.model.CanvasSource
 import app.ondara.core.model.CanvasState
 import app.ondara.core.model.CanvasSurfaces
+import app.ondara.core.model.RepeatMode
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** Dos ranuras mudas, independientes de la posición y del estado de reproducción del audio. Confinadas a Main. */
 @OptIn(UnstableApi::class)
@@ -48,7 +50,7 @@ class CanvasControllerImpl @Inject constructor(
     private var session: CoroutineScope? = null
     private var load: Job? = null
     private var prefetch: Job? = null
-    private var prefetched: String? = null
+    private var prefetched = emptyList<String>()
     private var songId: String? = null
     private var policy: Pair<Boolean, Boolean>? = null
     private var pending: Int? = null
@@ -84,7 +86,7 @@ class CanvasControllerImpl @Inject constructor(
         load = null
         prefetch = null
         transition = null
-        prefetched = null
+        prefetched = emptyList()
         songId = null
         policy = null
         pending = null
@@ -109,12 +111,17 @@ class CanvasControllerImpl @Inject constructor(
         override fun onRenderedFirstFrame() {
             if (canvases[slot] == null || targets[slot] == null) return
             mutableSurfaces.update { it.copy(firstFrame = it.firstFrame + slot) }
-            if (pending == slot) activate(slot)
+            if (pending == slot) {
+                PerfLog.event(canvases[slot]?.songId)?.once("primer_frame_video")
+                activate(slot)
+            }
         }
         override fun onPlayerError(error: PlaybackException) {
             if (pending != slot && surfaces.value.active != slot) return
             // Una URL caducada no debe quedarse en caché: la próxima vez se resuelve de nuevo.
-            canvases[slot]?.songId?.let { id -> main.launch { repository.invalidate(id) } }
+            audio.state.value.current?.takeIf { it.id == canvases[slot]?.songId }?.let { song ->
+                main.launch { repository.invalidate(song) }
+            }
             unavailable()
         }
     }
@@ -134,8 +141,13 @@ class CanvasControllerImpl @Inject constructor(
             transition = null
             pending = null
             prefetch?.cancel()
-            prefetched = null
+            prefetched = emptyList()
             if (song == null || !settings.value.videoBackground) { unavailable(); return }
+            // La portada ya está debajo de las superficies. Ocultar el vídeo anterior desde la transición.
+            mutableState.value = CanvasState.Loading(song.id)
+            players.forEach { it?.stop() }
+            canvases.fill(null)
+            mutableSurfaces.update { it.copy(firstFrame = emptySet()) }
             load = scope.launch {
                 repository.observeCanvas(song).collect { result ->
                     when (result) {
@@ -149,17 +161,22 @@ class CanvasControllerImpl @Inject constructor(
         if (!environment.visible) {
             players.forEach { it?.pause() }
             prefetch?.cancel()
-            prefetched = null
+            prefetched = emptyList()
             return
         }
         players.forEachIndexed { slot, player ->
             player?.playWhenReady = canvases[slot] != null && (slot == surfaces.value.active || slot == pending || transition != null)
         }
-        val next = audio.state.value.let { it.queue.getOrNull(it.currentIndex + 1) }
-        if (settings.value.videoBackground && next != null && prefetched != next.id) {
+        val state = audio.state.value
+        val next = if (settings.value.videoBackground && state.current != null) {
+            upcomingIndices(state.currentIndex, state.queue.size, state.repeatMode == RepeatMode.ALL)
+                .map { state.queue[it] }.distinctBy { it.id }
+        } else emptyList()
+        val ids = next.map { it.id }
+        if (ids != prefetched) {
             prefetch?.cancel()
-            prefetched = next.id
-            prefetch = scope.launch { repository.prefetch(next) }
+            prefetched = ids
+            prefetch = scope.launch { next.forEach { song -> launch { repository.prefetch(song) } } }
         }
     }
 

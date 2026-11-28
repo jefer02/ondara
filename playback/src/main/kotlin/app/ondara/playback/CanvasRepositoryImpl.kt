@@ -3,18 +3,13 @@ package app.ondara.playback
 
 import android.content.Context
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasRepository
 import app.ondara.core.domain.LyricsRepository
@@ -29,17 +24,14 @@ import app.ondara.source.canvas.canvasAttempt
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 /** Caché exclusiva del canvas, separada de las descargas permanentes del usuario. */
 @OptIn(UnstableApi::class)
@@ -56,17 +48,18 @@ class CanvasMediaCache @Inject constructor(@ApplicationContext context: Context,
 @OptIn(UnstableApi::class)
 @Singleton
 class CanvasRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @ApplicationContext context: Context,
     http: HttpClient,
     resolver: StreamResolver,
     lyrics: LyricsRepository,
+    store: RoomCanvasStore,
     private val settings: SettingsCache,
     private val mediaCache: CanvasMediaCache,
 ) : CanvasRepository {
     private val environment = VideoEnvironment(context) {}
     private val chain = CanvasChain(
         listOf(AppleMusicCanvasProvider(http), TidalCanvasProvider(http), YouTubeCanvasProvider(resolver, lyrics, ::youtubeAllowed)),
-        File(context.filesDir, "canvas-urls.json"),
+        store,
     )
 
     private fun youtubeAllowed() = environment.allowed(settings.value.videoBackground, settings.value.videoWifiOnly)
@@ -79,8 +72,8 @@ class CanvasRepositoryImpl @Inject constructor(
         return chain.resolve(song, youtubeAllowed())?.canvas?.takeIf(::permitted)
     }
 
-    /** La próxima resolución de [songId] vuelve a la red. */
-    suspend fun invalidate(songId: String) = chain.invalidate(songId)
+    /** La próxima resolución de [song] vuelve a la red. */
+    suspend fun invalidate(song: Song) = chain.invalidate(song)
 
     override fun observeCanvas(song: Song) = flow<CanvasState> {
         if (!settings.value.videoBackground) {
@@ -94,42 +87,12 @@ class CanvasRepositoryImpl @Inject constructor(
         }
     }.flowOn(Dispatchers.IO)
 
-    /**
-     * Resuelve O(p) proveedores y prepara el recorte sin reproducir: Media3 busca sus primeros paquetes,
-     * incluyendo índices MP4 o segmentos HLS, en la misma caché. Memoria de búfer acotada por Media3.
-     */
+    /** Precarga el inicio del clip sin adquirir reproductores, superficies ni decodificadores. */
     override suspend fun prefetch(song: Song) {
-        val canvas = withContext(Dispatchers.IO) { resolve(song) } ?: return
-        canvasAttempt {
-            withContext(Dispatchers.Main.immediate) {
-                if (!permitted(canvas) || !environment.visible) return@withContext
-                val player = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(mediaCache.factory)).build()
-                try {
-                    player.volume = 0f
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
-                    awaitPrefetch(player, canvas)
-                } finally {
-                    player.release()
-                }
-            }
-        }
-    }
-
-    private suspend fun awaitPrefetch(player: ExoPlayer, canvas: Canvas) {
-        withTimeoutOrNull(12_000) {
-            suspendCancellableCoroutine<Unit> { continuation ->
-                player.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY && continuation.isActive) continuation.resume(Unit)
-                    }
-                    override fun onPlayerError(error: PlaybackException) {
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-                })
-                player.setMediaItem(canvas.mediaItem())
-                player.prepare()
-            }
+        withContext(Dispatchers.IO) {
+            if (!environment.visible) return@withContext
+            val canvas = resolve(song) ?: return@withContext
+            if (permitted(canvas) && environment.visible) canvasAttempt { mediaCache.warmClip(canvas) }
         }
     }
 }

@@ -1,11 +1,11 @@
 package app.ondara.core.database
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -228,4 +228,13 @@ interface SpotifyDao {
     suspend fun tracks(playlistId: String): List<SpotifyPlaylistTrackEntity>
 
     @Query("DELETE FROM spotify_playlist_tracks") suspend fun clearAllTracks()
+}
+
+@Dao
+interface CanvasCacheDao {
+    @Query("SELECT * FROM canvas_cache WHERE cacheKey = :key") suspend fun get(key: String): CanvasCacheEntity?
+
+    @Upsert suspend fun put(entry: CanvasCacheEntity)
+
+    @Query("DELETE FROM canvas_cache WHERE cacheKey = :key") suspend fun remove(key: String)
 }

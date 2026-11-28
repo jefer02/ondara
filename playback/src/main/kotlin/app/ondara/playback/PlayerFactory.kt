@@ -14,10 +14,12 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -25,19 +27,21 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.data.SettingsCache
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.ArtistRef
+import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.sqrt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 
 internal const val SONG_SCHEME = "ondara"
 
@@ -124,27 +128,41 @@ class PlayerFactory @Inject constructor(
     private val settings: SettingsCache,
     private val meter: AmplitudeMeter,
 ) {
-    /**
-     * Fuente de datos: descargas → caché de streaming → red. La URI `ondara://song/<id>` se
-     * resuelve justo antes de abrir la conexión; si la canción ya está en disco no se toca la red.
-     * Con la URL pre-resuelta el acierto de caché es O(1) y el salto de canción es inmediato.
-     */
+    private fun streamingFactory(upstream: DataSource.Factory) = CacheDataSource.Factory()
+        .setCache(caches.streaming).setUpstreamDataSourceFactory(upstream)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    /** Descargas → streaming → resolución de URL. Un prefijo local se lee antes de resolver el primer hueco. */
     fun dataSourceFactory(): DataSource.Factory {
-        val network = OkHttpDataSource.Factory(okHttp)
-        val streaming = CacheDataSource.Factory().setCache(caches.streaming).setUpstreamDataSourceFactory(network)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        val downloads = CacheDataSource.Factory().setCache(caches.downloads).setUpstreamDataSourceFactory(streaming)
-            .setCacheWriteDataSinkFactory(null)
-        return ResolvingDataSource.Factory(downloads) { spec -> resolve(spec) }
+        val network = ResolvingDataSource.Factory(OkHttpDataSource.Factory(okHttp), ::resolve)
+        val downloads = CacheDataSource.Factory().setCache(caches.downloads)
+            .setUpstreamDataSourceFactory(streamingFactory(network)).setCacheWriteDataSinkFactory(null)
+        return DataSource.Factory { FirstByteSource(downloads.createDataSource()) }
+    }
+
+    /**
+     * O(b) con b ≤ 256 KiB. CacheWriter comparte los bytes por id entre ambos ExoPlayer del
+     * crossfade; DefaultPreloadManager asociaría sus fuentes y su búfer a un único reproductor.
+     */
+    suspend fun prefetch(id: String, quality: AudioQuality) {
+        val length = ContentMetadata.getContentLength(caches.downloads.getContentMetadata(id))
+        if (caches.isDownloaded(id, length)) return
+        val stream = resolver.resolve(id, quality)
+        val bytes = minOf(256L * 1024, stream.contentLength?.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val spec = DataSpec.Builder().setUri(stream.url).setKey(id).setLength(bytes).build()
+        streamingFactory(OkHttpDataSource.Factory(okHttp)).warm(spec)
+    }
+
+    /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
+    suspend fun recover(id: String, quality: AudioQuality) {
+        val failed = resolver.cached(id, quality)
+        resolver.resolveAfterFailure(id, quality, failed)
+        caches.streaming.removeResource(id)
     }
 
     private fun resolve(spec: DataSpec): DataSpec {
         if (spec.uri.scheme != SONG_SCHEME) return spec
         val id = spec.key ?: spec.uri.lastPathSegment ?: return spec
-        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(caches.downloads.getContentMetadata(id))
-        if (caches.isDownloaded(id, length)) return spec
-        val streamLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(caches.streaming.getContentMetadata(id))
-        if (streamLength > 0 && caches.streaming.isCached(id, spec.position, streamLength - spec.position)) return spec
         val stream = try {
             runBlocking { resolver.resolve(id, settings.value.streamQuality) }
         } catch (e: Exception) {
@@ -163,6 +181,7 @@ class PlayerFactory @Inject constructor(
                     .build()
         }
         return ExoPlayer.Builder(context, renderers)
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 600, 2_000).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory()))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -171,6 +190,26 @@ class PlayerFactory @Inject constructor(
             .setHandleAudioBecomingNoisy(handleAudioFocus)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+    }
+}
+
+/** Mide la primera lectura positiva, tanto desde disco como desde la red. */
+@OptIn(UnstableApi::class)
+private class FirstByteSource(private val source: DataSource) : DataSource by source {
+    private var event: PerfLog.Event? = null
+
+    override fun open(dataSpec: DataSpec): Long {
+        event = PerfLog.event(dataSpec.key)
+        return source.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val bytes = source.read(buffer, offset, length)
+        if (bytes > 0) {
+            event?.once("primer_byte_audio")
+            event = null
+        }
+        return bytes
     }
 }
 

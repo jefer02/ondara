@@ -2,17 +2,22 @@ package app.ondara
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import app.ondara.core.data.ApplicationScope
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.source.resolver.NewPipeStrategy
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
+import java.io.File
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -25,12 +30,12 @@ import org.acra.data.StringFormat
 import org.acra.ktx.initAcra
 import org.acra.sender.ReportSender
 import org.acra.sender.ReportSenderFactory
-import java.io.File
-import javax.inject.Inject
 
 @HiltAndroidApp
 class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
     @Inject lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject lateinit var newPipe: dagger.Lazy<NewPipeStrategy>
 
     @Inject lateinit var okHttp: OkHttpClient
 
@@ -62,6 +67,8 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     override fun onCreate() {
         super.onCreate()
+        PerfLog.sink = { Log.d("OndaraPerf", it) }
+        scope.launch { newPipe.get().warmUp() }
         // Espejo del ajuste en SharedPreferences: es lo único legible de forma síncrona en attachBaseContext.
         scope.launch {
             settings.settings.map { it.crashReports }.distinctUntilChanged().collect { enabled ->
