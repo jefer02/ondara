@@ -39,7 +39,8 @@ internal fun BentoPlayerLayout(
                 verticalArrangement = Arrangement.spacedBy(spacing.md)) {
                 Row(Modifier.fillMaxWidth().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
                     OndaraIconButton(OndaraIcons.ChevronDown, "Minimizar reproductor", onCollapse)
-                    Text(state.player.context?.title ?: "Reproduciendo", style = OndaraTheme.type.caption)
+                    Text(state.player.context?.title ?: "Reproduciendo", Modifier.weight(1f), style = OndaraTheme.type.caption, maxLines = 1)
+                    OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" })
                 }
                 with(sharedScope) {
                     Artwork(song.thumbnailUrl, Modifier.fillMaxWidth().weight(1f).bentoEntry(0, true)
@@ -53,8 +54,10 @@ internal fun BentoPlayerLayout(
                             PlayerMetadata(song, Modifier.weight(1f)
                                 .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), colors.onBlock)
                         }
-                        OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
-                            "Favorito", { onEvent(PlayerEvent.ToggleFavorite) }, tint = colors.onBlock, haptic = true)
+                        if (!song.isLocal) {
+                            OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
+                                "Favorito", { onEvent(PlayerEvent.ToggleFavorite) }, tint = colors.onBlock, haptic = true)
+                        }
                     }
                 }
                 Surface(Modifier.fillMaxWidth().bentoEntry(2, true),
@@ -73,10 +76,10 @@ internal fun BentoPlayerLayout(
             }
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra") PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") SongMenuSheet(song, { panel = "" }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) })
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate)
 }
 
 /** Entrada escalonada de recorrido corto y amortiguación alta; coste O(1) por bloque. */

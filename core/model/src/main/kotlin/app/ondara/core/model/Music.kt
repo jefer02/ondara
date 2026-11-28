@@ -12,7 +12,7 @@ data class AlbumRef(val id: String, val title: String)
 @Serializable
 enum class MusicVideoType { SONG, OFFICIAL_VIDEO, USER_VIDEO, PODCAST, UNKNOWN }
 
-/** Una pista reproducible. [id] es el `videoId` de YouTube. */
+/** Una pista reproducible. [id] es un `videoId` de YouTube o una URI de documento codificada con prefijo local. */
 @Serializable
 data class Song(
     val id: String,
@@ -25,6 +25,11 @@ data class Song(
     val videoType: MusicVideoType = MusicVideoType.UNKNOWN,
 ) {
     val artistLine: String get() = artists.joinToString(", ") { it.name }
+    val isLocal: Boolean get() = id.startsWith(LOCAL_PREFIX)
+
+    companion object {
+        const val LOCAL_PREFIX = "local:"
+    }
 }
 
 @Serializable

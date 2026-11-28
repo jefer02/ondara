@@ -29,6 +29,7 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.VideoStream
 
@@ -52,15 +53,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
-            val candidates = extractor.audioStreams.filter { it.isUrl }.map { s ->
-                AudioCandidate(
-                    url = s.content,
-                    mimeType = s.format?.mimeType ?: "audio/mp4",
-                    bitrate = (if (s.averageBitrate > 0) s.averageBitrate else s.bitrate.coerceAtLeast(0)).let { if (it < 4000) it * 1000 else it },
-                    contentLength = s.itagItem?.contentLength?.takeIf { it > 0 },
-                    loudnessDb = null,
-                )
-            }
+            val candidates = extractor.audioStreams.filter { it.isUrl }.map { it.toCandidate() }
             val best = candidates.pick(quality) ?: error("NewPipe no devolvió pistas de audio")
             best.toResolved(videoId, name)
         }
@@ -76,9 +69,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
-            val audio = extractor.audioStreams.filter { it.isUrl }.map { s ->
-                AudioCandidate(s.content, s.format?.mimeType ?: "audio/mp4", s.averageBitrate.coerceAtLeast(0), null, null)
-            }.pick(AudioQuality.HIGH)
+            val audio = extractor.audioStreams.filter { it.isUrl }.map { it.toCandidate() }.pick(AudioQuality.HIGH)
             VideoSelection.build(
                 videoId = videoId,
                 source = name,
@@ -108,6 +99,16 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
             }
         }
     }
+
+    private fun AudioStream.toCandidate() = AudioCandidate(
+        url = content,
+        mimeType = (format?.mimeType ?: "audio/mp4") + (codec?.takeIf { it.isNotBlank() }?.let { "; codecs=\"$it\"" } ?: ""),
+        bitrate = bitrate.coerceAtLeast(0),
+        contentLength = itagItem?.contentLength?.takeIf { it > 0 },
+        loudnessDb = null,
+        itag = itag.takeIf { it > 0 },
+        averageBitrate = averageBitrate.takeIf { it > 0 }?.times(1000),
+    )
 
     private fun VideoStream.toCandidate(hasAudio: Boolean) = VideoCandidate(
         url = content,
@@ -184,10 +185,7 @@ class InnerTubeClientStrategy(
         val details = json["videoDetails"]
         check(details["videoId"].string.let { it == null || it == videoId }) { "$clientName devolvió otro vídeo" }
         val adaptive = json.path("streamingData", "adaptiveFormats").array
-        val audio = adaptive.mapNotNull { f ->
-            val mime = f["mimeType"].string?.takeIf { it.startsWith("audio/") } ?: return@mapNotNull null
-            AudioCandidate(f["url"].string ?: return@mapNotNull null, mime, f["averageBitrate"].int ?: f["bitrate"].int ?: 0, null, null)
-        }.pick(AudioQuality.HIGH)
+        val audio = adaptive.mapNotNull { it.toAudioCandidate() }.pick(AudioQuality.HIGH)
         return VideoSelection.build(
             videoId = videoId,
             source = name,
@@ -226,26 +224,29 @@ class InnerTubeClientStrategy(
         check(status == "OK") { "$clientName: ${json.path("playabilityStatus", "reason").string ?: status}" }
         check(json.path("videoDetails", "videoId").string.let { it == null || it == videoId }) { "$clientName devolvió otro vídeo" }
         val loudness = json.path("playerConfig", "audioConfig", "loudnessDb").double?.toFloat()
-        val candidates = json.path("streamingData", "adaptiveFormats").array.mapNotNull { f ->
-            val mime = f["mimeType"].string ?: return@mapNotNull null
-            if (!mime.startsWith("audio/")) return@mapNotNull null
-            AudioCandidate(
-                url = f["url"].string ?: return@mapNotNull null,
-                mimeType = mime.substringBefore(';') + if ("opus" in mime) "; codecs=opus" else "",
-                bitrate = f["averageBitrate"].int ?: f["bitrate"].int ?: 0,
-                contentLength = f["contentLength"].long,
-                loudnessDb = f["loudnessDb"].double?.toFloat() ?: loudness,
-            )
-        }
+        val candidates = json.path("streamingData", "adaptiveFormats").array.mapNotNull { it.toAudioCandidate(loudness) }
         val best = candidates.pick(quality) ?: error("$clientName: sin formatos de audio con URL directa")
         return best.toResolved(videoId, name)
+    }
+
+    private fun JsonElement.toAudioCandidate(loudness: Float? = null): AudioCandidate? {
+        val mime = this["mimeType"].string?.takeIf { it.startsWith("audio/") } ?: return null
+        return AudioCandidate(
+            url = this["url"].string ?: return null,
+            mimeType = mime,
+            bitrate = this["bitrate"].int ?: 0,
+            contentLength = this["contentLength"].long,
+            loudnessDb = this["loudnessDb"].double?.toFloat() ?: loudness,
+            itag = this["itag"].int,
+            averageBitrate = this["averageBitrate"].int,
+        )
     }
 }
 
 /**
  * Opcional: servidor externo configurado por el usuario (p. ej. audio a mayor bitrate).
  *
- * Contrato: `GET {endpoint}/stream?videoId=…&quality=LOW|HIGH` →
+ * Contrato: `GET {endpoint}/stream?videoId=…&quality=LOW|HIGH|NORMAL|ALTA` →
  * `{"url": "...", "mimeType": "audio/flac", "bitrate": 900000, "expiresAt": 1730000000000, "loudnessDb": -1.2}`.
  * Sin endpoint configurado falla de inmediato y la cadena sigue con YouTube.
  */
@@ -277,9 +278,10 @@ internal fun AudioCandidate.toResolved(videoId: String, source: String) = Resolv
     videoId = videoId,
     url = url,
     mimeType = mimeType,
-    bitrate = bitrate,
+    bitrate = averageBitrate?.takeIf { it > 0 } ?: bitrate.takeIf { it > 0 } ?: rankingBitrate,
     expiresAtMs = StreamUrls.expiresAtMs(url),
     loudnessDb = loudnessDb,
     contentLength = contentLength,
     source = source,
+    itag = itag,
 )

@@ -80,7 +80,7 @@ internal fun CinematicPlayerLayout(
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = Color.White)
                 }
                 Spacer(Modifier.weight(1f).fillMaxWidth())
-                if (!compact) CinematicLyricBox(lyrics.currentLine)
+                if (!compact && !song.isLocal) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song.thumbnailUrl, Modifier.size(spacing.touch), playing = true)
                     with(sharedScope) {
@@ -104,10 +104,10 @@ internal fun CinematicPlayerLayout(
             }
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra") PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") SongMenuSheet(song, { panel = "" }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) })
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate)
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }
 

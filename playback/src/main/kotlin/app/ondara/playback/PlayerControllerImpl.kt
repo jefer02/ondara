@@ -3,11 +3,16 @@ package app.ondara.playback
 import android.content.ComponentName
 import android.content.Context
 import android.media.audiofx.Equalizer
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
@@ -21,7 +26,9 @@ import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.PlaybackContext
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
+import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
+import app.ondara.core.model.StreamInfo
 import app.ondara.core.model.UserSettings
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -63,6 +70,8 @@ class PlayerControllerImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
+    private val _streamInfo = MutableStateFlow<StreamInfo?>(null)
+    override val streamInfo: StateFlow<StreamInfo?> = _streamInfo.asStateFlow()
     override val amplitude: StateFlow<Float> = meter.amplitude
 
     private val songs = HashMap<String, Song>()
@@ -75,6 +84,7 @@ class PlayerControllerImpl @Inject constructor(
     private var normalizationGain = 1f
     private var fadeGain = 1f
     private var crossfadingFrom: String? = null
+    private var loggedStream = false
 
     /** Reproductor principal; lo comparte la MediaSession del servicio. */
     val player: ExoPlayer by lazy {
@@ -202,6 +212,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun startRadio(seed: Song) {
+        if (seed.isLocal) return
         play(listOf(seed), context = PlaybackContext("Radio", "Radio de ${seed.title}"))
         extendWithFlow(force = true)
     }
@@ -240,6 +251,13 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(
+                Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+            )
+        ) {
+            updateStreamInfo()
+        }
+        if (events.containsAny(
                 Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
             )
@@ -249,9 +267,12 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        _streamInfo.value = null
+        loggedStream = false
         val id = mediaItem?.mediaId ?: return
         _state.update { it.copy(error = null) }
         val song = songs[id] ?: mediaItem.toSong().also { songs[id] = it }
+        if (song.isLocal) flowJob?.cancel()
         scope.launch { runCatching { library.recordPlay(song) } }
         updateNormalization(id)
         prefetchNext()
@@ -278,13 +299,14 @@ class PlayerControllerImpl @Inject constructor(
         val id = item.mediaId
         val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
         val expired = http?.responseCode in RECOVERABLE_HTTP || error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
-        if (expired && retried.add(id)) {
+        if (expired && !(songs[id] ?: item.toSong()).isLocal && retried.add(id)) {
             val position = player.currentPosition
             val index = player.currentMediaItemIndex
-            val quality = settings.value.streamQuality
+            val selection = factory.streamSelection(id)
+            val quality = selection?.quality ?: factory.effectiveStreamQuality()
             scope.launch {
                 try {
-                    withContext(Dispatchers.IO) { resolver.resolveAfterFailure(id, quality, resolver.cached(id, quality)) }
+                    withContext(Dispatchers.IO) { resolver.resolveAfterFailure(id, quality, selection?.stream ?: resolver.cached(id, quality)) }
                     player.seekTo(index, position)
                     player.prepare()
                     player.play()
@@ -337,15 +359,17 @@ class PlayerControllerImpl @Inject constructor(
     private fun prefetchNext() {
         val nextIndex = player.nextMediaItemIndex
         if (nextIndex < 0) return
-        val id = player.getMediaItemAt(nextIndex).mediaId
-        val quality = settings.value.streamQuality
-        scope.launch(Dispatchers.IO) { resolver.prefetch(id, quality) }
+        val item = player.getMediaItemAt(nextIndex)
+        if ((songs[item.mediaId] ?: item.toSong()).isLocal) return
+        val quality = factory.effectiveStreamQuality()
+        scope.launch(Dispatchers.IO) { resolver.prefetch(item.mediaId, quality) }
     }
 
     private fun extendWithFlow(force: Boolean) {
         if (!force && (!settings.value.ondaraFlow || player.repeatMode != Player.REPEAT_MODE_OFF)) return
         if (player.mediaItemCount - player.currentMediaItemIndex > 2 || flowJob?.isActive == true) return
         val seed = player.currentMediaItem?.let { songs[it.mediaId] } ?: return
+        if (seed.isLocal) return
         val existing = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
         flowJob = scope.launch {
             val more = withContext(Dispatchers.IO) { runCatching { buildFlow(seed, existing) }.getOrDefault(emptyList()) }
@@ -354,9 +378,21 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     private fun updateNormalization(id: String) {
-        val s = settings.value
-        normalizationGain = if (s.normalizeVolume) Gain.normalization(resolver.cached(id, s.streamQuality)?.loudnessDb) else 1f
+        val stream = factory.streamSelection(id)?.stream
+        normalizationGain = if (settings.value.normalizeVolume) Gain.normalization(stream?.loudnessDb) else 1f
         applyVolume()
+    }
+
+    private fun updateStreamInfo() {
+        val item = player.currentMediaItem ?: return
+        val format = player.currentAudioFormat()
+        val stream = factory.streamSelection(item.mediaId)?.stream
+        val info = format?.toStreamInfo(stream)
+        _streamInfo.value = info
+        if (player.isPlaying && !loggedStream && info != null) {
+            loggedStream = true
+            Log.d("OndaraAudio", "itag=${info.itag ?: "?"} códec=${info.codec} bitrate=${info.bitrate.takeIf { it > 0 } ?: "?"} bps")
+        }
     }
 
     private fun applyVolume() {
@@ -437,4 +473,38 @@ class PlayerControllerImpl @Inject constructor(
     private companion object {
         val RECOVERABLE_HTTP = setOf(403, 404, 410, 416)
     }
+}
+
+/** Formato de la pista seleccionada; el renderizador puede conservar el anterior durante la transición. O(t) con t pistas. */
+@OptIn(UnstableApi::class)
+private fun ExoPlayer.currentAudioFormat(): Format? {
+    val group = currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return null
+    val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: return null
+    val selected = group.getTrackFormat(index)
+    return audioFormat?.takeIf { it == selected } ?: selected
+}
+
+@OptIn(UnstableApi::class)
+private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
+    val mime = sampleMimeType ?: codecs?.let(MimeTypes::getAudioMediaMimeType) ?: return null
+    val codec = when (mime) {
+        MimeTypes.AUDIO_OPUS -> "Opus"
+        MimeTypes.AUDIO_AAC -> "AAC"
+        MimeTypes.AUDIO_MPEG -> "MP3"
+        MimeTypes.AUDIO_FLAC -> "FLAC"
+        MimeTypes.AUDIO_ALAC -> "ALAC"
+        MimeTypes.AUDIO_RAW -> "PCM"
+        MimeTypes.AUDIO_VORBIS -> "Vorbis"
+        else -> codecs ?: mime.substringAfter('/')
+    }
+    val lossless = mime == MimeTypes.AUDIO_FLAC || mime == MimeTypes.AUDIO_ALAC || mime == MimeTypes.AUDIO_RAW
+    val bitrate = averageBitrate.takeIf { it > 0 } ?: stream?.bitrate?.takeIf { it > 0 } ?: this.bitrate.coerceAtLeast(0)
+    return StreamInfo(
+        codec = codec,
+        bitrate = bitrate,
+        sampleRateHz = sampleRate.takeIf { it > 0 },
+        itag = stream?.itag,
+        lossless = lossless,
+        bitDepth = if (lossless && Util.isEncodingLinearPcm(pcmEncoding)) Util.getPcmFrameSize(pcmEncoding, 1) * 8 else null,
+    )
 }

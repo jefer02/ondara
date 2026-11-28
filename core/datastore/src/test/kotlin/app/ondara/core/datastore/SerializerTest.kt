@@ -13,7 +13,7 @@ class SerializerTest {
     @Test
     fun `settings survive a protobuf round trip`() = runTest {
         val settings = UserSettings(
-            themeId = "vinilo", streamQuality = AudioQuality.LOW, crossfadeSeconds = 6,
+            themeId = "vinilo", streamQuality = AudioQuality.LOW, streamQualityMobile = AudioQuality.ALTA, crossfadeSeconds = 6,
             equalizer = EqualizerSettings(true, listOf(300, -150, 0, 0, 600)), youtubeCookie = "SAPISID=x",
         )
         val out = ByteArrayOutputStream()

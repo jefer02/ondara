@@ -87,7 +87,7 @@ class PlaylistViewModel @Inject constructor(
                 item?.let { if (editable) library.togglePin(it) else library.toggleSaved(it) }
             }
             PlaylistEvent.Pin -> viewModelScope.launch { item?.let { library.togglePin(it) } }
-            PlaylistEvent.Radio -> state.value.songs.firstOrNull()?.let { player.startRadio(it) }
+            PlaylistEvent.Radio -> state.value.songs.firstOrNull { !it.isLocal }?.let { player.startRadio(it) }
             else -> if (current != null && editable) edit(event, current)
         }
     }
@@ -267,10 +267,14 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
         else -> if (MixIds.isVirtual(playlistId)) "\n\nMix personal de Ondara · Solo lectura" else "\n\nPlaylist de Ondara"
     }) { info = false }
     if (more) OndaraSheet({ more = false }, title = playlist?.title) {
-        MenuAction(OndaraIcons.Download, "Descargar todo", { viewModel.onEvent(PlaylistEvent.Download); more = false })
+        if (state.songs.any { !it.isLocal }) {
+            MenuAction(OndaraIcons.Download, "Descargar todo", { viewModel.onEvent(PlaylistEvent.Download); more = false })
+        }
         MenuAction(OndaraIcons.Star, if (state.pinned) "Desfijar de Biblioteca" else "Fijar en Biblioteca", { viewModel.onEvent(PlaylistEvent.Pin); more = false })
         MenuAction(OndaraIcons.Add, "Guardar copia en la biblioteca", { viewModel.onEvent(PlaylistEvent.SaveCopy); more = false })
-        MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.onEvent(PlaylistEvent.Radio); more = false })
+        if (state.songs.any { !it.isLocal }) {
+            MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.onEvent(PlaylistEvent.Radio); more = false })
+        }
         if (local) {
             MenuAction(OndaraIcons.Edit, "Renombrar", { renaming = true; more = false })
             MenuAction(OndaraIcons.Delete, "Eliminar playlist", { deleting = true; more = false })

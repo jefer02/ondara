@@ -35,11 +35,13 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.ui.CollectEffects
-import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
 
-private enum class Dialog { NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION, STREAM_QUALITY, DOWNLOAD_QUALITY, COUNTRY }
+private enum class Dialog {
+    NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
+    STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY,
+}
 
 @Composable
 fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: SettingsViewModel = hiltViewModel()) {
@@ -133,7 +135,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
 
         section("Reproducción")
         item(key = "setting-4", contentType = "setting") {
-            SettingRow("Calidad de streaming", subtitle = qualityLabel(settings.streamQuality),
+            SettingRow("Calidad de streaming", subtitle = "Wi-Fi: ${qualityLabel(settings.streamQuality)} · Datos: ${qualityLabel(settings.streamQualityMobile)}",
                 icon = OndaraIcons.Wave,
                 onClick = { dialog = Dialog.STREAM_QUALITY }) }
         item(key = "setting-5", contentType = "setting") {
@@ -288,17 +290,32 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             dialog = Dialog.NONE
             update { it.copy(contentCountry = code.uppercase().take(2)) }
         }
-        Dialog.STREAM_QUALITY, Dialog.DOWNLOAD_QUALITY -> {
-            val stream = dialog == Dialog.STREAM_QUALITY
-            OndaraSheet({ dialog = Dialog.NONE }, title = if (stream) "Calidad de streaming" else "Calidad de descarga") {
-                SettingsViewModel.QUALITIES.forEach { (quality, label) ->
-                    MenuAction(
-                        OndaraIcons.Check, label,
-                        {
-                            update { if (stream) it.copy(streamQuality = quality) else it.copy(downloadQuality = quality) }
+        Dialog.STREAM_QUALITY -> OndaraSheet({ dialog = Dialog.NONE }, title = "Calidad de streaming") {
+            SettingRow("Calidad con Wi-Fi", subtitle = qualityLabel(settings.streamQuality), onClick = { dialog = Dialog.WIFI_QUALITY })
+            SettingRow("Calidad con datos", subtitle = qualityLabel(settings.streamQualityMobile), onClick = { dialog = Dialog.MOBILE_QUALITY })
+        }
+        Dialog.WIFI_QUALITY, Dialog.MOBILE_QUALITY, Dialog.DOWNLOAD_QUALITY -> {
+            val target = dialog
+            val (title, current) = when (target) {
+                Dialog.WIFI_QUALITY -> "Calidad con Wi-Fi" to settings.streamQuality
+                Dialog.MOBILE_QUALITY -> "Calidad con datos" to settings.streamQualityMobile
+                else -> "Calidad de descarga" to settings.downloadQuality
+            }
+            OndaraSheet({ dialog = Dialog.NONE }, title = title) {
+                SettingsViewModel.QUALITIES.forEach { (quality, label, details) ->
+                    SettingRow(
+                        label, subtitle = details,
+                        icon = OndaraIcons.Check.takeIf { quality == current },
+                        onClick = {
+                            update {
+                                when (target) {
+                                    Dialog.WIFI_QUALITY -> it.copy(streamQuality = quality)
+                                    Dialog.MOBILE_QUALITY -> it.copy(streamQualityMobile = quality)
+                                    else -> it.copy(downloadQuality = quality)
+                                }
+                            }
                             dialog = Dialog.NONE
                         },
-                        active = (if (stream) settings.streamQuality else settings.downloadQuality) == quality,
                     )
                 }
             }
@@ -306,7 +323,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     }
 }
 
-private fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.first == quality }.second
+private fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.quality == quality }.label
 
 private fun LazyListScope.section(title: String) {
     item(key = "section-$title", contentType = "section") {

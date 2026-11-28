@@ -43,6 +43,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -105,9 +106,10 @@ fun SongMenuSheet(
     onAlbum: (String) -> Unit = {},
     extra: @Composable () -> Unit = {},
     viewModel: SongActionsViewModel = hiltViewModel(),
+    streamDetails: String? = null,
 ) {
-    val favorite by remember(song.id) { viewModel.isFavorite(song.id) }.collectAsStateWithLifecycle(false)
-    val download by remember(song.id) { viewModel.download(song.id) }.collectAsStateWithLifecycle(null)
+    val favorite by remember(song.id) { if (song.isLocal) flowOf(false) else viewModel.isFavorite(song.id) }.collectAsStateWithLifecycle(false)
+    val download by remember(song.id) { if (song.isLocal) flowOf(null) else viewModel.download(song.id) }.collectAsStateWithLifecycle(null)
     var choosingPlaylist by remember { mutableStateOf(false) }
     if (choosingPlaylist) {
         PlaylistPickerSheet(listOf(song), onDismiss = onDismiss, viewModel = viewModel)
@@ -120,26 +122,18 @@ fun SongMenuSheet(
             Column {
                 Text(song.title, style = OndaraTheme.type.title, maxLines = 1)
                 Text(song.artistLine, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
+                streamDetails?.let { Text(it, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1) }
             }
         }
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de favoritos" else "Añadir a favoritos", { viewModel.toggleFavorite(song) }, active = favorite)
+            if (!song.isLocal) {
+                MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de favoritos" else "Añadir a favoritos", { viewModel.toggleFavorite(song) }, active = favorite)
+            }
             MenuAction(OndaraIcons.Queue, "Reproducir a continuación", { viewModel.playNext(song); onDismiss() })
             MenuAction(OndaraIcons.Add, "Añadir a la cola", { viewModel.addToQueue(listOf(song)); onDismiss() })
-            MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.startRadio(song); onDismiss() })
+            if (!song.isLocal) MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.startRadio(song); onDismiss() })
             MenuAction(OndaraIcons.Playlist, "Añadir a playlist", { choosingPlaylist = true })
-            val status = download?.status
-            MenuAction(
-                if (status == DownloadStatus.COMPLETED) OndaraIcons.Downloaded else OndaraIcons.Download,
-                when (status) {
-                    null -> "Descargar"
-                    DownloadStatus.COMPLETED -> "Eliminar descarga"
-                    DownloadStatus.FAILED -> "Descarga fallida · quitar"
-                    else -> "Descargando ${((download?.progress ?: 0f) * 100).toInt()} % · cancelar"
-                },
-                { viewModel.toggleDownload(song, download) },
-                active = status == DownloadStatus.COMPLETED,
-            )
+            if (!song.isLocal) DownloadAction(download) { viewModel.toggleDownload(song, download) }
             song.artists.firstOrNull { it.id != null }?.let { artist ->
                 MenuAction(OndaraIcons.Person, "Ir a ${artist.name}", { onDismiss(); onArtist(artist.id!!) })
             }
@@ -147,6 +141,22 @@ fun SongMenuSheet(
             extra()
         }
     }
+}
+
+@Composable
+private fun DownloadAction(download: DownloadInfo?, onClick: () -> Unit) {
+    val status = download?.status
+    MenuAction(
+        if (status == DownloadStatus.COMPLETED) OndaraIcons.Downloaded else OndaraIcons.Download,
+        when (status) {
+            null -> "Descargar"
+            DownloadStatus.COMPLETED -> "Eliminar descarga"
+            DownloadStatus.FAILED -> "Descarga fallida · quitar"
+            else -> "Descargando ${(download.progress * 100).toInt()} % · cancelar"
+        },
+        onClick,
+        active = status == DownloadStatus.COMPLETED,
+    )
 }
 
 /** Elige una playlist local (o crea una) para añadir [songs]. */

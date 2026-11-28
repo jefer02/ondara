@@ -66,9 +66,11 @@ class DownloadRepositoryImpl @Inject constructor(
     override fun download(songId: String): Flow<DownloadInfo?> = dao.download(songId).map { it?.toModel() }
 
     override suspend fun enqueue(songs: List<Song>, quality: AudioQuality) {
-        libraryDao.upsertSongs(songs.map { it.toEntity() })
+        val remoteSongs = songs.filterNot(Song::isLocal)
+        if (remoteSongs.isEmpty()) return
+        libraryDao.upsertSongs(remoteSongs.map { it.toEntity() })
         val manager = WorkManager.getInstance(context)
-        for (song in songs) {
+        for (song in remoteSongs) {
             if (dao.get(song.id)?.status == DownloadStatus.COMPLETED.name) continue
             dao.put(DownloadEntity(song.id, DownloadStatus.QUEUED.name, 0f, quality.name, 0, System.currentTimeMillis()))
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()

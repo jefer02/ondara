@@ -4,6 +4,7 @@ import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.PlaybackContext
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.Song
+import app.ondara.core.model.StreamInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -13,6 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface PlayerController {
     val state: StateFlow<PlayerState>
+
+    /** Formato de entrada de la pista actual si el reproductor lo conoce. */
+    val streamInfo: StateFlow<StreamInfo?>
 
     /** Amplitud RMS del audio en curso, 0..1 (la usa el tema Neón para latir con el ritmo). */
     val amplitude: StateFlow<Float>
