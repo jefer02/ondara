@@ -374,8 +374,9 @@ integró esas dos tareas y, con autorización del usuario, escribió el resto di
 62. **Motor del ecualizador propio**. Usa biquads RBJ en TDF‑II con doble precisión. Los coeficientes se
     interpolan durante 50 ms en bloques de 16 muestras y la activación usa un fundido húmedo/seco, así que no hay
     clics. Tras el preamplificador automático va un limitador look‑ahead de 1,5 ms a −0,3 dBFS y un soft‑clip
-    tanh, de modo que |y| < 1 siempre. El procesador solo existe con el interruptor general encendido; entonces
-    la salida pasa a float. Apagado, la ruta es bit a bit y se permite offload. Cambiar el interruptor
+    tanh, de modo que |y| < 1 siempre. El procesador solo existe con el interruptor general encendido; calcula en
+    float pero **entrega la misma codificación que recibe** (16 bits con dither TPDF). Forzar la salida float
+    rompía «saltar silencios» de Media3, que solo acepta 16 bits: ninguna canción sonaba (corregido en 3be0888). Apagado, la ruta es bit a bit y se permite offload. Cambiar el interruptor
     reconstruye la cadena de audio (≈100 ms de silencio, aceptado frente a pagar float siempre).
 63. **Perfiles por salida**. Hay un perfil por salida (altavoz, cable, USB y cada dispositivo Bluetooth por
     nombre), detectado con `AudioDeviceCallback`. Si hay varias salidas, la prioridad es BT > USB > cable >
