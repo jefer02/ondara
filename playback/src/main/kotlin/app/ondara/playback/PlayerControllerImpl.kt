@@ -32,7 +32,6 @@ import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
 import app.ondara.core.model.StreamInfo
 import app.ondara.core.model.UserSettings
-import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,7 +62,6 @@ import kotlinx.coroutines.withContext
 class PlayerControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val factory: PlayerFactory,
-    private val resolver: StreamResolver,
     private val settings: SettingsCache,
     private val library: LibraryRepository,
     private val buildFlow: BuildFlowQueueUseCase,
@@ -532,19 +530,16 @@ private fun ExoPlayer.currentAudioFormat(): Format? {
     return audioFormat?.takeIf { it == selected } ?: selected
 }
 
+private val CODEC_NAMES = mapOf(
+    MimeTypes.AUDIO_OPUS to "Opus", MimeTypes.AUDIO_AAC to "AAC", MimeTypes.AUDIO_MPEG to "MP3",
+    MimeTypes.AUDIO_FLAC to "FLAC", MimeTypes.AUDIO_ALAC to "ALAC", MimeTypes.AUDIO_RAW to "PCM",
+    MimeTypes.AUDIO_VORBIS to "Vorbis",
+)
+
 @OptIn(UnstableApi::class)
 private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
     val mime = sampleMimeType ?: codecs?.let(MimeTypes::getAudioMediaMimeType) ?: return null
-    val codec = when (mime) {
-        MimeTypes.AUDIO_OPUS -> "Opus"
-        MimeTypes.AUDIO_AAC -> "AAC"
-        MimeTypes.AUDIO_MPEG -> "MP3"
-        MimeTypes.AUDIO_FLAC -> "FLAC"
-        MimeTypes.AUDIO_ALAC -> "ALAC"
-        MimeTypes.AUDIO_RAW -> "PCM"
-        MimeTypes.AUDIO_VORBIS -> "Vorbis"
-        else -> codecs ?: mime.substringAfter('/')
-    }
+    val codec = CODEC_NAMES[mime] ?: codecs ?: mime.substringAfter('/')
     val lossless = mime == MimeTypes.AUDIO_FLAC || mime == MimeTypes.AUDIO_ALAC || mime == MimeTypes.AUDIO_RAW
     val bitrate = averageBitrate.takeIf { it > 0 } ?: stream?.bitrate?.takeIf { it > 0 } ?: this.bitrate.coerceAtLeast(0)
     return StreamInfo(

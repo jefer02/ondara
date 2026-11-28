@@ -35,6 +35,8 @@ import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
+import app.ondara.playback.audio.EffectsHub
+import app.ondara.playback.audio.OndaraEffectsProcessor
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.StreamResolver
@@ -110,16 +112,30 @@ class AmplitudeMeter @Inject constructor() : TeeAudioProcessor.AudioBufferSink {
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
-        if (encoding != C.ENCODING_PCM_16BIT) return
-        val samples = buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         var sum = 0.0
         var count = 0
-        var i = samples.position()
-        while (i < samples.limit()) {
-            val v = samples.get(i) / 32768.0
-            sum += v * v
-            count++
-            i += 4
+        when (encoding) {
+            C.ENCODING_PCM_16BIT -> {
+                val samples = buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                var i = samples.position()
+                while (i < samples.limit()) {
+                    val v = samples.get(i) / 32768.0
+                    sum += v * v
+                    count++
+                    i += 4
+                }
+            }
+            C.ENCODING_PCM_FLOAT -> {
+                val samples = buffer.order(ByteOrder.nativeOrder()).asFloatBuffer()
+                var i = samples.position()
+                while (i < samples.limit()) {
+                    val v = samples.get(i).toDouble()
+                    sum += v * v
+                    count++
+                    i += 4
+                }
+            }
+            else -> return
         }
         if (count == 0) return
         val rms = sqrt(sum / count).toFloat()
@@ -138,6 +154,7 @@ class PlayerFactory @Inject constructor(
     private val resolver: StreamResolver,
     private val settings: SettingsCache,
     private val meter: AmplitudeMeter,
+    private val effects: EffectsHub,
 ) {
     internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream)
 
@@ -218,7 +235,9 @@ class PlayerFactory @Inject constructor(
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(TeeAudioProcessor(meter)))
+                    // El medidor ve el audio decodificado; los efectos van después y salen en float.
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(meter), OndaraEffectsProcessor(effects)))
+                    .setEnableFloatOutput(enableFloatOutput || effects.wantsProcessor)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
         }
