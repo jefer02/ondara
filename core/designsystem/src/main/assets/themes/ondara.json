@@ -15,6 +15,17 @@
       "onAccent": "#1A0A07",
       "outline": "#24454E",
       "error": "#FF5A5F"
+    },
+    "light": {
+      "background": "#F3F8F8",
+      "surface": "#FFFFFF",
+      "surfaceHigh": "#E2EEEF",
+      "onBackground": "#06222A",
+      "onMuted": "#47656C",
+      "accent": "#C9402B",
+      "onAccent": "#FFFFFF",
+      "outline": "#C3D6D9",
+      "error": "#C62828"
     }
   },
   "typography": {

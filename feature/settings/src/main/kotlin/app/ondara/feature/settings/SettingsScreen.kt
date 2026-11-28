@@ -3,12 +3,16 @@ package app.ondara.feature.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.core.designsystem.component.Label
+import app.ondara.core.designsystem.component.OndaraChip
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSwitch
 import app.ondara.core.designsystem.component.OndaraValueSlider
@@ -100,6 +105,19 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Temas", subtitle = "Galería, editor y temas compartidos",
                 icon = OndaraIcons.Palette,
                 onClick = { onNavigate(Nav.Themes) }) }
+        item(key = "appearance", contentType = "setting") {
+            Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
+                SettingRow("Modo claro u oscuro", subtitle = "En los temas que tienen versión clara, como Ondara", icon = OndaraIcons.Palette)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
+                    horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+                ) {
+                    listOf("THEME" to "Según el tema", "SYSTEM" to "Sistema", "LIGHT" to "Claro", "DARK" to "Oscuro").forEach { (value, label) ->
+                        OndaraChip(label, settings.appearance == value, { update { it.copy(appearance = value) } })
+                    }
+                }
+            }
+        }
         item(key = "setting-2", contentType = "setting") {
             SettingRow("Showcase de componentes", subtitle = "Todo el sistema de diseño con el tema activo",
                 icon = OndaraIcons.Wave,

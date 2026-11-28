@@ -74,6 +74,7 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
 import app.ondara.core.designsystem.theme.NavStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.withAppearance
 import app.ondara.core.designsystem.theme.ThemeSpec
 import app.ondara.core.designsystem.theme.ThemeStore
 import app.ondara.core.designsystem.theme.rememberReduceMotion
@@ -142,7 +143,7 @@ class AppViewModel @Inject constructor(
         accounts.accounts,
     ) { prefs, all, (songId, playing, artwork), linked ->
         AppUiState(
-            theme = all.firstOrNull { it.id == prefs.themeId } ?: themes.default,
+            theme = (all.firstOrNull { it.id == prefs.themeId } ?: themes.default).withAppearance(prefs.appearance),
             haptics = prefs.haptics,
             nowPlaying = NowPlaying(songId, playing),
             artworkUrl = artwork,

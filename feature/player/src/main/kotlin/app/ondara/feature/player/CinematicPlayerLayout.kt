@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,12 +69,14 @@ internal fun CinematicPlayerLayout(
         }
         VideoModeLifecycle(onEvent)
         Box(Modifier.fillMaxSize()) {
-            ProgressiveBottomScrim()
+            // Velos suaves: la parte baja conserva el tono de la imagen desenfocada (como en la referencia);
+            // solo se oscurece lo justo para que el texto blanco cumpla contraste.
+            ProgressiveBottomScrim(strength = 0.55f)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = .55f),
-                .25f to Color.Transparent,
-                .58f to Color.Black.copy(alpha = .58f),
-                1f to Color.Black.copy(alpha = .88f),
+                0f to Color.Black.copy(alpha = .40f),
+                .18f to Color.Transparent,
+                .55f to Color.Black.copy(alpha = .18f),
+                1f to Color.Black.copy(alpha = .62f),
             )))
             SeekWaves(wave)
         }
@@ -163,17 +164,12 @@ internal fun openAudioOutput(context: Context) {
     Toast.makeText(context, "No hay selector de salida de audio disponible", Toast.LENGTH_SHORT).show()
 }
 
-/** Fondo del modo vídeo: portada ampliada, desenfocada (API 31+) y oscurecida. */
+/** Fondo del modo vídeo: la misma composición que el fondo normal (portada nítida arriba y desenfocada abajo), atenuada. */
 @Composable
 private fun VideoModeBackdrop(url: String?) {
     Box(Modifier.fillMaxSize()) {
-        Artwork(
-            url,
-            Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }
-                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(60.dp) else Modifier),
-            shape = androidx.compose.ui.graphics.RectangleShape, sizePx = 240, playing = true,
-        )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        ArtworkBackdrop(url, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
     }
 }
 
