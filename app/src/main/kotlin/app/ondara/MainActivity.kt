@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -73,7 +74,9 @@ import app.ondara.core.designsystem.component.ThemeTransitionHost
 import app.ondara.core.designsystem.component.rememberChromeState
 import app.ondara.core.designsystem.component.rememberThemeTransitionState
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
+import app.ondara.core.designsystem.theme.PerformanceMode
 import app.ondara.core.designsystem.theme.NavStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.withAppearance
@@ -86,6 +89,7 @@ import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
 import app.ondara.core.domain.SyncRepository
 import app.ondara.core.model.Song
+import app.ondara.core.model.UserSettings
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.LocalDitherArtwork
 import app.ondara.core.ui.LocalNowPlaying
@@ -94,6 +98,7 @@ import app.ondara.core.ui.LocalSongSwipe
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.NowPlaying
 import app.ondara.core.ui.ProfileBadge
+import app.ondara.core.ui.SoftBlurArtwork
 import app.ondara.core.ui.rememberArtworkPalette
 import app.ondara.feature.account.AccountSheetContent
 import app.ondara.feature.lyrics.CurrentLyricLine
@@ -128,6 +133,7 @@ data class AppUiState(
     val ditherArtwork: Boolean = true,
     /** `null` mientras DataStore no ha entregado el primer valor: evita mostrar el onboarding por error. */
     val onboardingDone: Boolean? = null,
+    val performanceMode: String = UserSettings.PERFORMANCE_AUTO,
 )
 
 @HiltViewModel
@@ -152,6 +158,7 @@ class AppViewModel @Inject constructor(
             profile = ProfileBadge(prefs, linked.anyConnected),
             ditherArtwork = prefs.ditherArtwork,
             onboardingDone = prefs.onboardingDone,
+            performanceMode = prefs.performanceMode,
         )
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState(themes.default))
 
@@ -266,13 +273,18 @@ private val FULLSCREEN_ROUTES = listOf(
 @Composable
 private fun OndaraRoot(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val reduceMotion = rememberReduceMotion()
+    val context = LocalContext.current
+    val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
+    val lite = DevicePerformance.resolveLite(PerformanceMode.from(state.performanceMode), lowEnd)
+    // En modo ligero el cambio de tema es un fundido corto en vez del círculo a pantalla completa.
+    val systemReduceMotion = rememberReduceMotion()
+    val reduceMotion = systemReduceMotion || lite
     val transition = rememberThemeTransitionState()
     val palette = rememberArtworkPalette(state.artworkUrl)
     val theme = state.theme
 
     ThemeTransitionHost(transition, reduceMotion, themeKey = { viewModel.state.value.theme.id }) {
-        OndaraTheme(theme, artwork = palette, reduceMotion = reduceMotion) {
+        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite) {
             val dark = OndaraTheme.colors.isDark
             val view = LocalView.current
             SideEffect {
@@ -379,7 +391,9 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
         OndaraBackground(
             Modifier.hazeSource(haze),
             blurredArtwork = {
-                if (state.artworkUrl != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (state.artworkUrl != null && OndaraTheme.lite) {
+                    SoftBlurArtwork(state.artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f })
+                } else if (state.artworkUrl != null && OndaraTheme.blurEffects) {
                     Artwork(
                         state.artworkUrl,
                         Modifier.fillMaxSize().graphicsLayer {

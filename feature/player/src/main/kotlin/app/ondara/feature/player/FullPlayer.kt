@@ -1,6 +1,5 @@
 package app.ondara.feature.player
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -32,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,7 +91,7 @@ internal fun FullPlayer(
     val song = player.current ?: return
     val layout = resolvePlayerLayout(state.settings.playerLayout, OndaraTheme.spec.playerLayout)
     val canvasEnabled = active && layout == PlayerLayout.CINEMATIC &&
-        state.settings.videoBackground && !OndaraTheme.motion.reduced
+        state.settings.videoBackground && !OndaraTheme.motion.reduced && !OndaraTheme.lite
     DisposableEffect(canvasEnabled) {
         onEvent(PlayerEvent.CanvasActive(canvasEnabled))
         onDispose { onEvent(PlayerEvent.CanvasActive(false)) }
@@ -207,7 +207,7 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
     val colors = OndaraTheme.colors
     when (layout) {
         PlayerLayout.ARTWORK_HERO -> if (!OndaraTheme.spec.accentPulse) MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize()) else NeonGlow()
-        PlayerLayout.IMMERSIVE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && song.thumbnailUrl != null) {
+        PlayerLayout.IMMERSIVE -> if (OndaraTheme.blurEffects && song.thumbnailUrl != null) {
             Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }.blur(90.dp), shape = RectangleShape, sizePx = 240)
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.7f)))
         } else {
@@ -270,7 +270,10 @@ private fun VinylArtwork(song: Song, playing: Boolean, modifier: Modifier) {
     val reduced = OndaraTheme.motion.reduced
     var rotation by remember { mutableFloatStateOf(0f) }
     val speed by animateFloatAsState(if (playing && !reduced) 1f else 0f, OndaraTheme.motion.gentle(), label = "vinylSpeed")
-    LaunchedEffect(Unit) {
+    // Solo gira (y pide fotogramas) mientras tiene velocidad: parado no despierta el reloj de fotogramas.
+    val spinning by remember { derivedStateOf { speed > 0f } }
+    LaunchedEffect(spinning) {
+        if (!spinning) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->

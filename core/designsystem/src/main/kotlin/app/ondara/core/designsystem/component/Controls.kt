@@ -361,19 +361,23 @@ fun OndaraTextField(
 @Composable
 fun Skeleton(modifier: Modifier = Modifier, shape: Shape = OndaraTheme.shapes.small) {
     val colors = OndaraTheme.colors
-    val reduced = OndaraTheme.motion.reduced
+    val base = colors.surfaceHigh
+    // Estático con movimiento reducido o en modo ligero: una lista llena de shimmers mantiene el reloj de
+    // fotogramas despierto y redibuja cada marcador 60 veces por segundo.
+    if (OndaraTheme.motion.reduced || OndaraTheme.lite) {
+        Box(modifier.clip(shape).background(base))
+        return
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val phase by transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "phase",
     )
-    val base = colors.surfaceHigh
     val shine = colors.onBackground.copy(alpha = 0.08f)
     Box(
         modifier
             .clip(shape)
             .background(base)
             .drawBehind {
-                if (reduced) return@drawBehind
                 val w = size.width
                 val x = (phase * 2f - 0.5f) * w
                 drawRect(Brush.horizontalGradient(listOf(Color.Transparent, shine, Color.Transparent), x - w * 0.4f, x + w * 0.4f))

@@ -7,12 +7,14 @@ import androidx.core.content.edit
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import app.ondara.core.data.ApplicationScope
+import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.source.resolver.NewPipeStrategy
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
@@ -77,15 +79,24 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         }
     }
 
-    /** Coil comparte el OkHttp de la app (mismo pool de conexiones que el resto de la red). */
-    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
-        .components { add(OkHttpNetworkFetcherFactory(callFactory = { okHttp })) }
-        .crossfade(true)
-        .build()
+    /**
+     * Coil comparte el OkHttp de la app (mismo pool de conexiones que el resto de la red). En equipos de gama baja
+     * la caché en memoria se limita al 15 % de la RAM de la app (menos presión del recolector y menos cierres por
+     * memoria) y no hay fundido al cargar cada portada.
+     */
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val lowEnd = DevicePerformance.isLowEnd(this)
+        return ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { okHttp })) }
+            .crossfade(!lowEnd)
+            .apply { if (lowEnd) memoryCache { MemoryCache.Builder().maxSizePercent(context, LOW_END_IMAGE_CACHE).build() } }
+            .build()
+    }
 
     private companion object {
         const val CRASH_PREFS = "crash"
         const val CRASH_ENABLED = "enabled"
+        const val LOW_END_IMAGE_CACHE = 0.15
     }
 }
 

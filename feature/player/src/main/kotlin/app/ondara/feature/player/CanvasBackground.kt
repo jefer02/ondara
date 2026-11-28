@@ -3,7 +3,6 @@ package app.ondara.feature.player
 
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
-import android.os.Build
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +30,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.CanvasState
 import app.ondara.core.model.CanvasSurfaces
 import app.ondara.core.ui.Artwork
+import app.ondara.core.ui.SoftBlurArtwork
 
 /** Parte superior de la pantalla que ocupa la imagen (o el clip) nítida; debajo queda su versión desenfocada. */
 internal const val BACKDROP_SHARP_FRACTION = 0.62f
@@ -50,7 +50,7 @@ internal fun CanvasBackground(
     val colors = OndaraTheme.colors
     val duration = motion.slowMs.coerceIn(300, 400)
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
-        if (!motion.reduced) repeat(2) { slot ->
+        if (!motion.reduced && !OndaraTheme.lite) repeat(2) { slot ->
             val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
             val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
             CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
@@ -66,14 +66,19 @@ internal fun CanvasBackground(
  */
 @Composable
 internal fun ArtworkBackdrop(artworkUrl: String?, modifier: Modifier = Modifier, sharpContent: @Composable BoxScope.() -> Unit = {}) {
+    val blur = OndaraTheme.blurEffects
     Box(modifier.clipToBounds()) {
         MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize())
-        Artwork(
-            artworkUrl,
-            Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
-                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(48.dp) else Modifier),
-            shape = RectangleShape, playing = true, sizePx = 96,
-        )
+        if (blur) {
+            Artwork(
+                artworkUrl,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }.blur(48.dp),
+                shape = RectangleShape, playing = true, sizePx = 96,
+            )
+        } else {
+            // Sin blur en tiempo real (Android < 12 o modo ligero): desenfoque calculado una vez en CPU.
+            SoftBlurArtwork(artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f })
+        }
         Box(
             Modifier.fillMaxWidth().fillMaxHeight(BACKDROP_SHARP_FRACTION)
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }

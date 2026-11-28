@@ -74,13 +74,20 @@ fun formatPosition(ms: Long): String = formatDuration((ms / 1000).toInt()).ifEmp
 /** Barras animadas que marcan la fila que está sonando. */
 @Composable
 fun PlayingBars(modifier: Modifier = Modifier, animate: Boolean = true, color: Color = OndaraTheme.colors.accent) {
-    val transition = rememberInfiniteTransition(label = "bars")
-    val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "phase")
     val moving = animate && !OndaraTheme.motion.reduced
+    // Sin animación no se crea la transición infinita: seguiría pidiendo fotogramas aunque no se vea.
+    val phase: () -> Float = if (moving) {
+        val transition = rememberInfiniteTransition(label = "bars")
+        val state = transition.animateFloat(0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "phase")
+        ({ state.value })
+    } else {
+        { 0f }
+    }
     Canvas(modifier.size(18.dp)) {
         val barW = size.width / 5f
+        val p = phase()
         listOf(0.9f, 0.4f, 0.7f).forEachIndexed { i, base ->
-            val level = if (moving) (base + (if (i % 2 == 0) phase else 1f - phase) * 0.6f).rem(1f).coerceIn(0.2f, 1f) else base
+            val level = if (moving) (base + (if (i % 2 == 0) p else 1f - p) * 0.6f).rem(1f).coerceIn(0.2f, 1f) else base
             val h = size.height * level
             drawRoundRect(color, Offset(i * barW * 2f, size.height - h), Size(barW, h), CornerRadius(barW / 2))
         }

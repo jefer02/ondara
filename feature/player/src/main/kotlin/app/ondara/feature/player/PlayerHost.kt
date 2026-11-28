@@ -63,6 +63,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.Nav
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal const val KEY_ARTWORK = "player-artwork"
@@ -203,8 +204,19 @@ private fun MiniPlayer(
     val song = player.current ?: return
     val colors = OndaraTheme.colors
     var progress by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(player.durationMs) {
-        while (true) withFrameMillis { progress = if (player.durationMs > 0) positionMs().toFloat() / player.durationMs else 0f }
+    val lite = OndaraTheme.lite
+    LaunchedEffect(player.durationMs, player.isPlaying, lite) {
+        fun update() { progress = if (player.durationMs > 0) positionMs().toFloat() / player.durationMs else 0f }
+        update()
+        // En pausa la barra apenas cambia (solo con un seek externo): una consulta por segundo basta y no se
+        // despierta el reloj de fotogramas. En modo ligero, 4 por segundo (la barra avanza < 1 px entre ellas).
+        while (true) {
+            when {
+                !player.isPlaying -> { delay(PAUSED_PROGRESS_MS); update() }
+                lite -> { delay(LITE_PROGRESS_MS); update() }
+                else -> withFrameMillis { update() }
+            }
+        }
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val showNext = maxWidth >= 220.dp
@@ -249,3 +261,6 @@ private fun MiniPlayer(
         }
     }
 }
+
+private const val LITE_PROGRESS_MS = 250L
+private const val PAUSED_PROGRESS_MS = 1_000L

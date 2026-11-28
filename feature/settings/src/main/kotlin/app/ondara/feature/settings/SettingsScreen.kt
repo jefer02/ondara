@@ -33,7 +33,9 @@ import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Skeleton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.PerformanceMode
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.ui.CollectEffects
 import app.ondara.core.ui.NameDialog
@@ -114,6 +116,29 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 ) {
                     listOf("THEME" to "Según el tema", "SYSTEM" to "Sistema", "LIGHT" to "Claro", "DARK" to "Oscuro").forEach { (value, label) ->
                         OndaraChip(label, settings.appearance == value, { update { it.copy(appearance = value) } })
+                    }
+                }
+            }
+        }
+        item(key = "performance", contentType = "setting") {
+            val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
+            val lite = DevicePerformance.resolveLite(PerformanceMode.from(settings.performanceMode), lowEnd)
+            Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
+                SettingRow(
+                    "Modo ligero",
+                    subtitle = (if (lowEnd) "Este equipo es de gama baja. " else "") +
+                        (if (lite) "Activo: sin desenfoques, vidrio, vídeo de fondo ni animaciones continuas; vídeo hasta 480p"
+                        else "Inactivo: todos los efectos visuales"),
+                    icon = OndaraIcons.Bolt,
+                )
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
+                    horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+                ) {
+                    listOf(
+                        PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre", PerformanceMode.FULL to "Nunca",
+                    ).forEach { (mode, label) ->
+                        OndaraChip(label, PerformanceMode.from(settings.performanceMode) == mode, { update { it.copy(performanceMode = mode.name) } })
                     }
                 }
             }

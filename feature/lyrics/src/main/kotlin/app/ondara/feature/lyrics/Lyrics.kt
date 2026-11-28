@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberUpdatedState
 import app.ondara.core.designsystem.component.MarqueeText
 import app.ondara.core.designsystem.theme.ColorMath
+import app.ondara.core.ui.SoftBlurArtwork
 import app.ondara.core.ui.rememberArtworkPalette
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -16,7 +17,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import app.ondara.core.designsystem.theme.LocalOndaraColors
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -297,13 +297,11 @@ private fun lyricsDismissGesture(onClose: (() -> Unit)?): Modifier {
 @Composable
 private fun LyricsBackground(url: String?, veil: Color) {
     if (url != null) {
-        val artwork = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier.scale(1.25f).blur(80.dp)
+        if (OndaraTheme.blurEffects) {
+            Artwork(url, Modifier.fillMaxSize().scale(1.25f).blur(80.dp), shape = RectangleShape, sizePx = 240, playing = true)
         } else {
-            Modifier
+            SoftBlurArtwork(url, Modifier.fillMaxSize().scale(1.25f))
         }
-        val pixels = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 240 else 12
-        Artwork(url, Modifier.fillMaxSize().then(artwork), shape = RectangleShape, sizePx = pixels, playing = true)
     }
     Box(Modifier.fillMaxSize().background(veil.copy(alpha = .94f)))
 }
@@ -485,7 +483,7 @@ private fun LyricLineRow(line: LyricLine, distance: Int, isActive: Boolean, posi
     val motion = OndaraTheme.motion
     val style = OndaraTheme.type.lyric.copy(fontWeight = FontWeight.Bold)
     val emphasis by animateFloatAsState(if (isActive) 1f else 0f, motion.spring(), label = "lyricEmphasis")
-    val blurRadius = if (isActive || motion.reduced || OndaraTheme.materials.blur == 0.dp || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+    val blurRadius = if (isActive || motion.reduced || OndaraTheme.materials.blur == 0.dp || !OndaraTheme.blurEffects) {
         0.dp
     } else {
         (distance * 1.2f).coerceAtMost(5f).dp
