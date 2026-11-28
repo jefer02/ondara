@@ -29,3 +29,5 @@ El usuario autorizó usar tokens de Claude: el resto lo hace Claude directamente
 ## Siguiente paso exacto
 Ninguno pendiente en v5. Para el usuario: instalar el APK de depuración y medir en el teléfono los tiempos de la
 tabla de AGENT.md (canción nueva, siguiente canción, canvas). Revisar también los gestos y el desenfoque a 60 fps.
+
+- cdfc1c8 vídeo centrado en modo vídeo; corazón de favoritos en Cine; «No me interesa» al menú.
