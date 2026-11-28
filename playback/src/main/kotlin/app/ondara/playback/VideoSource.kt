@@ -23,7 +23,8 @@ class YouTubeCanvasProvider(
     private val lyrics: LyricsRepository,
     private val allowed: () -> Boolean,
 ) : CanvasProvider {
-    override val timeoutMs = 6_000L
+    // Búsqueda + NewPipe (JS + Rhino): en un móvil puede pasar de 6 s. No bloquea nada: el canvas entra al llegar.
+    override val timeoutMs = 20_000L
 
     /** O(r log r) candidatos; O(n) líneas de letra local. Ambas rutas de vídeo arrancan juntas. */
     override suspend fun resolve(song: Song): CanvasResult? {

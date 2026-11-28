@@ -116,6 +116,8 @@ abstract class DataModule {
                     newPipe,
                 ),
                 cache = ResolvedStreamCache(capacity = 128),
+                // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
+                videoStrategies = listOf(newPipe),
             )
 
         @Provides

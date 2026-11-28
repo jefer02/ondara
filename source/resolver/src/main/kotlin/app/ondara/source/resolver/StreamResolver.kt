@@ -39,11 +39,19 @@ class StreamResolver(
     private val graceMs: Long = 800,
     private val timeoutMs: Long = 4_000,
     private val clockMs: () -> Long = PerfLog::now,
+    /**
+     * Estrategias de vídeo, en orden. Por defecto, las de audio que saben de vídeo. En la app solo NewPipe:
+     * las URLs del cliente IOS de InnerTube solo aceptan rangos acotados y ExoPlayer pide rangos abiertos
+     * (`bytes=N-`), así que devolvían 403 y ni el canvas ni el modo vídeo llegaban a sonar.
+     */
+    videoStrategies: List<VideoStreamStrategy>? = null,
+    /** El vídeo no bloquea el audio: NewPipe (JS + Rhino) puede tardar varios segundos en un móvil. */
+    private val videoTimeoutMs: Long = 20_000,
 ) {
     private val locks = KeyedMutex()
 
     /** Las estrategias de audio que además saben de vídeo, en el mismo orden de prioridad. */
-    private val videoStrategies = strategies.filterIsInstance<VideoStreamStrategy>()
+    private val videoStrategies = videoStrategies ?: strategies.filterIsInstance<VideoStreamStrategy>()
     private val searchStrategies = strategies.filterIsInstance<VideoSearchStrategy>()
 
     suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
@@ -122,7 +130,7 @@ class StreamResolver(
     }
 
     private suspend fun runVideoChain(videoId: String, songId: String): ResolvedVideo? {
-        val result = race(songId, "video", videoStrategies.map { it.name }) { index ->
+        val result = race(songId, "video", videoStrategies.map { it.name }, videoTimeoutMs) { index ->
             videoStrategies[index].resolveVideo(videoId).getOrThrow().also {
                 check(it.hasVideo && videoCache.usable(it)) { "Vídeo vacío o caducado" }
             }
@@ -132,7 +140,7 @@ class StreamResolver(
 
     private suspend fun runChain(videoId: String, quality: AudioQuality, skip: String?): ResolvedStream {
         val ordered = strategies.filter { it.name != skip }
-        return race(videoId, "audio", ordered.map { it.name }) { index ->
+        return race(videoId, "audio", ordered.map { it.name }, timeoutMs) { index ->
             ordered[index].resolve(videoId, quality).getOrThrow().also {
                 check(it.url.isNotBlank() && cache.usable(it)) { "URL de audio vacía o caducada" }
             }
@@ -148,14 +156,14 @@ class StreamResolver(
      * El temporizador despierta al árbitro aunque ninguna estrategia complete al cerrar la ventana.
      */
     private suspend fun <T : Any> race(
-        id: String, type: String, names: List<String>, load: suspend (Int) -> T,
+        id: String, type: String, names: List<String>, timeout: Long, load: suspend (Int) -> T,
     ): Result<T> = coroutineScope {
         val deadline = clockMs() + graceMs
         val arrivals = Channel<Arrival<T>?>(Channel.UNLIMITED)
         val event = PerfLog.event(id)
         val jobs = names.mapIndexed { index, name ->
             launch {
-                val result = attempt(id, "$type/$name", event) { load(index) }
+                val result = attempt(id, "$type/$name", event, timeout) { load(index) }
                 arrivals.trySend(Arrival(index, clockMs(), result))
             }
         }
@@ -197,11 +205,11 @@ class StreamResolver(
     }
 
     private suspend fun <T : Any> attempt(
-        id: String, stage: String, event: PerfLog.Event?, load: suspend () -> T,
+        id: String, stage: String, event: PerfLog.Event?, timeout: Long, load: suspend () -> T,
     ): Result<T> {
         val start = clockMs()
         val result = try {
-            Result.success(withTimeoutOrNull(timeoutMs) { load() } ?: throw TimeoutException("$stage excedió $timeoutMs ms"))
+            Result.success(withTimeoutOrNull(timeout) { load() } ?: throw TimeoutException("$stage excedió $timeout ms"))
         } catch (error: Exception) {
             Result.failure(error)
         }

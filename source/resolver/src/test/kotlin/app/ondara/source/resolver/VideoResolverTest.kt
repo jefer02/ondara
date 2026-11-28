@@ -176,6 +176,32 @@ class VideoResolverTest {
         StreamResolver(strategies.toList(), ResolvedStreamCache(), ResolvedVideoCache(capacity = 2, safetyMarginMs = 60_000) { clock })
 
     @Test
+    fun `el video usa solo las estrategias indicadas aunque otra responda antes`() = runTest {
+        val innerTube = Fake("innertube")
+        val newPipe = Fake("newpipe")
+        val resolver = StreamResolver(
+            listOf(innerTube, newPipe), ResolvedStreamCache(), ResolvedVideoCache(capacity = 2, safetyMarginMs = 60_000) { clock },
+            videoStrategies = listOf(newPipe),
+        )
+        assertEquals("newpipe", resolver.resolveVideo("v1")?.source)
+        assertEquals(0, innerTube.calls)
+    }
+
+    @Test
+    fun `el video tolera estrategias lentas mas alla del limite del audio`() = runTest {
+        val slow = object : StreamStrategy, VideoStreamStrategy {
+            override val name = "lenta"
+            override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = Result.failure(IllegalStateException("n/a"))
+            override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> {
+                delay(9_000)
+                return Result.success(resolved(videoId, name, 6 * 3_600_000L))
+            }
+        }
+        val resolver = StreamResolver(listOf(slow), ResolvedStreamCache(), ResolvedVideoCache(capacity = 2, safetyMarginMs = 60_000) { clock })
+        assertEquals("lenta", resolver.resolveVideo("v1")?.source)
+    }
+
+    @Test
     fun `first video strategy that works wins and is cached`() = runTest {
         val a = Fake("a", fail = true)
         val b = Fake("b")
