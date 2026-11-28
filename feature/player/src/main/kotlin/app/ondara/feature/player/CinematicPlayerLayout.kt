@@ -12,11 +12,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,7 +44,7 @@ internal fun CinematicPlayerLayout(
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     var panel by remember { mutableStateOf("") }
-    var videoFullscreen by remember { mutableStateOf(false) }
+    var videoFullscreen by rememberSaveable { mutableStateOf(false) }
     var added by remember(song.id) { mutableStateOf(false) }
     var wave by remember { mutableStateOf(0L to 0L) }
     val haptics = rememberHaptics()
@@ -55,8 +57,11 @@ internal fun CinematicPlayerLayout(
             gestures.value(PlayerEvent.SeekBy(delta)); wave = System.nanoTime() to delta
         })
     }) {
+        val videoMode = state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable
         Box(Modifier.fillMaxSize().progressiveBottomBlur()) {
-            CanvasBackground(
+            // En modo vídeo el clip de fondo se retira: el vídeo vive en su cuadro y detrás solo queda la
+            // portada desenfocada y oscurecida (dos vídeos a la vez distraían).
+            if (videoMode) VideoModeBackdrop(song.thumbnailUrl) else CanvasBackground(
                 state.canvas, state.canvasSurfaces, song.thumbnailUrl,
                 { slot, surface -> onEvent(PlayerEvent.CanvasSurface(slot, surface)) },
                 Modifier.fillMaxSize(),
@@ -88,11 +93,11 @@ internal fun CinematicPlayerLayout(
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = Color.White)
                 }
                 // Modo vídeo: el clip va en un cuadro 16:9 bajo el encabezado (ampliable a pantalla completa).
-                if (state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable) {
+                if (videoMode) {
                     VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true }, Modifier.padding(top = spacing.md))
                 }
                 Spacer(Modifier.weight(1f).fillMaxWidth())
-                if (!compact && !song.isLocal && !state.videoMode.requested) CinematicLyricBox(lyrics.currentLine)
+                if (!compact && !song.isLocal && !state.videoMode.requested && state.settings.playerLyrics) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song.thumbnailUrl, Modifier.size(spacing.touch), playing = true)
                     with(sharedScope) {
@@ -120,7 +125,7 @@ internal fun CinematicPlayerLayout(
         if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate)
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }
 
@@ -157,6 +162,29 @@ internal fun openAudioOutput(context: Context) {
         } catch (_: Exception) { /* Prueba el siguiente panel del sistema. */ }
     }
     Toast.makeText(context, "No hay selector de salida de audio disponible", Toast.LENGTH_SHORT).show()
+}
+
+/** Fondo del modo vídeo: portada ampliada, desenfocada (API 31+) y oscurecida. */
+@Composable
+private fun VideoModeBackdrop(url: String?) {
+    Box(Modifier.fillMaxSize()) {
+        Artwork(
+            url,
+            Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }
+                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(60.dp) else Modifier),
+            shape = androidx.compose.ui.graphics.RectangleShape, sizePx = 240, playing = true,
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+    }
+}
+
+/** Línea actual de la letra en los diseños con portada; reserva dos líneas para que nada salte entre versos. */
+@Composable
+internal fun PlayerLyricLine(currentLine: @Composable (Modifier) -> Unit, color: Color, modifier: Modifier = Modifier) {
+    val height = with(androidx.compose.ui.platform.LocalDensity.current) { OndaraTheme.type.lyric.lineHeight.toDp() * 2 }
+    Box(modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomStart) {
+        CompositionLocalProvider(LocalContentColor provides color) { currentLine(Modifier.fillMaxSize()) }
+    }
 }
 
 /** Reserva tres líneas transparentes aunque la canción esté entre versos. */

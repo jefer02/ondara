@@ -144,6 +144,9 @@ internal fun FullPlayer(
                     }
                 }
 
+                if (state.settings.playerLyrics && !song.isLocal) {
+                    PlayerLyricLine(lyrics.currentLine, colors.onBackground, Modifier.padding(horizontal = spacing.xxl, vertical = spacing.xs))
+                }
                 // Título + favorito.
                 Row(Modifier.fillMaxWidth().padding(horizontal = spacing.xxl), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
@@ -195,7 +198,7 @@ internal fun FullPlayer(
             }
         }
     }
-    if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate)
+    if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
 }
 
 /** Fondo del reproductor: mesh gradient de la portada, portada desenfocada al máximo, o liso. */

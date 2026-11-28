@@ -84,13 +84,25 @@ internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foregrou
 }
 
 @Composable
-internal fun PlayerSongMenu(song: Song, streamInfo: StreamInfo?, onDismiss: () -> Unit, onNavigate: (Nav) -> Unit) {
+internal fun PlayerSongMenu(
+    song: Song,
+    streamInfo: StreamInfo?,
+    onDismiss: () -> Unit,
+    onNavigate: (Nav) -> Unit,
+    lyricsShown: Boolean? = null,
+    onToggleLyrics: () -> Unit = {},
+) {
     SongMenuSheet(
         song, onDismiss,
         onArtist = { onNavigate(Nav.Artist(it)) },
         onAlbum = { onNavigate(Nav.Album(it)) },
         streamDetails = streamInfo?.label(),
-        extra = { MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) }) },
+        extra = {
+            if (lyricsShown != null && !song.isLocal) {
+                MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
+            }
+            MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) })
+        },
     )
 }
 

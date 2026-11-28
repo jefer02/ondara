@@ -40,6 +40,7 @@ sealed interface PlayerSettingsEvent {
     data class Video(val enabled: Boolean) : PlayerSettingsEvent
     data class Wifi(val enabled: Boolean) : PlayerSettingsEvent
     data class Dither(val enabled: Boolean) : PlayerSettingsEvent
+    data class Lyrics(val enabled: Boolean) : PlayerSettingsEvent
 }
 
 @HiltViewModel
@@ -60,6 +61,7 @@ class PlayerSettingsViewModel @Inject constructor(
                     is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled)
                     is PlayerSettingsEvent.Wifi -> it.copy(videoWifiOnly = event.enabled)
                     is PlayerSettingsEvent.Dither -> it.copy(ditherVideo = event.enabled)
+                    is PlayerSettingsEvent.Lyrics -> it.copy(playerLyrics = event.enabled)
                 }
             }
         }
@@ -109,6 +111,11 @@ internal fun PlayerSettingsContent(
             } else {
                 LayoutPreview(state, positionFlow, Modifier.padding(spacing.screen))
             }
+        }
+        item(key = "lyrics", contentType = "switch") {
+            SettingRow("Letra en el reproductor", subtitle = "La línea que suena, en todos los diseños", trailing = {
+                OndaraSwitch(state.settings.playerLyrics, { onEvent(PlayerSettingsEvent.Lyrics(it)) })
+            })
         }
         item(key = "video", contentType = "switch") {
             SettingRow("Clip de fondo en Cine", trailing = {

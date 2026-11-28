@@ -5,16 +5,18 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.view.Surface
 import android.view.TextureView
-import androidx.activity.compose.BackHandler
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -33,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -41,6 +42,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -89,6 +93,7 @@ private fun VideoSurfaceView(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
     val playing = state.videoMode is VideoModeState.Playing
     val opacity by animateFloatAsState(if (playing) 1f else 0f, tween(if (OndaraTheme.motion.reduced) 0 else VIDEO_FADE_MS), label = "video")
     val size = state.videoSize
+    val sizeState = rememberUpdatedState(size)
     val target = remember { arrayOfNulls<Surface>(1) }
     fun release() {
         target[0]?.let {
@@ -102,6 +107,8 @@ private fun VideoSurfaceView(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
         factory = { context ->
             TextureView(context).apply {
                 isOpaque = false
+                // El recorte depende del tamaño de la vista: se recalcula al girar o al pasar a pantalla completa.
+                addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> (v as TextureView).crop(sizeState.value.first, sizeState.value.second) }
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
                         target[0] = Surface(texture)
@@ -156,32 +163,41 @@ internal fun VideoModeCard(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit,
  */
 @Composable
 internal fun VideoFullscreen(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, onExit: () -> Unit) {
-    val view = LocalView.current
-    val activity = view.context.findActivity()
-    BackHandler(onBack = onExit)
+    val activity = LocalView.current.context.findActivity()
     val landscape = state.videoAspect() >= 1f
-    DisposableEffect(activity, landscape) {
-        val window = activity?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val previous = activity?.requestedOrientation
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
-        if (landscape) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-            if (previous != null) activity.requestedOrientation = previous
-        }
-    }
     // Si el modo vídeo se apaga o falla, se sale solo.
     if (state.videoMode !is VideoModeState.Playing && state.videoMode !is VideoModeState.Loading) {
         LaunchedEffect(Unit) { onExit() }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { } }, contentAlignment = Alignment.Center) {
-        VideoSurfaceView(state, onEvent, Modifier.fillMaxWidth().aspectRatio(state.videoAspect(), matchHeightConstraintsFirst = !landscape))
-        OndaraIconButton(
-            OndaraIcons.Shrink, "Salir de pantalla completa", onExit,
-            Modifier.align(Alignment.TopEnd).padding(OndaraTheme.spacing.md), tint = Color.White,
-        )
+    DisposableEffect(activity, landscape) {
+        val previous = activity?.requestedOrientation
+        if (landscape) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { if (previous != null) activity.requestedOrientation = previous }
+    }
+    // Ventana propia (Dialog) encima de toda la app: sin las esquinas redondeadas del reproductor y con
+    // las barras del sistema ocultas de verdad, también en la zona del recorte de la cámara.
+    Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+            if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+            }
+            val controller = window?.let { WindowCompat.getInsetsController(it, dialogView) }
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+            onDispose { }
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            // Caja con la proporción real del vídeo, lo más grande posible sin recortar ni estirar.
+            VideoSurfaceView(state, onEvent, Modifier.aspectRatio(state.videoAspect(), matchHeightConstraintsFirst = landscape))
+            OndaraIconButton(
+                OndaraIcons.Shrink, "Salir de pantalla completa", onExit,
+                Modifier.align(Alignment.TopEnd).padding(OndaraTheme.spacing.md), tint = Color.White,
+            )
+        }
     }
 }
 

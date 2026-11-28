@@ -40,6 +40,7 @@ data class PlayerUiState(
 sealed interface PlayerEvent {
     data class SeekBy(val deltaMs: Long) : PlayerEvent
     data object NotInterested : PlayerEvent
+    data object TogglePlayerLyrics : PlayerEvent
     data class CanvasActive(val active: Boolean) : PlayerEvent
     data class CanvasSurface(val slot: Int, val surface: Any?) : PlayerEvent
     data object TogglePlay : PlayerEvent
@@ -102,10 +103,20 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
     }
 
+    private fun onQueueEvent(event: PlayerEvent) {
+        when (event) {
+            PlayerEvent.NotInterested -> player.removeQueueItem(state.value.player.currentIndex)
+            is PlayerEvent.SkipTo -> player.skipToIndex(event.index)
+            is PlayerEvent.MoveQueueItem -> player.moveQueueItem(event.from, event.to)
+            is PlayerEvent.RemoveQueueItem -> player.removeQueueItem(event.index)
+            else -> Unit
+        }
+    }
+
     override fun onEvent(event: PlayerEvent) {
         when (event) {
             is PlayerEvent.SeekBy -> player.seekBy(event.deltaMs)
-            PlayerEvent.NotInterested -> player.removeQueueItem(state.value.player.currentIndex)
+            PlayerEvent.TogglePlayerLyrics -> viewModelScope.launch { settings.update { it.copy(playerLyrics = !it.playerLyrics) } }
             is PlayerEvent.CanvasActive -> setCanvasActive(event.active)
             is PlayerEvent.CanvasSurface -> canvas.setSurface(event.slot, event.surface)
             PlayerEvent.TogglePlay -> player.togglePlayPause()
@@ -115,9 +126,7 @@ class PlayerViewModel @Inject constructor(
             PlayerEvent.ToggleShuffle -> player.toggleShuffle()
             PlayerEvent.CycleRepeat -> player.cycleRepeat()
             PlayerEvent.ToggleFavorite -> toggleFavorite()
-            is PlayerEvent.SkipTo -> player.skipToIndex(event.index)
-            is PlayerEvent.MoveQueueItem -> player.moveQueueItem(event.from, event.to)
-            is PlayerEvent.RemoveQueueItem -> player.removeQueueItem(event.index)
+            PlayerEvent.NotInterested, is PlayerEvent.SkipTo, is PlayerEvent.MoveQueueItem, is PlayerEvent.RemoveQueueItem -> onQueueEvent(event)
             is PlayerEvent.SleepTimer -> player.setSleepTimer(event.minutes)
             PlayerEvent.ToggleVideoMode, is PlayerEvent.VideoSurface, is PlayerEvent.VideoSurfaceGone, is PlayerEvent.VideoVisible, PlayerEvent.VideoNoticeShown -> onVideoEvent(event)
         }

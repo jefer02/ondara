@@ -59,6 +59,8 @@ data class UserSettings(
     val avatarRevision: Long = 0,
     /** Calidad de streaming en redes medidas, normalmente datos móviles. */
     val streamQualityMobile: AudioQuality = AudioQuality.NORMAL,
+    /** Letra sincronizada (línea actual) dentro del reproductor, en todos los diseños. */
+    val playerLyrics: Boolean = true,
 ) {
     companion object {
         const val PLAYER_LAYOUT_THEME = "THEME"
