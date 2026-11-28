@@ -2,6 +2,8 @@ package app.ondara.feature.player
 
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.domain.LibraryRepository
+import app.ondara.core.domain.VideoModeController
+import app.ondara.core.domain.VideoModeState
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.CanvasController
 import app.ondara.core.model.UserSettings
@@ -28,6 +30,11 @@ data class PlayerUiState(
     val canvasSurfaces: CanvasSurfaces = CanvasSurfaces(),
     val settings: UserSettings = UserSettings(),
     val streamInfo: StreamInfo? = null,
+    val videoMode: VideoModeState = VideoModeState.Off,
+    /** La canción actual tiene vídeo: solo entonces aparece el selector "Canción · Vídeo". */
+    val videoAvailable: Boolean = false,
+    val videoNotice: String? = null,
+    val videoSize: Pair<Int, Int> = 0 to 0,
 )
 
 sealed interface PlayerEvent {
@@ -46,6 +53,10 @@ sealed interface PlayerEvent {
     data class MoveQueueItem(val from: Int, val to: Int) : PlayerEvent
     data class RemoveQueueItem(val index: Int) : PlayerEvent
     data class SleepTimer(val minutes: Int?) : PlayerEvent
+    data object ToggleVideoMode : PlayerEvent
+    data class VideoSurface(val surface: Any?) : PlayerEvent
+    data class VideoVisible(val visible: Boolean) : PlayerEvent
+    data object VideoNoticeShown : PlayerEvent
 }
 
 @HiltViewModel
@@ -54,6 +65,7 @@ class PlayerViewModel @Inject constructor(
     private val library: LibraryRepository,
     private val canvas: CanvasController,
     private val settings: SettingsRepository,
+    private val video: VideoModeController,
 ) : MviViewModel<PlayerUiState, PlayerEvent, Nothing>(PlayerUiState()) {
     init {
         viewModelScope.launch { canvas.surfaces.collect { setState { copy(canvasSurfaces = it) } } }
@@ -61,6 +73,10 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
         viewModelScope.launch { player.state.collect { setState { copy(player = it) } } }
         viewModelScope.launch { player.streamInfo.collect { setState { copy(streamInfo = it) } } }
+        viewModelScope.launch { video.state.collect { setState { copy(videoMode = it) } } }
+        viewModelScope.launch { video.available.collect { setState { copy(videoAvailable = it) } } }
+        viewModelScope.launch { video.notice.collect { setState { copy(videoNotice = it) } } }
+        viewModelScope.launch { video.videoSize.collect { setState { copy(videoSize = it) } } }
         viewModelScope.launch {
             player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
                 .flatMapLatest { id -> if (id == null) flowOf(false) else library.isFavorite(id) }
@@ -102,6 +118,17 @@ class PlayerViewModel @Inject constructor(
             is PlayerEvent.MoveQueueItem -> player.moveQueueItem(event.from, event.to)
             is PlayerEvent.RemoveQueueItem -> player.removeQueueItem(event.index)
             is PlayerEvent.SleepTimer -> player.setSleepTimer(event.minutes)
+            PlayerEvent.ToggleVideoMode, is PlayerEvent.VideoSurface, is PlayerEvent.VideoVisible, PlayerEvent.VideoNoticeShown -> onVideoEvent(event)
+        }
+    }
+
+    private fun onVideoEvent(event: PlayerEvent) {
+        when (event) {
+            PlayerEvent.ToggleVideoMode -> video.toggle()
+            is PlayerEvent.VideoSurface -> video.setSurface(event.surface)
+            is PlayerEvent.VideoVisible -> video.setVisible(event.visible)
+            PlayerEvent.VideoNoticeShown -> video.consumeNotice()
+            else -> Unit
         }
     }
 }

@@ -1,0 +1,147 @@
+package app.ondara.core.domain
+
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
+
+/** Modo vídeo del reproductor (v5): el fondo pasa del clip en bucle al vídeo completo, sin tocar el audio. */
+sealed interface VideoModeState {
+    data object Off : VideoModeState
+
+    /** Cargando: se mantiene el fondo actual hasta el primer fotograma. */
+    data class Loading(val songId: String) : VideoModeState
+    data class Playing(val songId: String) : VideoModeState
+
+    /** La canción actual no tiene vídeo: fondo normal y aviso breve; el modo sigue pedido. */
+    data class Unavailable(val songId: String) : VideoModeState
+    data class Error(val songId: String, val message: String) : VideoModeState
+
+    /** El usuario quiere vídeo (para seguir en modo vídeo al cambiar de canción). */
+    val requested: Boolean get() = this !is Off
+}
+
+sealed interface VideoModeEvent {
+    /** Toque en el selector. [hasVideo] = la canción actual tiene vídeo conocido. */
+    data class Toggle(val songId: String?, val hasVideo: Boolean) : VideoModeEvent
+    data class SongChanged(val songId: String?, val hasVideo: Boolean) : VideoModeEvent
+    data class FirstFrame(val songId: String) : VideoModeEvent
+    data class Failed(val songId: String, val message: String) : VideoModeEvent
+}
+
+/** Lo que el controlador debe hacer tras una transición. */
+sealed interface VideoModeEffect {
+    data class Load(val songId: String) : VideoModeEffect
+
+    /** Cancela la carga en curso (`Job.cancel()`) y detiene el reproductor de vídeo. */
+    data object Release : VideoModeEffect
+    data class Notify(val message: String) : VideoModeEffect
+}
+
+data class VideoModeTransition(val state: VideoModeState, val effects: List<VideoModeEffect> = emptyList())
+
+/**
+ * Máquina de estados explícita y pura del modo vídeo. O(1) por evento.
+ *
+ * - Off → Toggle con vídeo → Loading (+Load). Sin vídeo, el selector ni se muestra: se ignora.
+ * - Loading → Toggle repetido: se **ignora** (no se duplican reproductores ni cargas).
+ * - Loading/Playing → Toggle → Off (+Release).
+ * - Loading(id) → FirstFrame(id) → Playing(id) (crossfade en la UI). Un FirstFrame de otra canción se ignora.
+ * - Cualquier estado pedido → SongChanged con vídeo → Loading(nuevo) (+Release +Load); sin vídeo →
+ *   Unavailable (+Release +Notify), que vuelve a Loading en cuanto otra canción tenga vídeo.
+ * - Loading/Playing(id) → Failed(id) → Error (+Release); el audio nunca se toca.
+ */
+object VideoModeMachine {
+    fun reduce(state: VideoModeState, event: VideoModeEvent): VideoModeTransition = when (event) {
+        is VideoModeEvent.Toggle -> toggle(state, event)
+        is VideoModeEvent.SongChanged -> songChanged(state, event)
+        is VideoModeEvent.FirstFrame ->
+            if (state is VideoModeState.Loading && state.songId == event.songId) VideoModeTransition(VideoModeState.Playing(event.songId))
+            else VideoModeTransition(state)
+        is VideoModeEvent.Failed -> when {
+            state is VideoModeState.Loading && state.songId == event.songId ||
+                state is VideoModeState.Playing && state.songId == event.songId ->
+                VideoModeTransition(VideoModeState.Error(event.songId, event.message), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("No se pudo cargar el vídeo")))
+            else -> VideoModeTransition(state)
+        }
+    }
+
+    private fun toggle(state: VideoModeState, event: VideoModeEvent.Toggle): VideoModeTransition = when (state) {
+        is VideoModeState.Loading -> VideoModeTransition(state)
+        is VideoModeState.Playing -> VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
+        VideoModeState.Off, is VideoModeState.Unavailable, is VideoModeState.Error -> {
+            val id = event.songId
+            when {
+                state != VideoModeState.Off -> VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
+                id == null || !event.hasVideo -> VideoModeTransition(state)
+                else -> VideoModeTransition(VideoModeState.Loading(id), listOf(VideoModeEffect.Load(id)))
+            }
+        }
+    }
+
+    private fun songChanged(state: VideoModeState, event: VideoModeEvent.SongChanged): VideoModeTransition {
+        if (!state.requested) return VideoModeTransition(state)
+        val id = event.songId ?: return VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
+        val current = when (state) {
+            is VideoModeState.Loading -> state.songId
+            is VideoModeState.Playing -> state.songId
+            else -> null
+        }
+        if (current == id) return VideoModeTransition(state)
+        return if (event.hasVideo) {
+            VideoModeTransition(VideoModeState.Loading(id), listOf(VideoModeEffect.Release, VideoModeEffect.Load(id)))
+        } else {
+            VideoModeTransition(VideoModeState.Unavailable(id), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("Esta canción no tiene vídeo")))
+        }
+    }
+}
+
+/**
+ * Corrección de deriva del vídeo silenciado respecto al audio, que manda. O(1).
+ * - |deriva| ≤ 40 ms: velocidad 1.
+ * - 40 ms < |deriva| ≤ 150 ms: se mantiene la velocidad actual (histéresis, sin oscilar).
+ * - 150 ms < |deriva| ≤ 1 500 ms: velocidad 0,98–1,02× proporcional para alcanzar sin saltos.
+ * - |deriva| > 1 500 ms: seek.
+ */
+object DriftCorrector {
+    sealed interface Action {
+        data class Speed(val speed: Float) : Action
+        data class Seek(val positionMs: Long) : Action
+        data object Keep : Action
+    }
+
+    const val TOLERANCE_MS = 150L
+    const val SETTLED_MS = 40L
+    const val SEEK_MS = 1_500L
+
+    fun correct(audioMs: Long, videoMs: Long): Action {
+        val drift = videoMs - audioMs
+        val magnitude = abs(drift)
+        return when {
+            magnitude <= SETTLED_MS -> Action.Speed(1f)
+            magnitude <= TOLERANCE_MS -> Action.Keep
+            magnitude <= SEEK_MS -> {
+                val adjust = 0.005f + 0.015f * ((magnitude - TOLERANCE_MS).toFloat() / (SEEK_MS - TOLERANCE_MS))
+                Action.Speed(if (drift > 0) 1f - adjust else 1f + adjust)
+            }
+            else -> Action.Seek(audioMs)
+        }
+    }
+}
+
+/** Controlador del modo vídeo; lo implementa `:playback`. */
+interface VideoModeController {
+    val state: StateFlow<VideoModeState>
+
+    /** La canción actual tiene vídeo (el selector solo se muestra entonces). */
+    val available: StateFlow<Boolean>
+
+    /** Aviso breve pendiente ("Esta canción no tiene vídeo"); `null` tras mostrarlo. */
+    val notice: StateFlow<String?>
+
+    /** Proporción del vídeo (ancho, alto) para el recorte; 0 si se desconoce. */
+    val videoSize: StateFlow<Pair<Int, Int>>
+
+    fun toggle()
+    fun setSurface(surface: Any?)
+    fun setVisible(visible: Boolean)
+    fun consumeNotice()
+}

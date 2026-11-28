@@ -42,7 +42,8 @@ class YouTubeCanvasProvider(
         )
     }
 
-    private suspend fun findVideo(song: Song): ResolvedVideo? = coroutineScope {
+    /** Vídeo musical de [song] (el propio id o el oficial encontrado por búsqueda). Lo reutiliza el modo vídeo. */
+    internal suspend fun findVideo(song: Song): ResolvedVideo? = coroutineScope {
         val direct = async { resolveCandidate(song, song.id) }
         val official = async {
             resolver.searchVideos("${song.title} ${song.artistLine}")

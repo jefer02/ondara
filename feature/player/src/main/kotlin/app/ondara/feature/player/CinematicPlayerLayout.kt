@@ -59,6 +59,7 @@ internal fun CinematicPlayerLayout(
                 Modifier.fillMaxSize(),
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
+            VideoModeLayer(state, onEvent, Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 0f to Color.Black.copy(alpha = .55f),
                 .25f to Color.Transparent,
@@ -76,6 +77,7 @@ internal fun CinematicPlayerLayout(
                         Text(state.player.context?.let { "Reproduciendo desde ${it.type}" } ?: "Reproduciendo",
                             style = OndaraTheme.type.caption, color = Color.White, maxLines = 1)
                         PlayerSingleLine(state.player.context?.title ?: song.album?.title.orEmpty(), OndaraTheme.type.bodyStrong, Color.White, centered = true)
+                        VideoModeToggle(state, onEvent)
                     }
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = Color.White)
                 }

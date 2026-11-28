@@ -96,7 +96,7 @@ private fun CanvasTexture(slot: Int, surfaces: CanvasSurfaces, onSurface: (Int, 
 }
 
 /** Búfer a resolución del stream y transformación center crop, equivalente a RESIZE_MODE_ZOOM. O(1). */
-private fun TextureView.crop(videoWidth: Int, videoHeight: Int) {
+internal fun TextureView.crop(videoWidth: Int, videoHeight: Int) {
     if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
     surfaceTexture?.setDefaultBufferSize(videoWidth, videoHeight)
     val scale = centerCropScale(videoWidth, videoHeight, width, height)

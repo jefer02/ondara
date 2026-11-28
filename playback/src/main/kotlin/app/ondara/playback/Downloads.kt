@@ -193,6 +193,8 @@ abstract class PlaybackModule {
 
     @Binds abstract fun canvasController(impl: CanvasControllerImpl): CanvasController
 
+    @Binds abstract fun videoMode(impl: VideoModeControllerImpl): app.ondara.core.domain.VideoModeController
+
     @Binds abstract fun canvasRepository(impl: CanvasRepositoryImpl): app.ondara.core.domain.CanvasRepository
 
     @Binds abstract fun downloads(impl: DownloadRepositoryImpl): DownloadRepository

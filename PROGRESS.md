@@ -22,4 +22,4 @@ perf-arranque se cortó al final (sin `turn.completed`: tokens reales desconocid
 El usuario autorizó usar tokens de Claude: el resto lo hace Claude directamente en la rama.
 
 ## Siguiente paso exacto
-busqueda → video-modo → ui-blur-swipe → eq-ui.
+video-modo → ui-blur-swipe → eq-ui.
