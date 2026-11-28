@@ -67,7 +67,6 @@ import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.Nav
-import app.ondara.core.ui.SongMenuSheet
 import app.ondara.core.ui.formatPosition
 import kotlinx.coroutines.flow.Flow
 
@@ -148,7 +147,7 @@ internal fun FullPlayer(
                         PlayerMetadata(song, Modifier.weight(1f)
                             .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope))
                     }
-                    OndaraIconButton(
+                    if (!song.isLocal) OndaraIconButton(
                         if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
                         if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos",
                         { onEvent(PlayerEvent.ToggleFavorite) },
@@ -179,7 +178,7 @@ internal fun FullPlayer(
         ) {
             QueuePanel(player, onEvent) { showQueue = false }
         }
-        if (showLyrics) PlayerLyricsOverlay(lyrics) { showLyrics = false }
+        if (showLyrics && !song.isLocal) PlayerLyricsOverlay(lyrics) { showLyrics = false }
     }
 
     if (showTimer) {
@@ -193,7 +192,7 @@ internal fun FullPlayer(
             }
         }
     }
-    if (showMenu) SongMenuSheet(song, { showMenu = false }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) })
+    if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate)
 }
 
 /** Fondo del reproductor: mesh gradient de la portada, portada desenfocada al máximo, o liso. */

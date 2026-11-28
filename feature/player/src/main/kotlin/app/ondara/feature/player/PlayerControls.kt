@@ -16,6 +16,12 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
 import app.ondara.core.model.Song
+import app.ondara.core.model.StreamInfo
+import app.ondara.core.ui.Nav
+import app.ondara.core.ui.SongMenuSheet
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Metadatos de altura constante; O(n) al medir los n caracteres. */
 @Composable
@@ -63,15 +69,37 @@ internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foregrou
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         OndaraIconButton(OndaraIcons.Cast, "Dispositivos de audio", { openAudioOutput(context) }, tint = foreground)
         OndaraIconButton(OndaraIcons.Timer, "Temporizador", { onPanel("Temporizador") }, tint = foreground)
-        OndaraIconButton(OndaraIcons.Share, "Compartir canción", {
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.id}")
-            }, "Compartir canción"))
-        }, tint = foreground)
+        if (!song.isLocal) {
+            OndaraIconButton(OndaraIcons.Share, "Compartir canción", {
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.id}")
+                }, "Compartir canción"))
+            }, tint = foreground)
+        }
         OndaraIconButton(OndaraIcons.Queue, "Cola", { onPanel("Cola") }, tint = foreground)
     }
 }
+
+@Composable
+internal fun PlayerSongMenu(song: Song, streamInfo: StreamInfo?, onDismiss: () -> Unit, onNavigate: (Nav) -> Unit) {
+    SongMenuSheet(
+        song, onDismiss,
+        onArtist = { onNavigate(Nav.Artist(it)) },
+        onAlbum = { onNavigate(Nav.Album(it)) },
+        streamDetails = streamInfo?.label(),
+    )
+}
+
+private fun StreamInfo.label(): String = buildList {
+    add(codec)
+    if (!lossless && bitrate > 0) add("${(bitrate / 1000.0).roundToInt()} kbps")
+    sampleRateHz?.let {
+        val number = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CO")).format(it / 1000.0)
+        add("$number kHz")
+    }
+    if (lossless) bitDepth?.let { add("$it bit") }
+}.joinToString(" · ")
 
 /** Indica que hay contenido debajo del primer viewport. */
 @Composable

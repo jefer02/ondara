@@ -137,7 +137,7 @@ class StreamResolverTest {
              "streamingData":{"adaptiveFormats":[
                {"itag":137,"mimeType":"video/mp4; codecs=\"avc1\"","bitrate":4000000,"url":"https://v"},
                {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":130567,"contentLength":"4025466","url":"https://a/140?expire=1794800000"},
-               {"itag":251,"mimeType":"audio/webm; codecs=\"opus\"","bitrate":146698,"contentLength":"4149227","url":"https://a/251?expire=1794800000"},
+               {"itag":251,"mimeType":"audio/webm; codecs=\"opus\"","bitrate":146698,"averageBitrate":127900,"contentLength":"4149227","url":"https://a/251?expire=1794800000"},
                {"itag":250,"mimeType":"audio/webm; codecs=\"opus\"","bitrate":72677,"signatureCipher":"s=..."}
              ]}}
             """.trimIndent(),
@@ -145,6 +145,8 @@ class StreamResolverTest {
         val strategy = InnerTubeClientStrategy(io.mockk.mockk())
         val s = strategy.parse("abc", json, AudioQuality.HIGH, "ANDROID")
         assertEquals("https://a/251?expire=1794800000", s.url)
+        assertEquals(251, s.itag)
+        assertEquals(127_900, s.bitrate)
         assertEquals(3.5f, s.loudnessDb)
         assertEquals(4_149_227L, s.contentLength)
         assertEquals(1_794_800_000_000, s.expiresAtMs)

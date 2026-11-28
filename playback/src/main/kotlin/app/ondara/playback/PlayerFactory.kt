@@ -1,7 +1,11 @@
 package app.ondara.playback
 
+import android.content.ContentResolver
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -12,8 +16,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -26,6 +32,8 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.model.ArtistRef
+import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -44,8 +52,8 @@ internal const val SONG_SCHEME = "ondara"
 @OptIn(UnstableApi::class)
 fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     .setMediaId(id)
-    .setUri("$SONG_SCHEME://song/$id")
-    .setCustomCacheKey(id)
+    .setUri(playbackUri())
+    .setCustomCacheKey(id.takeUnless { isLocal })
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)
@@ -58,6 +66,11 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
             .build(),
     )
     .build()
+
+private fun Song.playbackUri(): Uri {
+    if (!isLocal) return "$SONG_SCHEME://song/$id".toUri()
+    return Uri.decode(id.removePrefix(Song.LOCAL_PREFIX)).toUri().takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: Uri.EMPTY
+}
 
 /** Reconstruye un [Song] mínimo desde un MediaItem ajeno (p. ej. pedido por Android Auto). */
 internal fun MediaItem.toSong(): Song = Song(
@@ -124,10 +137,27 @@ class PlayerFactory @Inject constructor(
     private val settings: SettingsCache,
     private val meter: AmplitudeMeter,
 ) {
+    internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream)
+
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val selections = LruCache<String, StreamSelection>(128)
+
+    internal fun effectiveStreamQuality(): AudioQuality {
+        val preferences = settings.value
+        val capabilities = connectivity?.let { manager -> manager.activeNetwork?.let(manager::getNetworkCapabilities) }
+        return if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true) {
+            preferences.streamQuality
+        } else {
+            preferences.streamQualityMobile
+        }
+    }
+
+    internal fun streamSelection(id: String): StreamSelection? = selections.get(id)
+
     /**
      * Fuente de datos: descargas → caché de streaming → red. La URI `ondara://song/<id>` se
-     * resuelve justo antes de abrir la conexión; si la canción ya está en disco no se toca la red.
-     * Con la URL pre-resuelta el acierto de caché es O(1) y el salto de canción es inmediato.
+     * resuelve al abrir la pista. Cada fuente conserva su variante al buscar dentro de la pista.
+     * Los documentos `content://` los abre directamente el proveedor de contenido.
      */
     fun dataSourceFactory(): DataSource.Factory {
         val network = OkHttpDataSource.Factory(okHttp)
@@ -135,23 +165,49 @@ class PlayerFactory @Inject constructor(
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val downloads = CacheDataSource.Factory().setCache(caches.downloads).setUpstreamDataSourceFactory(streaming)
             .setCacheWriteDataSinkFactory(null)
-        return ResolvingDataSource.Factory(downloads) { spec -> resolve(spec) }
+        val remote = DataSource.Factory {
+            var songUri: Uri? = null
+            var selectedSpec: DataSpec? = null
+            ResolvingDataSource.Factory(downloads) { spec ->
+                if (songUri != spec.uri) {
+                    selectedSpec = resolve(spec)
+                    songUri = spec.uri
+                }
+                val selected = checkNotNull(selectedSpec)
+                spec.buildUpon().setUri(selected.uri).setKey(selected.key).build()
+            }.createDataSource()
+        }
+        return DefaultDataSource.Factory(context, remote)
     }
 
     private fun resolve(spec: DataSpec): DataSpec {
         if (spec.uri.scheme != SONG_SCHEME) return spec
         val id = spec.key ?: spec.uri.lastPathSegment ?: return spec
-        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(caches.downloads.getContentMetadata(id))
-        if (caches.isDownloaded(id, length)) return spec
-        val streamLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(caches.streaming.getContentMetadata(id))
-        if (streamLength > 0 && caches.streaming.isCached(id, spec.position, streamLength - spec.position)) return spec
+        val length = ContentMetadata.getContentLength(caches.downloads.getContentMetadata(id))
+        if (caches.isDownloaded(id, length)) {
+            selections.remove(id)
+            return spec
+        }
+        val quality = effectiveStreamQuality()
         val stream = try {
-            runBlocking { resolver.resolve(id, settings.value.streamQuality) }
+            resolver.cached(id, quality) ?: runBlocking { resolver.resolve(id, quality) }
         } catch (e: Exception) {
             // ExoPlayer solo sabe recuperarse de IOException en el hilo de carga.
             throw java.io.IOException(e.message, e)
         }
-        return spec.withUri(stream.url.toUri())
+        selections.put(id, StreamSelection(quality, stream))
+        val url = stream.url.toUri()
+        return spec.buildUpon().setUri(url).setKey(streamCacheKey(id, quality, stream, url)).build()
+    }
+
+    private fun streamCacheKey(id: String, quality: AudioQuality, stream: ResolvedStream, url: Uri): String {
+        val variant = if (stream.itag != null && stream.source != "extension") {
+            listOf(stream.itag, stream.contentLength ?: url.getQueryParameter("clen"),
+                url.getQueryParameter("lmt"), url.getQueryParameter("xtags")).joinToString("/")
+        } else {
+            stream.url
+        }
+        return "stream/${quality.name}/$id/$variant"
     }
 
     fun create(handleAudioFocus: Boolean): ExoPlayer {

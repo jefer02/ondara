@@ -78,6 +78,7 @@ interface LibraryRepository {
     suspend fun clearHistory()
 
     /** Las canciones más escuchadas; semilla de Ondara Flow. */
+    /** Pistas del catálogo más escuchadas, para usarlas como semillas de radio. */
     suspend fun mostPlayed(limit: Int): List<Song>
 
     fun searchHistory(): Flow<List<String>>

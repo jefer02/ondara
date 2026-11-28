@@ -106,6 +106,13 @@ class SettingsViewModel @Inject constructor(
     }
 
     companion object {
-        val QUALITIES = listOf(AudioQuality.HIGH to "Alta · Opus ~160 kbps", AudioQuality.LOW to "Ahorro de datos · ~64 kbps")
+        val QUALITIES = listOf(
+            QualityOption(AudioQuality.HIGH, "Máxima", "Opus ~160 kbps (72 MB/h) o AAC 256 kbps (115 MB/h), según disponibilidad"),
+            QualityOption(AudioQuality.ALTA, "Alta", "AAC ~128 kbps (58 MB/h) u Opus hasta ~140 kbps (63 MB/h)"),
+            QualityOption(AudioQuality.NORMAL, "Normal", "Opus ~70 kbps (32 MB/h)"),
+            QualityOption(AudioQuality.LOW, "Ahorro", "Opus ~50 kbps (23 MB/h) o AAC ~48 kbps (22 MB/h)"),
+        )
     }
+
+    data class QualityOption(val quality: AudioQuality, val label: String, val details: String)
 }

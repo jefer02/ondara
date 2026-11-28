@@ -3,11 +3,17 @@ package app.ondara.core.model
 import kotlinx.serialization.Serializable
 
 enum class AudioQuality(val maxBitrate: Int) {
-    /** ~50–70 kbps (Opus 50/70, AAC 48). */
-    LOW(72_000),
+    /** Ahorro: Opus ~50 kbps o AAC 48. */
+    LOW(56_000),
 
-    /** La mejor pista disponible sin iniciar sesión (Opus ~160 kbps / AAC 128). */
+    /** Máxima: la mejor pista que ofrezca el servidor. */
     HIGH(Int.MAX_VALUE),
+
+    /** Normal: Opus ~70 kbps. */
+    NORMAL(80_000),
+
+    /** Alta: hasta ~140 kbps, p. ej. AAC 128. */
+    ALTA(140_000),
 }
 
 /** Resultado de resolver un `videoId` a una URL de audio reproducible. */
@@ -23,6 +29,7 @@ data class ResolvedStream(
     val contentLength: Long?,
     /** Nombre de la estrategia que la produjo (diagnóstico y reintentos tras 403). */
     val source: String,
+    val itag: Int? = null,
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
 }

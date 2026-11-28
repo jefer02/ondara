@@ -36,18 +36,7 @@ internal fun PlayerDetails(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.xl),
             ) {
-                val dominant = rememberArtworkPalette(song.thumbnailUrl)?.dominant ?: colors.surface
-                // El fondo se ajusta también para el blanco compuesto al 55 %.
-                val tint = Color(ColorMath.darkenedForWhite(dominant.toArgb(), .55f))
-                Surface(color = tint, contentColor = Color.White, shape = OndaraTheme.shapes.large, hairline = false) {
-                    Column(Modifier.fillMaxWidth().padding(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.md)) {
-                        Text("Vista previa de la letra", style = OndaraTheme.type.title)
-                        lyrics.preview(Modifier.fillMaxWidth())
-                        Box(Modifier.heightIn(min = spacing.touch).pressable(onClick = onLyrics), contentAlignment = androidx.compose.ui.Alignment.CenterStart) {
-                            Text("Ver letra completa", style = OndaraTheme.type.bodyStrong)
-                        }
-                    }
-                }
+                if (!song.isLocal) LyricPreview(song, lyrics, onLyrics)
                 Surface(color = colors.surface, shape = OndaraTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().padding(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
                         Text("Créditos", style = OndaraTheme.type.title)
@@ -55,7 +44,7 @@ internal fun PlayerDetails(
                         Text(song.artistLine)
                         song.album?.let { Text(it.title) }
                         if (song.durationSec > 0) Text(formatPosition(song.durationSec * 1000L))
-                        Text("YouTube Music", color = colors.onMuted)
+                        Text(if (song.isLocal) "Archivo local" else "YouTube Music", color = colors.onMuted)
                     }
                 }
                 song.artists.firstOrNull()?.let { artist ->
@@ -67,6 +56,23 @@ internal fun PlayerDetails(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricPreview(song: Song, lyrics: LyricsSlots, onLyrics: () -> Unit) {
+    val spacing = OndaraTheme.spacing
+    val dominant = rememberArtworkPalette(song.thumbnailUrl)?.dominant ?: OndaraTheme.colors.surface
+    // El fondo se ajusta también para el blanco compuesto al 55 %.
+    val tint = Color(ColorMath.darkenedForWhite(dominant.toArgb(), .55f))
+    Surface(color = tint, contentColor = Color.White, shape = OndaraTheme.shapes.large, hairline = false) {
+        Column(Modifier.fillMaxWidth().padding(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.md)) {
+            Text("Vista previa de la letra", style = OndaraTheme.type.title)
+            lyrics.preview(Modifier.fillMaxWidth())
+            Box(Modifier.heightIn(min = spacing.touch).pressable(onClick = onLyrics), contentAlignment = androidx.compose.ui.Alignment.CenterStart) {
+                Text("Ver letra completa", style = OndaraTheme.type.bodyStrong)
             }
         }
     }

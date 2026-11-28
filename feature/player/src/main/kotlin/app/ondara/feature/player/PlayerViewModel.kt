@@ -9,6 +9,8 @@ import app.ondara.core.model.CanvasState
 import app.ondara.core.model.CanvasSurfaces
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.model.PlayerState
+import app.ondara.core.model.Song
+import app.ondara.core.model.StreamInfo
 import app.ondara.core.ui.MviViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +27,7 @@ data class PlayerUiState(
     val canvas: CanvasState = CanvasState.Idle,
     val canvasSurfaces: CanvasSurfaces = CanvasSurfaces(),
     val settings: UserSettings = UserSettings(),
+    val streamInfo: StreamInfo? = null,
 )
 
 sealed interface PlayerEvent {
@@ -57,8 +60,9 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { canvas.state.collect { setState { copy(canvas = it) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
         viewModelScope.launch { player.state.collect { setState { copy(player = it) } } }
+        viewModelScope.launch { player.streamInfo.collect { setState { copy(streamInfo = it) } } }
         viewModelScope.launch {
-            player.state.map { it.current?.id }.distinctUntilChanged()
+            player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
                 .flatMapLatest { id -> if (id == null) flowOf(false) else library.isFavorite(id) }
                 .collect { setState { copy(favorite = it) } }
         }
@@ -69,7 +73,7 @@ class PlayerViewModel @Inject constructor(
     fun positionFlow(): Flow<Long> = player.positionFlow(500)
 
     private fun toggleFavorite() {
-        state.value.player.current?.let { song -> viewModelScope.launch { library.toggleFavorite(song) } }
+        state.value.player.current?.takeUnless(Song::isLocal)?.let { song -> viewModelScope.launch { library.toggleFavorite(song) } }
     }
 
     private fun setCanvasActive(active: Boolean) {

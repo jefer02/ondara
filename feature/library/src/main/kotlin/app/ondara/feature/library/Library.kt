@@ -1,5 +1,12 @@
 package app.ondara.feature.library
 
+import android.content.Context
+import android.content.Intent
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +56,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
 import app.ondara.core.model.MusicItem
@@ -70,9 +78,12 @@ import app.ondara.core.ui.imageUrl
 import app.ondara.core.ui.titleText
 import app.ondara.core.ui.toNav
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class LibraryTab(val label: String) { PLAYLISTS("Playlists"), FAVORITES("Favoritos"), HISTORY("Historial"), DOWNLOADS("Descargas") }
 
@@ -107,16 +118,20 @@ sealed interface LibraryEvent {
     data class TogglePin(val item: MusicItem) : LibraryEvent
     data class SourceChanged(val source: PlaylistSource?) : LibraryEvent
     data class Open(val item: MusicItem) : LibraryEvent
+    data object OpenAudioPicker : LibraryEvent
+    data class PlayAudioDocument(val uri: Uri) : LibraryEvent
     data object DismissNotice : LibraryEvent
     data object ClearHistory : LibraryEvent
 }
 
 sealed interface LibraryEffect {
     data class Navigate(val nav: Nav) : LibraryEffect
+    data object OpenAudioPicker : LibraryEffect
 }
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val library: LibraryRepository,
     private val downloads: DownloadRepository,
     private val player: PlayerController,
@@ -141,6 +156,8 @@ class LibraryViewModel @Inject constructor(
             }
             is LibraryEvent.SourceChanged -> setState { copy(source = event.source) }
             is LibraryEvent.Open -> event.item.toNav()?.let { emit(LibraryEffect.Navigate(it)) }
+            LibraryEvent.OpenAudioPicker -> emit(LibraryEffect.OpenAudioPicker)
+            is LibraryEvent.PlayAudioDocument -> playAudioDocument(event.uri)
             LibraryEvent.DismissNotice -> setState { copy(notice = null) }
             is LibraryEvent.CreatePlaylist -> viewModelScope.launch { library.createPlaylist(event.name) }
             is LibraryEvent.OpenPlaylist -> emit(LibraryEffect.Navigate(Nav.Playlist(event.id)))
@@ -148,12 +165,54 @@ class LibraryViewModel @Inject constructor(
             LibraryEvent.ClearHistory -> viewModelScope.launch { library.clearHistory() }
         }
     }
+
+    private fun playAudioDocument(uri: Uri) = viewModelScope.launch {
+        val song = withContext(Dispatchers.IO) { runCatching { context.readAudioDocument(uri) } }
+        song.onSuccess { player.play(listOf(it), context = PlaybackContext("Biblioteca", "Archivo local")) }
+            .onFailure { setState { copy(notice = "No se pudo abrir el archivo de audio") } }
+    }
 }
+
+private fun Context.readAudioDocument(uri: Uri): Song {
+    require(uri.scheme == "content")
+    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val retriever = MediaMetadataRetriever()
+    try {
+        val hasMetadata = runCatching { retriever.setDataSource(this, uri) }.isSuccess
+        fun metadata(key: Int): String? = if (hasMetadata) retriever.extractMetadata(key)?.takeIf { it.isNotBlank() } else null
+        val title = metadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: audioDisplayName(uri)
+        val artist = metadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+        val durationMs = metadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+        return Song(
+            id = Song.LOCAL_PREFIX + Uri.encode(uri.toString()),
+            title = title,
+            artists = listOfNotNull(artist?.let { ArtistRef(null, it) }),
+            durationSec = (durationMs / 1000).coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
+        )
+    } finally {
+        retriever.release()
+    }
+}
+
+private fun Context.audioDisplayName(uri: Uri): String =
+    runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Archivo de audio"
 
 @Composable
 fun LibraryScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: LibraryViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    CollectEffects(viewModel.effects) { if (it is LibraryEffect.Navigate) onNavigate(it.nav) }
+    val openAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.onEvent(LibraryEvent.PlayAudioDocument(it)) }
+    }
+    CollectEffects(viewModel.effects) {
+        when (it) {
+            is LibraryEffect.Navigate -> onNavigate(it.nav)
+            LibraryEffect.OpenAudioPicker -> openAudio.launch(arrayOf("audio/*"))
+        }
+    }
     LibraryContent(state, viewModel::onEvent, onNavigate, modifier)
 }
 
@@ -175,6 +234,11 @@ internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Un
             libraryGrid(pins, 3, "pins", onEvent)
             items(CATEGORIES, key = { it.id }, contentType = { "category" }) { category ->
                 CategoryRow(category) { onNavigate(Nav.LibraryCategory(category.id)) }
+            }
+            item(key = "open-audio", contentType = "category") {
+                CategoryRow(LibraryCategory("open-audio", "Abrir archivo de audio", OndaraIcons.Import)) {
+                    onEvent(LibraryEvent.OpenAudioPicker)
+                }
             }
             item(key = "sources", contentType = "filters") { SourceChips(state.source, onEvent) }
             item(key = "recent-title", contentType = "heading") { SectionTitle("Agregado recientemente") }

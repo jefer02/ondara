@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class UserSettings(
     val themeId: String = "ondara",
+    /** Calidad de streaming en redes sin medición, normalmente Wi-Fi. */
     val streamQuality: AudioQuality = AudioQuality.HIGH,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
     val crossfadeSeconds: Int = 0,
@@ -56,6 +57,8 @@ data class UserSettings(
     val avatarPixelEffect: Boolean = true,
     val avatarPixelBlocks: Int = 48,
     val avatarRevision: Long = 0,
+    /** Calidad de streaming en redes medidas, normalmente datos móviles. */
+    val streamQualityMobile: AudioQuality = AudioQuality.NORMAL,
 ) {
     companion object {
         const val PLAYER_LAYOUT_THEME = "THEME"

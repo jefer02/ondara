@@ -96,10 +96,10 @@ abstract class LibraryDao {
     @Query(
         """
         SELECT s.* FROM songs s JOIN (SELECT songId, COUNT(*) AS plays FROM history GROUP BY songId) h
-        ON h.songId = s.id ORDER BY h.plays DESC LIMIT :limit
+        ON h.songId = s.id WHERE s.id NOT LIKE :localPattern ORDER BY h.plays DESC LIMIT :limit
         """,
     )
-    abstract suspend fun mostPlayed(limit: Int): List<SongEntity>
+    abstract suspend fun mostPlayed(limit: Int, localPattern: String): List<SongEntity>
 
     // ---- Búsquedas ----
     @Query("SELECT `query` FROM search_history ORDER BY at DESC LIMIT 30") abstract fun searchHistory(): Flow<List<String>>

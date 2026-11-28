@@ -204,16 +204,42 @@ internal object StreamUrls {
 }
 
 /** Candidato de audio independiente del motor, para compartir el criterio de selección. */
-internal data class AudioCandidate(val url: String, val mimeType: String, val bitrate: Int, val contentLength: Long?, val loudnessDb: Float?)
+internal data class AudioCandidate(
+    val url: String,
+    val mimeType: String,
+    val bitrate: Int,
+    val contentLength: Long?,
+    val loudnessDb: Float?,
+    val itag: Int? = null,
+    val averageBitrate: Int? = null,
+) {
+    val rankingBitrate: Int
+        get() = when (itag) {
+            141 -> 256_000
+            251 -> 160_000
+            140 -> 128_000
+            250 -> 70_000
+            249 -> 50_000
+            139 -> 48_000
+            else -> bitrate
+        }
+
+    val isOpus: Boolean
+        get() = when (itag) {
+            249, 250, 251 -> true
+            else -> mimeType.contains("opus", ignoreCase = true)
+        }
+}
 
 /**
- * Elige la pista según la calidad: la de mayor bitrate que no supere `quality.maxBitrate`;
- * a igualdad práctica prefiere Opus (mejor calidad por bit). Si todas superan el tope, la más ligera.
- * O(f) con f formatos.
+ * Ordena los itags conocidos por calidad y usa el bitrate nominal para los demás.
+ * Prefiere Opus en caso de empate. Si todas superan el tope, elige la más ligera.
+ * O(f) tiempo y O(1) espacio con f formatos.
  */
 internal fun List<AudioCandidate>.pick(quality: AudioQuality): AudioCandidate? {
-    if (isEmpty()) return null
-    val allowed = filter { it.bitrate <= quality.maxBitrate }
-    if (allowed.isEmpty()) return minByOrNull { it.bitrate }
-    return allowed.maxWithOrNull(compareBy<AudioCandidate> { it.bitrate / 16_000 }.thenBy { if ("opus" in it.mimeType) 1 else 0 })
+    val ranking = compareBy<AudioCandidate> { it.rankingBitrate }.thenBy { it.isOpus }
+    return asSequence().filter { it.rankingBitrate in 1..quality.maxBitrate }.maxWithOrNull(ranking)
+        ?: asSequence().filter { it.rankingBitrate > 0 }
+            .minWithOrNull(compareBy<AudioCandidate> { it.rankingBitrate }.thenByDescending { it.isOpus })
+        ?: maxWithOrNull(ranking)
 }

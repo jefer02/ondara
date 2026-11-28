@@ -39,6 +39,7 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
     override fun isFavorite(songId: String): Flow<Boolean> = dao.isFavorite(songId)
 
     override suspend fun toggleFavorite(song: Song): Boolean {
+        if (song.isLocal) return false
         val now = !dao.isFavoriteNow(song.id)
         if (now) {
             dao.upsertSongs(listOf(song.toEntity()))
@@ -98,7 +99,7 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
 
     override suspend fun clearHistory() = dao.clearHistory()
 
-    override suspend fun mostPlayed(limit: Int): List<Song> = dao.mostPlayed(limit).map { it.toModel() }
+    override suspend fun mostPlayed(limit: Int): List<Song> = dao.mostPlayed(limit, Song.LOCAL_PREFIX + "%").map { it.toModel() }
 
     override fun searchHistory(): Flow<List<String>> = dao.searchHistory()
 
@@ -169,6 +170,7 @@ class LyricsRepositoryImpl @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun lyrics(song: Song, forceRefresh: Boolean): Lyrics? = withContext(Dispatchers.IO) {
+        if (song.isLocal) return@withContext null
         if (!forceRefresh) {
             cache.lyrics(song.id)?.let { row ->
                 runCatching { json.decodeFromString(Lyrics.serializer(), row.json) }.getOrNull()?.let { return@withContext it }

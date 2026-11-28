@@ -124,4 +124,5 @@ data class StreamInfo(
     val sampleRateHz: Int? = null,
     val itag: Int? = null,
     val lossless: Boolean = false,
+    val bitDepth: Int? = null,
 )

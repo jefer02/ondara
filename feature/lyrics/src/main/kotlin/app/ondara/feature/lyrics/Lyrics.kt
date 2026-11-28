@@ -135,7 +135,7 @@ class LyricsViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             combine(
-                player.state.map { it.current }.distinctUntilChanged { a, b -> a?.id == b?.id },
+                player.state.map { it.current?.takeUnless(Song::isLocal) }.distinctUntilChanged { a, b -> a?.id == b?.id },
                 settings.settings.map { it.translateLyrics }.distinctUntilChanged(),
             ) { song, translate -> song to translate }.collect { (song, translate) ->
                 val translationChanged = state.value.translate != translate
@@ -144,7 +144,7 @@ class LyricsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            player.state.map { it.current?.id }.distinctUntilChanged().collectLatest { id ->
+            player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged().collectLatest { id ->
                 setState { copy(favorite = false) }
                 if (id != null) library.isFavorite(id).collect { setState { copy(favorite = it) } }
             }

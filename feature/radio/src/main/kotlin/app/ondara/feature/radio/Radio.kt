@@ -58,7 +58,11 @@ class RadioViewModel @Inject constructor(
     private var loadJob: Job? = null
 
     init {
-        viewModelScope.launch { library.history(6).collect { setState { copy(history = it.distinctBy(Song::id).take(6)) } } }
+        viewModelScope.launch {
+            library.history().collect { songs ->
+                setState { copy(history = songs.asSequence().filterNot(Song::isLocal).distinctBy(Song::id).take(6).toList()) }
+            }
+        }
         load()
     }
 
@@ -100,7 +104,7 @@ class RadioViewModel @Inject constructor(
         setState { copy(starting = true, error = null) }
         viewModelScope.launch {
             try {
-                val seed = player.state.value.current ?: library.mostPlayed(1).firstOrNull() ?: catalogSeed()
+                val seed = player.state.value.current?.takeUnless(Song::isLocal) ?: library.mostPlayed(1).firstOrNull() ?: catalogSeed()
                 if (seed == null) {
                     setState { copy(error = "Conéctate para encontrar la primera canción de tu Flow.") }
                 } else {
