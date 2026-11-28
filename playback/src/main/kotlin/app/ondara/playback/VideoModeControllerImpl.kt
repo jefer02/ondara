@@ -98,6 +98,12 @@ class VideoModeControllerImpl @Inject constructor(
         player?.setVideoSurface(this.surface)
     }
 
+    override fun clearSurface(surface: Any) {
+        if (this.surface !== surface) return
+        this.surface = null
+        player?.clearVideoSurface()
+    }
+
     /** En segundo plano el vídeo se pausa (el audio sigue); al volver se re-sincroniza con un seek. */
     override fun setVisible(visible: Boolean) {
         this.visible = visible

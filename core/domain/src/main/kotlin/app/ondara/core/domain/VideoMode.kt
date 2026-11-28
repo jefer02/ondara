@@ -142,6 +142,9 @@ interface VideoModeController {
 
     fun toggle()
     fun setSurface(surface: Any?)
+
+    /** Suelta [surface] solo si sigue siendo la actual: al pasar del cuadro a pantalla completa la nueva llega antes. */
+    fun clearSurface(surface: Any)
     fun setVisible(visible: Boolean)
     fun consumeNotice()
 }

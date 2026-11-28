@@ -55,6 +55,7 @@ sealed interface PlayerEvent {
     data class SleepTimer(val minutes: Int?) : PlayerEvent
     data object ToggleVideoMode : PlayerEvent
     data class VideoSurface(val surface: Any?) : PlayerEvent
+    data class VideoSurfaceGone(val surface: Any) : PlayerEvent
     data class VideoVisible(val visible: Boolean) : PlayerEvent
     data object VideoNoticeShown : PlayerEvent
 }
@@ -118,7 +119,7 @@ class PlayerViewModel @Inject constructor(
             is PlayerEvent.MoveQueueItem -> player.moveQueueItem(event.from, event.to)
             is PlayerEvent.RemoveQueueItem -> player.removeQueueItem(event.index)
             is PlayerEvent.SleepTimer -> player.setSleepTimer(event.minutes)
-            PlayerEvent.ToggleVideoMode, is PlayerEvent.VideoSurface, is PlayerEvent.VideoVisible, PlayerEvent.VideoNoticeShown -> onVideoEvent(event)
+            PlayerEvent.ToggleVideoMode, is PlayerEvent.VideoSurface, is PlayerEvent.VideoSurfaceGone, is PlayerEvent.VideoVisible, PlayerEvent.VideoNoticeShown -> onVideoEvent(event)
         }
     }
 
@@ -126,6 +127,7 @@ class PlayerViewModel @Inject constructor(
         when (event) {
             PlayerEvent.ToggleVideoMode -> video.toggle()
             is PlayerEvent.VideoSurface -> video.setSurface(event.surface)
+            is PlayerEvent.VideoSurfaceGone -> video.clearSurface(event.surface)
             is PlayerEvent.VideoVisible -> video.setVisible(event.visible)
             PlayerEvent.VideoNoticeShown -> video.consumeNotice()
             else -> Unit

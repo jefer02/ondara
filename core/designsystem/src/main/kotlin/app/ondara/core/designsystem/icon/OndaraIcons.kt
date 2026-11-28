@@ -242,6 +242,22 @@ object OndaraIcons {
             }
         }
     }
+    val Expand by lazy {
+        build("Expand") {
+            stroke {
+                moveTo(14f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 10f); line(19.5f, 4.5f, 13.5f, 10.5f)
+                moveTo(10f, 19.5f); lineTo(4.5f, 19.5f); lineTo(4.5f, 14f); line(4.5f, 19.5f, 10.5f, 13.5f)
+            }
+        }
+    }
+    val Shrink by lazy {
+        build("Shrink") {
+            stroke {
+                moveTo(13.5f, 5f); lineTo(13.5f, 10.5f); lineTo(19f, 10.5f); line(13.5f, 10.5f, 19.5f, 4.5f)
+                moveTo(10.5f, 19f); lineTo(10.5f, 13.5f); lineTo(5f, 13.5f); line(10.5f, 13.5f, 4.5f, 19.5f)
+            }
+        }
+    }
     val Speaker by lazy {
         build("Speaker") { stroke { roundRect(6f, 3.5f, 12f, 17f, 2.5f); circle(12f, 14.5f, 3f); circle(12f, 7.5f, 0.6f) } }
     }

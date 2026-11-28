@@ -42,6 +42,7 @@ internal fun CinematicPlayerLayout(
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     var panel by remember { mutableStateOf("") }
+    var videoFullscreen by remember { mutableStateOf(false) }
     var added by remember(song.id) { mutableStateOf(false) }
     var wave by remember { mutableStateOf(0L to 0L) }
     val haptics = rememberHaptics()
@@ -61,8 +62,8 @@ internal fun CinematicPlayerLayout(
                 Modifier.fillMaxSize(),
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
-            VideoModeLayer(state, onEvent, Modifier.fillMaxSize())
         }
+        VideoModeLifecycle(onEvent)
         Box(Modifier.fillMaxSize()) {
             ProgressiveBottomScrim()
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
@@ -86,8 +87,12 @@ internal fun CinematicPlayerLayout(
                     }
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = Color.White)
                 }
+                // Modo vídeo: el clip va en un cuadro 16:9 bajo el encabezado (ampliable a pantalla completa).
+                if (state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable) {
+                    VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true }, Modifier.padding(top = spacing.md))
+                }
                 Spacer(Modifier.weight(1f).fillMaxWidth())
-                if (!compact && !song.isLocal) CinematicLyricBox(lyrics.currentLine)
+                if (!compact && !song.isLocal && !state.videoMode.requested) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song.thumbnailUrl, Modifier.size(spacing.touch), playing = true)
                     with(sharedScope) {
@@ -110,6 +115,7 @@ internal fun CinematicPlayerLayout(
                 }
             }
         }
+        if (videoFullscreen) VideoFullscreen(state, onEvent) { videoFullscreen = false }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
         if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
