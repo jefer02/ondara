@@ -90,6 +90,7 @@ internal fun PlayerSongMenu(
     onDismiss: () -> Unit,
     onNavigate: (Nav) -> Unit,
     lyricsShown: Boolean? = null,
+    onNotInterested: (() -> Unit)? = null,
     onToggleLyrics: () -> Unit = {},
 ) {
     SongMenuSheet(
@@ -102,6 +103,7 @@ internal fun PlayerSongMenu(
                 MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
             }
             MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) })
+            if (onNotInterested != null) MenuAction(OndaraIcons.Close, "No me interesa", { onDismiss(); onNotInterested() })
         },
     )
 }

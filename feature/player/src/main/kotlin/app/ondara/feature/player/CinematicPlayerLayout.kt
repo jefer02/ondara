@@ -93,18 +93,26 @@ internal fun CinematicPlayerLayout(
                     }
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = Color.White)
                 }
-                // Modo vídeo: el clip va en un cuadro 16:9 bajo el encabezado (ampliable a pantalla completa).
-                if (videoMode) {
-                    VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true }, Modifier.padding(top = spacing.md))
-                }
+                // Modo vídeo: el clip va en un cuadro 16:9 centrado en el hueco libre entre el encabezado y los
+                // controles (ampliable a pantalla completa).
                 Spacer(Modifier.weight(1f).fillMaxWidth())
+                if (videoMode) {
+                    VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
+                    Spacer(Modifier.weight(1f).fillMaxWidth())
+                }
                 if (!compact && !song.isLocal && !state.videoMode.requested && state.settings.playerLyrics) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
                         PlayerMetadata(song, Modifier.weight(1f).padding(end = spacing.md)
                             .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), Color.White)
                     }
-                    OndaraIconButton(OndaraIcons.Close, "No me interesa", { onEvent(PlayerEvent.NotInterested) }, tint = Color.White)
+                    if (!song.isLocal) OndaraIconButton(
+                        if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
+                        if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos",
+                        { onEvent(PlayerEvent.ToggleFavorite) },
+                        tint = if (state.favorite) OndaraTheme.colors.accent else Color.White,
+                        haptic = true,
+                    )
                     OndaraIconButton(if (added) OndaraIcons.Check else OndaraIcons.Add,
                         "Agregar a playlist", { panel = "Playlist" }, tint = Color.White)
                 }
@@ -125,7 +133,8 @@ internal fun CinematicPlayerLayout(
         if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }
 
