@@ -35,7 +35,15 @@ data class ResolvedVideo(
     val source: String,
     /** Autor declarado por el extractor, para validar el respaldo de canvas. */
     val author: String? = null,
+    /** Pistas de solo vídeo por altura (la de mejor códec en cada una), de mayor a menor: selector de calidad. */
+    val alternatives: List<VideoStream> = emptyList(),
 ) {
+    /** La pista más alta que no pase de [maxHeight] (0 = automática: [videoOnly]). O(a). */
+    fun streamFor(maxHeight: Int): VideoStream? {
+        if (maxHeight <= 0) return videoOnly ?: muxed
+        return alternatives.firstOrNull { it.height <= maxHeight } ?: alternatives.lastOrNull() ?: videoOnly ?: muxed
+    }
+
     /** Hay algo que pintar: una pista de solo vídeo o, en su defecto, la progresiva. */
     val hasVideo: Boolean get() = videoOnly != null || muxed != null
 
@@ -188,6 +196,14 @@ internal object VideoSelection {
             expiresAtMs = expiresAtMs(listOfNotNull(background?.url, progressive?.url, audioUrl)),
             source = source,
             author = author,
+            alternatives = byHeight(videoOnly).map { it.toStream() },
         )
     }
+
+    /** Una pista por altura (la de mejor códec y, a igualdad, menor bitrate), de mayor a menor. O(n log n). */
+    fun byHeight(candidates: List<VideoCandidate>): List<VideoCandidate> = candidates.asSequence()
+        .filter { it.height in 1..MAX_HEIGHT }
+        .groupBy { it.height }
+        .map { (_, same) -> same.minWith(compareBy<VideoCandidate> { codecRank(it.mimeType) }.thenBy { it.bitrate }) }
+        .sortedByDescending { it.height }
 }

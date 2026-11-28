@@ -41,6 +41,7 @@ class PlayerSettingsViewModelTest {
         every { video.available } returns MutableStateFlow(false)
         every { video.notice } returns MutableStateFlow<String?>(null)
         every { video.videoSize } returns MutableStateFlow(0 to 0)
+        every { video.qualities } returns MutableStateFlow(emptyList())
         val selector = PlayerSettingsViewModel(repository, player)
         val opened = PlayerViewModel(player, mockk<LibraryRepository>(relaxed = true), canvas, repository, video)
         try {

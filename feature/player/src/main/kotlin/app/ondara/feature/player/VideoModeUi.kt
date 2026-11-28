@@ -19,17 +19,21 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +56,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.ondara.core.designsystem.component.OndaraIconButton
+import app.ondara.core.designsystem.component.OndaraSheet
+import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.Icon
@@ -138,6 +144,7 @@ private fun PlayerUiState.videoAspect(): Float =
  */
 @Composable
 internal fun VideoModeCard(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, fullscreen: Boolean, onFullscreen: () -> Unit, modifier: Modifier = Modifier) {
+    var picker by remember { mutableStateOf(false) }
     Box(
         modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(OndaraTheme.shapes.large).background(Color.Black.copy(alpha = 0.55f)),
         contentAlignment = Alignment.Center,
@@ -149,11 +156,41 @@ internal fun VideoModeCard(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit,
             else -> Unit
         }
         if (state.videoMode is VideoModeState.Playing) {
+            if (state.videoQualities.isNotEmpty()) {
+                OndaraIconButton(
+                    OndaraIcons.Settings, "Calidad del vídeo", { picker = true },
+                    Modifier.align(Alignment.TopEnd), tint = Color.White, size = 20.dp,
+                )
+            }
             OndaraIconButton(
                 OndaraIcons.Expand, "Ver el vídeo en pantalla completa", onFullscreen,
                 Modifier.align(Alignment.BottomEnd), tint = Color.White, size = 20.dp,
             )
         }
+    }
+    if (picker) VideoQualitySheet(state, onEvent) { picker = false }
+}
+
+/** Selector de calidad del modo vídeo: Automática + cada altura disponible. Se guarda en los ajustes. */
+@Composable
+private fun VideoQualitySheet(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, onDismiss: () -> Unit) {
+    val current = state.settings.videoQuality
+    OndaraSheet(onDismiss, title = "Calidad del vídeo") {
+        val options = listOf(0) + state.videoQualities
+        options.forEach { height ->
+            val label = if (height == 0) "Automática" else "${height}p"
+            val detail = when {
+                height == 0 -> "La mejor disponible hasta 1080p"
+                height >= 1080 -> "Full HD · más datos"
+                height >= 720 -> "HD"
+                else -> "Ahorra datos y carga antes"
+            }
+            SettingRow(label, subtitle = detail, onClick = {
+                onEvent(PlayerEvent.VideoQuality(height))
+                onDismiss()
+            }, trailing = if (height == current) ({ Icon(OndaraIcons.Check, "Seleccionada", tint = OndaraTheme.colors.accent, size = 20.dp) }) else null)
+        }
+        Spacer(Modifier.height(OndaraTheme.spacing.lg))
     }
 }
 

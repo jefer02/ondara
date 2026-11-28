@@ -35,12 +35,14 @@ data class PlayerUiState(
     val videoAvailable: Boolean = false,
     val videoNotice: String? = null,
     val videoSize: Pair<Int, Int> = 0 to 0,
+    val videoQualities: List<Int> = emptyList(),
 )
 
 sealed interface PlayerEvent {
     data class SeekBy(val deltaMs: Long) : PlayerEvent
     data object NotInterested : PlayerEvent
     data object TogglePlayerLyrics : PlayerEvent
+    data class VideoQuality(val maxHeight: Int) : PlayerEvent
     data class CanvasActive(val active: Boolean) : PlayerEvent
     data class CanvasSurface(val slot: Int, val surface: Any?) : PlayerEvent
     data object TogglePlay : PlayerEvent
@@ -79,6 +81,8 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { video.available.collect { setState { copy(videoAvailable = it) } } }
         viewModelScope.launch { video.notice.collect { setState { copy(videoNotice = it) } } }
         viewModelScope.launch { video.videoSize.collect { setState { copy(videoSize = it) } } }
+        viewModelScope.launch { video.qualities.collect { setState { copy(videoQualities = it) } } }
+        viewModelScope.launch { settings.settings.map { it.videoQuality }.distinctUntilChanged().collect(video::setQuality) }
         viewModelScope.launch {
             player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
                 .flatMapLatest { id -> if (id == null) flowOf(false) else library.isFavorite(id) }
@@ -117,6 +121,7 @@ class PlayerViewModel @Inject constructor(
         when (event) {
             is PlayerEvent.SeekBy -> player.seekBy(event.deltaMs)
             PlayerEvent.TogglePlayerLyrics -> viewModelScope.launch { settings.update { it.copy(playerLyrics = !it.playerLyrics) } }
+            is PlayerEvent.VideoQuality -> viewModelScope.launch { settings.update { it.copy(videoQuality = event.maxHeight) } }
             is PlayerEvent.CanvasActive -> setCanvasActive(event.active)
             is PlayerEvent.CanvasSurface -> canvas.setSurface(event.slot, event.surface)
             PlayerEvent.TogglePlay -> player.togglePlayPause()

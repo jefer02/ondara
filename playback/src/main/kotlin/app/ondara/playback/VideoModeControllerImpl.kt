@@ -70,6 +70,15 @@ class VideoModeControllerImpl @Inject constructor(
     override val notice: StateFlow<String?> = _notice.asStateFlow()
     private val _videoSize = MutableStateFlow(0 to 0)
     override val videoSize: StateFlow<Pair<Int, Int>> = _videoSize.asStateFlow()
+    private val _qualities = MutableStateFlow<List<Int>>(emptyList())
+    override val qualities: StateFlow<List<Int>> = _qualities.asStateFlow()
+    private var maxHeight = 0
+
+    /** Adelanto aprendido para los seeks (lo que tarda el vídeo en volver a estar listo). */
+    private var leadMs = DriftCorrector.INITIAL_LEAD_MS
+
+    /** Tras un seek: se espera a READY para medir el desfase residual y no corregir mientras carga. */
+    private var awaitingSeek = false
 
     /** Id del vídeo encontrado por canción (`null` = no tiene). LRU de 64, O(1). Las URLs las cachea el resolver con su TTL. */
     private data class Found(val videoId: String?)
@@ -109,7 +118,7 @@ class VideoModeControllerImpl @Inject constructor(
         this.visible = visible
         val p = player ?: return
         if (visible) {
-            p.seekTo(audio.positionMs())
+            seekToAudio(p)
             p.playWhenReady = audio.state.value.isPlaying
         } else {
             p.playWhenReady = false
@@ -118,6 +127,26 @@ class VideoModeControllerImpl @Inject constructor(
 
     override fun consumeNotice() {
         _notice.value = null
+    }
+
+    override fun setQuality(maxHeight: Int) {
+        if (maxHeight == this.maxHeight) return
+        this.maxHeight = maxHeight
+        val playing = _state.value
+        // Recarga en la posición actual del audio; el estado sigue en Playing (sin parpadeo de "Cargando").
+        if (playing is VideoModeState.Playing || playing is VideoModeState.Loading) start(currentSongIdOf(playing))
+    }
+
+    private fun currentSongIdOf(state: VideoModeState): String = when (state) {
+        is VideoModeState.Playing -> state.songId
+        is VideoModeState.Loading -> state.songId
+        else -> currentSong?.id.orEmpty()
+    }
+
+    /** Seek del vídeo a la posición del audio más el adelanto; la medición llega con el siguiente READY. */
+    private fun seekToAudio(p: ExoPlayer, positionMs: Long = audio.positionMs() + leadMs) {
+        awaitingSeek = true
+        p.seekTo(positionMs.coerceAtLeast(0))
     }
 
     private fun onSong(song: Song?) {
@@ -175,7 +204,8 @@ class VideoModeControllerImpl @Inject constructor(
         load = main.launch {
             val song = currentSong?.takeIf { it.id == songId } ?: return@launch
             val video = findVideo(song)
-            val stream = video?.videoOnly ?: video?.muxed
+            _qualities.value = video?.alternatives?.map { it.height }.orEmpty()
+            val stream = video?.streamFor(maxHeight)
             if (stream == null) {
                 dispatch(VideoModeEvent.Failed(songId, "sin stream de vídeo"))
                 return@launch
@@ -183,7 +213,8 @@ class VideoModeControllerImpl @Inject constructor(
             val p = ensurePlayer()
             p.setMediaItem(MediaItem.Builder().setUri(stream.url).setMediaId(songId).build())
             p.prepare()
-            p.seekTo(audio.positionMs())
+            // El vídeo arranca por delante del audio lo que tardó en cargar la última vez.
+            seekToAudio(p)
             p.playWhenReady = audio.state.value.isPlaying && visible
             sync?.cancel()
             sync = main.launch { syncLoop(p) }
@@ -197,6 +228,13 @@ class VideoModeControllerImpl @Inject constructor(
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
             p.setVideoSurface(surface)
             p.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState != Player.STATE_READY || !awaitingSeek) return
+                    awaitingSeek = false
+                    // Desfase con el que quedó el vídeo tras el seek: ajusta el adelanto del próximo.
+                    leadMs = DriftCorrector.updateLead(leadMs, p.currentPosition - audio.positionMs())
+                }
+
                 override fun onRenderedFirstFrame() {
                     p.currentMediaItem?.mediaId?.let { dispatch(VideoModeEvent.FirstFrame(it)) }
                 }
@@ -215,15 +253,20 @@ class VideoModeControllerImpl @Inject constructor(
             player = p
         }
 
-    /** Audio manda: velocidad 0,98–1,02× para desfases pequeños y seek solo en los grandes. O(1) por paso. */
+    /**
+     * Audio manda: velocidad 0,94–1,06× para desfases de hasta 300 ms y seek adelantado en los mayores.
+     * Cada 250 ms, O(1) por paso. No corrige mientras el audio está pausado o el vídeo vuelve de un seek.
+     */
     private suspend fun syncLoop(p: ExoPlayer) {
         while (main.isActive) {
             delay(SYNC_MS)
-            if (!visible || p.playbackState != Player.STATE_READY) continue
-            when (val action = DriftCorrector.correct(audio.positionMs(), p.currentPosition)) {
+            if (!visible || awaitingSeek || p.playbackState != Player.STATE_READY || !audio.state.value.isPlaying) continue
+            when (val action = DriftCorrector.correct(audio.positionMs(), p.currentPosition, leadMs)) {
                 is DriftCorrector.Action.Speed -> if (p.playbackParameters.speed != action.speed) p.playbackParameters = PlaybackParameters(action.speed)
-                is DriftCorrector.Action.Seek -> p.seekTo(action.positionMs)
-                DriftCorrector.Action.Keep -> Unit
+                is DriftCorrector.Action.Seek -> {
+                    p.playbackParameters = PlaybackParameters(1f)
+                    seekToAudio(p, action.positionMs)
+                }
             }
         }
     }
@@ -244,10 +287,11 @@ class VideoModeControllerImpl @Inject constructor(
             player?.run { stop(); clearMediaItems() }
         }
         _videoSize.value = 0 to 0
+        awaitingSeek = false
     }
 
     private companion object {
         const val TAG = "OndaraVideo"
-        const val SYNC_MS = 500L
+        const val SYNC_MS = 250L
     }
 }

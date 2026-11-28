@@ -99,9 +99,8 @@ internal fun CinematicPlayerLayout(
                 Spacer(Modifier.weight(1f).fillMaxWidth())
                 if (!compact && !song.isLocal && !state.videoMode.requested && state.settings.playerLyrics) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(song.thumbnailUrl, Modifier.size(spacing.touch), playing = true)
                     with(sharedScope) {
-                        PlayerMetadata(song, Modifier.weight(1f).padding(horizontal = spacing.md)
+                        PlayerMetadata(song, Modifier.weight(1f).padding(end = spacing.md)
                             .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), Color.White)
                     }
                     OndaraIconButton(OndaraIcons.Close, "No me interesa", { onEvent(PlayerEvent.NotInterested) }, tint = Color.White)

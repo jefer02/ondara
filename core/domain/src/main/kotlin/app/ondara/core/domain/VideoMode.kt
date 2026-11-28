@@ -97,34 +97,46 @@ object VideoModeMachine {
 /**
  * Corrección de deriva del vídeo silenciado respecto al audio, que manda. O(1).
  * - |deriva| ≤ 40 ms: velocidad 1.
- * - 40 ms < |deriva| ≤ 150 ms: se mantiene la velocidad actual (histéresis, sin oscilar).
- * - 150 ms < |deriva| ≤ 1 500 ms: velocidad 0,98–1,02× proporcional para alcanzar sin saltos.
- * - |deriva| > 1 500 ms: seek.
+ * - 40 ms < |deriva| ≤ 300 ms: velocidad 1 ± 1–6 % proporcional (alcanza 300 ms en ~5 s), en pasos de 0,5 %
+ *   para no reconfigurar el reproductor en cada ciclo.
+ * - |deriva| > 300 ms: seek a la posición del audio **más** el retraso aprendido de los seeks anteriores
+ *   ([updateLead]): mientras el vídeo vuelve a cargar el audio sigue avanzando, así que hay que apuntar por
+ *   delante. Antes solo se saltaba a partir de 1,5 s y la velocidad era ±2 %: un desfase de 1 s tardaba
+ *   casi un minuto en corregirse.
  */
 object DriftCorrector {
     sealed interface Action {
         data class Speed(val speed: Float) : Action
         data class Seek(val positionMs: Long) : Action
-        data object Keep : Action
     }
 
-    const val TOLERANCE_MS = 150L
     const val SETTLED_MS = 40L
-    const val SEEK_MS = 1_500L
+    const val SEEK_MS = 300L
+    const val MAX_ADJUST = 0.06f
+    const val INITIAL_LEAD_MS = 400L
+    const val MAX_LEAD_MS = 2_500L
+    private const val STEP = 0.005f
 
-    fun correct(audioMs: Long, videoMs: Long): Action {
+    fun correct(audioMs: Long, videoMs: Long, leadMs: Long = 0): Action {
         val drift = videoMs - audioMs
         val magnitude = abs(drift)
         return when {
             magnitude <= SETTLED_MS -> Action.Speed(1f)
-            magnitude <= TOLERANCE_MS -> Action.Keep
             magnitude <= SEEK_MS -> {
-                val adjust = 0.005f + 0.015f * ((magnitude - TOLERANCE_MS).toFloat() / (SEEK_MS - TOLERANCE_MS))
+                val raw = 0.01f + (MAX_ADJUST - 0.01f) * ((magnitude - SETTLED_MS).toFloat() / (SEEK_MS - SETTLED_MS))
+                val adjust = (kotlin.math.round(raw / STEP) * STEP).coerceIn(STEP, MAX_ADJUST)
                 Action.Speed(if (drift > 0) 1f - adjust else 1f + adjust)
             }
-            else -> Action.Seek(audioMs)
+            else -> Action.Seek(audioMs + leadMs)
         }
     }
+
+    /**
+     * Ajusta el adelanto de los seeks con lo que se observó al terminar uno: [residualMs] = vídeo − audio en
+     * cuanto el vídeo volvió a estar listo (negativo = llegó tarde). Media móvil con peso 0,7. O(1).
+     */
+    fun updateLead(leadMs: Long, residualMs: Long): Long =
+        (leadMs - (residualMs * 0.7f).toLong()).coerceIn(0, MAX_LEAD_MS)
 }
 
 /** Controlador del modo vídeo; lo implementa `:playback`. */
@@ -147,4 +159,10 @@ interface VideoModeController {
     fun clearSurface(surface: Any)
     fun setVisible(visible: Boolean)
     fun consumeNotice()
+
+    /** Alturas disponibles para el vídeo actual (p. ej. 1080, 720, 480, 360), de mayor a menor. */
+    val qualities: StateFlow<List<Int>>
+
+    /** Tope de altura elegido (0 = automática). Si cambia con el vídeo sonando, recarga en la misma posición. */
+    fun setQuality(maxHeight: Int)
 }

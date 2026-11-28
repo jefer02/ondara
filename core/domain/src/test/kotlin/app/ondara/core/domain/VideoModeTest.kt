@@ -92,13 +92,26 @@ class VideoModeTest {
     }
 
     @Test
-    fun `la deriva se corrige con velocidad y solo salta en desfases grandes`() {
+    fun `la deriva pequena se corrige con velocidad y la grande con seek adelantado`() {
         assertEquals(DriftCorrector.Action.Speed(1f), DriftCorrector.correct(10_000, 10_030))
-        assertEquals(DriftCorrector.Action.Keep, DriftCorrector.correct(10_000, 10_120))
-        val behind = DriftCorrector.correct(10_000, 9_700) as DriftCorrector.Action.Speed
-        assertTrue(behind.speed in 1.0f..1.02f)
-        val ahead = DriftCorrector.correct(10_000, 10_400) as DriftCorrector.Action.Speed
-        assertTrue(ahead.speed in 0.98f..1.0f)
+        val behind = DriftCorrector.correct(10_000, 9_800) as DriftCorrector.Action.Speed
+        assertTrue(behind.speed in 1.01f..1.06f, "detrás: ${behind.speed}")
+        val ahead = DriftCorrector.correct(10_000, 10_250) as DriftCorrector.Action.Speed
+        assertTrue(ahead.speed in 0.94f..0.99f, "delante: ${ahead.speed}")
+        // Más desfase = corrección más fuerte.
+        val far = DriftCorrector.correct(10_000, 9_710) as DriftCorrector.Action.Speed
+        assertTrue(far.speed > behind.speed)
+        assertEquals(DriftCorrector.Action.Seek(10_400), DriftCorrector.correct(10_000, 9_000, leadMs = 400))
         assertEquals(DriftCorrector.Action.Seek(10_000), DriftCorrector.correct(10_000, 13_000))
+    }
+
+    @Test
+    fun `el adelanto aprende el retraso de los seeks`() {
+        // El vídeo quedó listo 500 ms por detrás: el próximo seek apunta más adelante.
+        assertEquals(750L, DriftCorrector.updateLead(400, residualMs = -500))
+        // Quedó 200 ms por delante: se reduce.
+        assertEquals(260L, DriftCorrector.updateLead(400, residualMs = 200))
+        assertEquals(0L, DriftCorrector.updateLead(100, residualMs = 5_000))
+        assertEquals(DriftCorrector.MAX_LEAD_MS, DriftCorrector.updateLead(2_000, residualMs = -9_000))
     }
 }

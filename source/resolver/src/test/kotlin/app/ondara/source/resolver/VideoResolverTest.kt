@@ -52,6 +52,19 @@ class VideoResolverTest {
     }
 
     @Test
+    fun `calidades una por altura con el mejor codec y seleccion por tope`() {
+        val vp9 = candidate(720, "video/webm; codecs=vp9")
+        val list = VideoSelection.byHeight(listOf(candidate(360), vp9, candidate(720), candidate(1080), candidate(2160), candidate(480)))
+        assertEquals(listOf(1080, 720, 480, 360), list.map { it.height })
+        assertTrue("avc" in list[1].mimeType)
+        val video = VideoSelection.build("v", "t", listOf(candidate(360), candidate(720), candidate(1080)), emptyList(), null, false, 0)
+        assertEquals(1080, video.streamFor(0)?.height)
+        assertEquals(720, video.streamFor(720)?.height)
+        assertEquals(720, video.streamFor(800)?.height)
+        assertEquals(360, video.streamFor(144)?.height)
+    }
+
+    @Test
     fun `art track detection uses musicVideoType and falls back to the topic channel heuristic`() {
         assertTrue(VideoSelection.isArtTrack("MUSIC_VIDEO_TYPE_ATV", "Artista", null))
         assertFalse(VideoSelection.isArtTrack("MUSIC_VIDEO_TYPE_OMV", "Artista - Topic", null))
