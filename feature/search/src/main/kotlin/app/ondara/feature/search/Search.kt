@@ -37,7 +37,9 @@ import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
+import app.ondara.core.designsystem.component.ButtonStyle
 import app.ondara.core.designsystem.component.EmptyState
+import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.GlassSurface
 import app.ondara.core.designsystem.component.OndaraChip
 import app.ondara.core.designsystem.component.OndaraIconButton
@@ -53,10 +55,14 @@ import app.ondara.core.designsystem.theme.LocalOndaraColors
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.LibraryRepository
+import app.ondara.core.domain.LruMap
+import app.ondara.core.domain.SearchQuery
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
 import app.ondara.core.model.MoodCategory
+import app.ondara.core.model.LiveSuggestions
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.SearchCorrection
 import app.ondara.core.model.SearchFilter
 import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
@@ -91,7 +97,13 @@ data class SearchUiState(
     val submitted: String = "",
     val filter: SearchFilter = SearchFilter.ALL,
     val suggestions: List<String> = emptyList(),
+    /** "Mejor resultado" mientras se escribe: canciones, artistas y álbumes de las sugerencias. */
+    val liveItems: List<MusicItem> = emptyList(),
     val history: List<String> = emptyList(),
+    /** Elementos abiertos desde la búsqueda (REF 8‑H). */
+    val recentItems: List<MusicItem> = emptyList(),
+    /** "Mostrando resultados para…" de la búsqueda enviada. */
+    val correction: SearchCorrection? = null,
     val moods: List<MoodCategory> = emptyList(),
     val moodsLoading: Boolean = true,
     val moodsError: String? = null,
@@ -106,6 +118,12 @@ sealed interface SearchEvent {
     data class Open(val item: MusicItem, val songEquivalent: Song? = null) : SearchEvent
     data class LoadArtwork(val mood: MoodCategory) : SearchEvent
     data object ClearHistory : SearchEvent
+
+    /** ▶ sobre una canción del mejor resultado: suena sin salir de la búsqueda. */
+    data class PlayLive(val song: Song) : SearchEvent
+    data class QueueNext(val song: Song) : SearchEvent
+    data class RemoveRecent(val key: String) : SearchEvent
+    data object SearchInstead : SearchEvent
     data object RetryMoods : SearchEvent
     data object Clear : SearchEvent
 }
@@ -123,14 +141,19 @@ class SearchViewModel @Inject constructor(
     private val artworkRequests = mutableSetOf<MoodCategory>()
     private val artworkSemaphore = Semaphore(3)
     private val query = MutableStateFlow("")
-    private val request = MutableStateFlow("" to SearchFilter.ALL)
+    private val request = MutableStateFlow(SearchRequest("", SearchFilter.ALL))
+
+    /** Últimas 50 consultas de sugerencias, por clave normalizada: O(1) por consulta. */
+    private val liveCache = LruMap<String, LiveSuggestions>(LIVE_CACHE_SIZE)
 
     /** Resultados paginados (Paging 3) de la consulta enviada. */
     val results: Flow<PagingData<MusicItem>> = request
-        .flatMapLatest { (q, filter) ->
+        .flatMapLatest { r ->
             flow {
                 emit(PagingData.empty<MusicItem>())
-                if (q.isNotBlank()) emitAll(catalog.search(q, filter))
+                if (r.query.isNotBlank()) {
+                    emitAll(catalog.search(r.query, r.filter, r.exactParams) { correction -> setState { copy(correction = correction) } })
+                }
             }
         }
         .buffer(0)
@@ -138,37 +161,41 @@ class SearchViewModel @Inject constructor(
 
     init {
         loadMoods()
-        // Sugerencias en vivo: 300 ms de debounce y sin repetir la misma consulta.
+        // Resultados en vivo: 200 ms de debounce, sin repetir la consulta normalizada y cancelando la anterior.
         viewModelScope.launch {
-            query.debounce(300).map { it.trim() }.distinctUntilChanged()
-                .mapLatest { catalog.suggestions(it) }
-                .collect { setState { copy(suggestions = it) } }
+            liveSuggestions(query).collect { setState { copy(suggestions = it.queries, liveItems = it.items) } }
         }
         viewModelScope.launch { library.searchHistory().collect { setState { copy(history = it) } } }
+        viewModelScope.launch { library.recentSearchItems().collect { setState { copy(recentItems = it) } } }
     }
 
     override fun onEvent(event: SearchEvent) {
         when (event) {
             is SearchEvent.LoadArtwork -> loadArtwork(event.mood)
-            SearchEvent.ClearHistory -> viewModelScope.launch { state.value.history.forEach { library.removeSearch(it) } }
+            SearchEvent.ClearHistory -> viewModelScope.launch { library.clearSearchHistory() }
+            is SearchEvent.PlayLive, is SearchEvent.QueueNext, is SearchEvent.RemoveRecent -> onItemAction(event)
+            SearchEvent.SearchInstead -> searchInstead()
             SearchEvent.RetryMoods -> loadMoods()
             is SearchEvent.QueryChanged -> {
                 query.value = event.query
-                request.value = "" to state.value.filter
-                setState { copy(query = event.query, submitted = "") }
+                request.value = SearchRequest("", state.value.filter)
+                setState { copy(query = event.query, submitted = "", correction = null) }
             }
             is SearchEvent.Submit -> submit(event.query)
             is SearchEvent.FilterChanged -> {
                 setState { copy(filter = event.filter) }
-                request.value = state.value.submitted to event.filter
+                request.value = SearchRequest(state.value.submitted, event.filter)
             }
             is SearchEvent.RemoveHistory -> viewModelScope.launch { library.removeSearch(event.query) }
-            is SearchEvent.Open -> event.item.toNav()?.let { emit(SearchEffect.Navigate(it)) }
-                ?: player.startRadio(event.songEquivalent ?: (event.item as MusicItem.SongItem).song)
+            is SearchEvent.Open -> {
+                viewModelScope.launch { library.addRecentSearchItem(event.songEquivalent?.let(MusicItem::SongItem) ?: event.item) }
+                event.item.toNav()?.let { emit(SearchEffect.Navigate(it)) }
+                    ?: player.startRadio(event.songEquivalent ?: (event.item as MusicItem.SongItem).song)
+            }
             SearchEvent.Clear -> {
                 query.value = ""
-                request.value = "" to state.value.filter
-                setState { copy(query = "", submitted = "", suggestions = emptyList()) }
+                request.value = SearchRequest("", state.value.filter)
+                setState { copy(query = "", submitted = "", suggestions = emptyList(), liveItems = emptyList(), correction = null) }
             }
         }
     }
@@ -201,15 +228,60 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    private fun onItemAction(event: SearchEvent) {
+        when (event) {
+            is SearchEvent.PlayLive -> player.play(listOf(event.song))
+            is SearchEvent.QueueNext -> player.playNext(event.song)
+            is SearchEvent.RemoveRecent -> viewModelScope.launch { library.removeRecentSearchItem(event.key) }
+            else -> Unit
+        }
+    }
+
+    private fun searchInstead() {
+        val c = state.value.correction ?: return
+        setState { copy(query = c.original, submitted = c.original, correction = null) }
+        request.value = SearchRequest(c.original, state.value.filter, c.originalParams)
+    }
+
     private fun submit(text: String) {
-        val q = text.trim()
+        val q = SearchQuery.collapse(text)
         if (q.isEmpty()) return
         query.value = q
-        setState { copy(query = q, submitted = q) }
-        request.value = q to state.value.filter
+        setState { copy(query = q, submitted = q, correction = null) }
+        request.value = SearchRequest(q, state.value.filter)
         viewModelScope.launch { library.addSearch(q) }
     }
+
+    /**
+     * `debounce(200)` → clave normalizada → `distinctUntilChanged` → `mapLatest` (cancela la petición anterior),
+     * con LRU de 50 consultas: una consulta repetida no toca la red. Un fallo deja la lista vacía.
+     */
+    internal fun liveSuggestions(source: Flow<String>): Flow<LiveSuggestions> = source
+        .debounce(LIVE_DEBOUNCE_MS)
+        .map { SearchQuery.collapse(it) }
+        .distinctUntilChanged { a, b -> SearchQuery.normalize(a) == SearchQuery.normalize(b) }
+        .mapLatest { q ->
+            if (q.isBlank()) return@mapLatest LiveSuggestions()
+            val key = SearchQuery.normalize(q)
+            liveCache[key] ?: try {
+                catalog.liveSuggestions(q).also { liveCache[key] = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                LiveSuggestions()
+            }
+        }
+
+    internal data class SearchRequest(val query: String, val filter: SearchFilter, val exactParams: String? = null)
+
+    internal companion object {
+        const val LIVE_DEBOUNCE_MS = 200L
+        const val LIVE_CACHE_SIZE = 50
+    }
 }
+
+private const val RECENT_ITEMS = 8
+private const val RECENT_TERMS = 4
 
 private val FILTERS = listOf(
     SearchFilter.ALL to "Todo", SearchFilter.SONGS to "Canciones", SearchFilter.ALBUMS to "Álbumes",
@@ -231,7 +303,7 @@ internal fun SearchContent(
     val results = resultsFlow.collectAsLazyPagingItems()
     val snapshot = results.itemSnapshotList
     val loaded = remember(snapshot) { snapshot.items.toList() }
-    val grouped = remember(loaded, state.filter) { searchResults(loaded, state.filter) }
+    val grouped = remember(loaded, state.filter, state.submitted) { searchResults(loaded, state.filter, state.submitted) }
     val resultRows = grouped.rows
     val focus = LocalFocusManager.current
     var menu by remember { mutableStateOf<Song?>(null) }
@@ -243,19 +315,49 @@ internal fun SearchContent(
             }
         }
         if (state.submitted.isEmpty()) {
-            val suggestions = if (state.query.isBlank()) emptyList() else state.suggestions
+            val typing = state.query.isNotBlank()
+            val live = if (typing) state.liveItems else emptyList()
+            if (live.isNotEmpty()) {
+                item(key = "live-title", contentType = "heading") { SectionTitle("Mejor resultado") }
+                items(live.size, key = { "live-${live[it].key}-$it" }, contentType = { "live" }) { i ->
+                    val item = live[i]
+                    val song = (item as? MusicItem.SongItem)?.song
+                    LiveResultRow(
+                        item,
+                        onOpen = { focus.clearFocus(); onEvent(SearchEvent.Open(item)) },
+                        onPlay = song?.let { { onEvent(SearchEvent.PlayLive(it)) } },
+                        onMore = song?.let { { menu = it } },
+                    )
+                }
+            }
+            val suggestions = if (typing) state.suggestions else emptyList()
             items(suggestions.size, key = { "sug-${suggestions[it]}-$it" }, contentType = { "suggestion" }) { i ->
                 TermRow(suggestions[i], OndaraIcons.Search, { focus.clearFocus(); onEvent(SearchEvent.Submit(suggestions[i])) })
             }
-            if (state.query.isBlank() && state.history.isNotEmpty()) {
+            if (!typing && (state.recentItems.isNotEmpty() || state.history.isNotEmpty())) {
                 item(key = "history-title", contentType = "heading") {
-                    SectionTitle("Recientes", Modifier.padding(top = OndaraTheme.spacing.lg), action = "Borrar",
-                        onAction = { onEvent(SearchEvent.ClearHistory) })
+                    SectionTitle("Búsquedas recientes", Modifier.padding(top = OndaraTheme.spacing.lg))
                 }
-                items(state.history.take(5).size, key = { "his-${state.history[it]}-$it" }, contentType = { "history" }) { i ->
+                val recent = state.recentItems.take(RECENT_ITEMS)
+                items(recent.size, key = { "recent-${recent[it].key}-$it" }, contentType = { "recent" }) { i ->
+                    val item = recent[i]
+                    val song = (item as? MusicItem.SongItem)?.song
+                    RecentItemRow(
+                        item,
+                        onOpen = { focus.clearFocus(); onEvent(SearchEvent.Open(item)) },
+                        onQueue = song?.let { { onEvent(SearchEvent.QueueNext(it)) } },
+                        onRemove = { onEvent(SearchEvent.RemoveRecent(item.key)) },
+                    )
+                }
+                items(state.history.take(RECENT_TERMS).size, key = { "his-${state.history[it]}-$it" }, contentType = { "history" }) { i ->
                     val term = state.history[i]
                     TermRow(term, OndaraIcons.History, { focus.clearFocus(); onEvent(SearchEvent.Submit(term)) }) {
                         OndaraIconButton(OndaraIcons.Close, "Quitar $term del historial", { onEvent(SearchEvent.RemoveHistory(term)) }, size = 16.dp)
+                    }
+                }
+                item(key = "history-clear", contentType = "action") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = OndaraTheme.spacing.md), contentAlignment = Alignment.Center) {
+                        OndaraButton("Eliminar búsquedas recientes", { onEvent(SearchEvent.ClearHistory) }, style = ButtonStyle.TONAL)
                     }
                 }
             }
@@ -299,6 +401,9 @@ internal fun SearchContent(
                     }
                 }
             }
+            state.correction?.let { correction ->
+                item(key = "correction", contentType = "correction") { CorrectionBanner(correction) { onEvent(SearchEvent.SearchInstead) } }
+            }
             when (val refresh = results.loadState.refresh) {
                 is LoadState.Loading -> items(8, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
                 is LoadState.Error -> item(key = "error", contentType = "empty") {
@@ -312,7 +417,9 @@ internal fun SearchContent(
                         resultRows[index].key
                     }, contentType = { if (resultRows[it].heading != null) "heading" else "result" }) { i ->
                         val row = resultRows[i]
+                        val heroArtist = row.item as? MusicItem.ArtistItem
                         if (row.heading != null) SectionTitle(row.heading)
+                        else if (row.hero && heroArtist != null) ArtistHeroCard(heroArtist) { onEvent(SearchEvent.Open(heroArtist)) }
                         else {
                             val item = row.item
                             LaunchedEffect(snapshot, row.index) {

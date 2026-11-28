@@ -17,6 +17,8 @@ import app.ondara.core.model.PersonalHome
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistPage
 import app.ondara.core.model.SavedItem
+import app.ondara.core.model.LiveSuggestions
+import app.ondara.core.model.SearchCorrection
 import app.ondara.core.model.SearchFilter
 import app.ondara.core.model.Song
 import app.ondara.core.model.SpotifyAccount
@@ -41,8 +43,17 @@ interface CatalogRepository {
     fun album(browseId: String): Flow<Resource<AlbumPage>>
     fun artist(browseId: String): Flow<Resource<ArtistPage>>
     fun playlist(playlistId: String): Flow<Resource<PlaylistPage>>
-    fun search(query: String, filter: SearchFilter): Flow<PagingData<MusicItem>>
+    fun search(query: String, filter: SearchFilter): Flow<PagingData<MusicItem>> = search(query, filter, null) {}
+
+    /**
+     * Búsqueda paginada. [exactParams] = "Buscar en su lugar…" (sin corrección); [onCorrection] recibe la
+     * corrección de la primera página ("Mostrando resultados para…") o `null`.
+     */
+    fun search(query: String, filter: SearchFilter, exactParams: String?, onCorrection: (SearchCorrection?) -> Unit): Flow<PagingData<MusicItem>>
     suspend fun suggestions(query: String): List<String>
+
+    /** Texto y entidades mientras se escribe. Por defecto solo texto. */
+    suspend fun liveSuggestions(query: String): LiveSuggestions = LiveSuggestions(queries = suggestions(query))
 
     /** Canciones relacionadas con [videoId] (endpoint `next`), base de la radio / Ondara Flow. */
     suspend fun radio(videoId: String, playlistId: String? = null): List<Song>
@@ -84,6 +95,14 @@ interface LibraryRepository {
     fun searchHistory(): Flow<List<String>>
     suspend fun addSearch(query: String)
     suspend fun removeSearch(query: String)
+
+    /** v5: elementos abiertos desde la búsqueda (REF 8‑H), del más reciente al más antiguo. */
+    fun recentSearchItems(): Flow<List<MusicItem>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    suspend fun addRecentSearchItem(item: MusicItem) {}
+    suspend fun removeRecentSearchItem(key: String) {}
+
+    /** Borra el texto y los elementos recientes. */
+    suspend fun clearSearchHistory() {}
 
     // ---- v2: fijados, guardados y recientes ----
 

@@ -18,12 +18,12 @@ import javax.inject.Singleton
         SongEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class,
         HistoryEntity::class, SearchHistoryEntity::class, LyricsEntity::class, DownloadEntity::class, PageCacheEntity::class,
         PinEntity::class, SavedItemEntity::class, RecentItemEntity::class, SpotifyMatchEntity::class,
-        SpotifyPlaylistTrackEntity::class, ArtistTagsEntity::class, CanvasCacheEntity::class,
+        SpotifyPlaylistTrackEntity::class, ArtistTagsEntity::class, CanvasCacheEntity::class, RecentSearchItemEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     // v2: columnas de origen en `playlists` (con valor por defecto) y tablas nuevas; no hay transformación de datos.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 @TypeConverters(Converters::class)
 abstract class OndaraDatabase : RoomDatabase() {

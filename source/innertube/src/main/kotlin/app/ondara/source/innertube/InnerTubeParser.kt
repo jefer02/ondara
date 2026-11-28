@@ -12,6 +12,8 @@ import app.ondara.core.model.MusicVideoType
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistPage
+import app.ondara.core.model.LiveSuggestions
+import app.ondara.core.model.SearchCorrection
 import app.ondara.core.model.SearchPage
 import app.ondara.core.model.Song
 import app.ondara.core.network.array
@@ -47,7 +49,15 @@ object InnerTubeParser {
         val items = json["contents"].findAll(LIST_ITEM).mapNotNull(::listItem)
         // Solo hay paginación cuando la búsqueda está filtrada (una única estantería).
         val token = shelves.singleOrNull()?.let(::continuationOf)
-        return SearchPage(items.distinctBy { it.key }, token)
+        return SearchPage(items.distinctBy { it.key }, token, searchCorrection(json))
+    }
+
+    /** `showingResultsForRenderer` → corrección con la consulta original y sus parámetros. O(n) nodos. */
+    fun searchCorrection(json: JsonObject): SearchCorrection? {
+        val r = json["contents"].findAll("showingResultsForRenderer").firstOrNull() ?: return null
+        val corrected = r.path("correctedQuery", "runs").runsText() ?: return null
+        val original = r.path("originalQuery", "runs").runsText() ?: return null
+        return SearchCorrection(corrected, original, r.path("originalQueryEndpoint", "searchEndpoint", "params").string)
     }
 
     fun searchContinuation(json: JsonObject): SearchPage {
@@ -58,6 +68,15 @@ object InnerTubeParser {
     fun suggestions(json: JsonObject): List<String> = json.findAll("searchSuggestionRenderer")
         .mapNotNull { it.path("suggestion", "runs").runsText() }
         .filter { it.isNotBlank() }
+
+    /**
+     * Sugerencias con entidades: la primera sección trae texto y la segunda filas de canciones, artistas o
+     * álbumes (`musicResponsiveListItemRenderer`), como "Mejor resultado" de YouTube Music. O(n) nodos.
+     */
+    fun liveSuggestions(json: JsonObject): LiveSuggestions = LiveSuggestions(
+        queries = suggestions(json),
+        items = json.findAll(LIST_ITEM).mapNotNull(::listItem).distinctBy { it.key },
+    )
 
     // ---- Estanterías (home, charts, moods, artista) --------------------------------------------
 

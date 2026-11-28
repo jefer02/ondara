@@ -7,6 +7,7 @@ import app.ondara.core.model.MoodCategory
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistPage
 import app.ondara.core.model.SearchFilter
+import app.ondara.core.model.LiveSuggestions
 import app.ondara.core.model.SearchPage
 import app.ondara.core.model.Song
 import app.ondara.core.network.findAll
@@ -86,10 +87,11 @@ class InnerTubeClient(
     private val http: HttpClient,
     private val config: () -> InnerTubeConfig = { InnerTubeConfig() },
 ) {
-    suspend fun search(query: String, filter: SearchFilter): SearchPage {
+    /** [exactParams]: parámetros de "Buscar en su lugar…" (sin corrección automática); solo en Todo. */
+    suspend fun search(query: String, filter: SearchFilter, exactParams: String? = null): SearchPage {
         val json = call("search") {
             put("query", query)
-            filter.params()?.let { put("params", it) }
+            (exactParams?.takeIf { filter == SearchFilter.ALL } ?: filter.params())?.let { put("params", it) }
         }
         return InnerTubeParser.search(json)
     }
@@ -105,6 +107,9 @@ class InnerTubeClient(
 
     suspend fun suggestions(query: String): List<String> =
         InnerTubeParser.suggestions(call("music/get_search_suggestions") { put("input", query) })
+
+    suspend fun liveSuggestions(query: String): LiveSuggestions =
+        InnerTubeParser.liveSuggestions(call("music/get_search_suggestions") { put("input", query) })
 
     /** Estanterías del inicio; sigue hasta [continuations] páginas extra. */
     suspend fun home(continuations: Int = 1): List<HomeShelf> {

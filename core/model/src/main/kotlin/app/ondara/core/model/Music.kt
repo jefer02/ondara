@@ -121,4 +121,13 @@ data class PlaylistPage(val playlist: Playlist, val songs: List<Song>, val conti
 
 enum class SearchFilter { ALL, SONGS, ALBUMS, ARTISTS, PLAYLISTS }
 
-data class SearchPage(val items: List<MusicItem>, val continuation: String?)
+data class SearchPage(val items: List<MusicItem>, val continuation: String?, val correction: SearchCorrection? = null)
+
+/**
+ * "Mostrando resultados para [corrected]" de YouTube Music. [originalParams] son los parámetros que el servidor
+ * da para "Buscar en su lugar [original]" sin corrección.
+ */
+data class SearchCorrection(val corrected: String, val original: String, val originalParams: String?)
+
+/** Sugerencias mientras se escribe: texto y entidades (canciones, artistas, álbumes) del endpoint de sugerencias. */
+data class LiveSuggestions(val queries: List<String> = emptyList(), val items: List<MusicItem> = emptyList())

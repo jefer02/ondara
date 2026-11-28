@@ -8,7 +8,7 @@ Briefs y logs de Codex: `.codex-tasks/` · presupuesto: `.codex-tasks/presupuest
 |---|---|---|
 | 1 | perf-arranque (astra/high), audio-calidad (sol/high) | integradas (54c4ece) |
 | 2 | eq-dsp, busqueda | eq-dsp hecho por Claude (d1394fa) |
-| 3 | eq-integracion, video-modo | pendiente |
+| 3 | eq-integracion (hecho, Claude), video-modo | en curso |
 | 4 | eq-ui, ui-blur-swipe | pendiente |
 
 `eq-motor` se partió en `eq-dsp` + `eq-integracion` (regla del 60 %: estimado > una sesión).
@@ -22,4 +22,4 @@ perf-arranque se cortó al final (sin `turn.completed`: tokens reales desconocid
 El usuario autorizó usar tokens de Claude: el resto lo hace Claude directamente en la rama.
 
 ## Siguiente paso exacto
-eq-integracion (AudioEffectsControllerImpl en :playback) → busqueda → video-modo → ui-blur-swipe → eq-ui.
+busqueda → video-modo → ui-blur-swipe → eq-ui.

@@ -57,6 +57,10 @@ data class HistoryEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
 @Entity(tableName = "search_history")
 data class SearchHistoryEntity(@PrimaryKey val query: String, val at: Long)
 
+/** v4: elementos abiertos desde la búsqueda (canción, álbum, artista, playlist) como `MusicItem` en JSON. */
+@Entity(tableName = "recent_search_items")
+data class RecentSearchItemEntity(@PrimaryKey val key: String, val json: String, val at: Long)
+
 @Entity(tableName = "lyrics")
 data class LyricsEntity(@PrimaryKey val songId: String, val json: String, val fetchedAt: Long)
 

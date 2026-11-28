@@ -108,6 +108,16 @@ abstract class LibraryDao {
 
     @Query("DELETE FROM search_history WHERE `query` = :query") abstract suspend fun removeSearch(query: String)
 
+    @Query("DELETE FROM search_history") abstract suspend fun clearSearches()
+
+    @Query("SELECT * FROM recent_search_items ORDER BY at DESC LIMIT 20") abstract fun recentSearchItems(): Flow<List<RecentSearchItemEntity>>
+
+    @Upsert abstract suspend fun addRecentSearchItem(entry: RecentSearchItemEntity)
+
+    @Query("DELETE FROM recent_search_items WHERE `key` = :key") abstract suspend fun removeRecentSearchItem(key: String)
+
+    @Query("DELETE FROM recent_search_items") abstract suspend fun clearRecentSearchItems()
+
     // ---- v2: fijados, guardados, recientes y estadísticas ----
     @Query("SELECT * FROM pins ORDER BY pinnedAt DESC") abstract fun pins(): Flow<List<PinEntity>>
 

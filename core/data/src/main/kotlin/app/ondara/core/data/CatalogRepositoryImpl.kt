@@ -17,6 +17,8 @@ import app.ondara.core.model.HomeFeed
 import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.PlaylistPage
+import app.ondara.core.model.LiveSuggestions
+import app.ondara.core.model.SearchCorrection
 import app.ondara.core.model.SearchFilter
 import app.ondara.core.model.Song
 import app.ondara.source.innertube.InnerTubeClient
@@ -70,11 +72,17 @@ class CatalogRepositoryImpl @Inject constructor(
     override fun playlist(playlistId: String): Flow<Resource<PlaylistPage>> =
         cached("playlist:$playlistId", PlaylistPage.serializer(), HOME_TTL_MS, false) { innerTube.playlist(playlistId) }
 
-    override fun search(query: String, filter: SearchFilter): Flow<PagingData<MusicItem>> =
-        Pager(PagingConfig(pageSize = 20, enablePlaceholders = false)) { SearchPagingSource(innerTube, query, filter) }.flow
+    override fun search(
+        query: String, filter: SearchFilter, exactParams: String?, onCorrection: (SearchCorrection?) -> Unit,
+    ): Flow<PagingData<MusicItem>> = Pager(PagingConfig(pageSize = 20, enablePlaceholders = false)) {
+        SearchPagingSource(innerTube, query, filter, exactParams, onCorrection)
+    }.flow
 
     override suspend fun suggestions(query: String): List<String> =
         if (query.isBlank()) emptyList() else runCatching { innerTube.suggestions(query) }.getOrDefault(emptyList())
+
+    override suspend fun liveSuggestions(query: String): LiveSuggestions =
+        if (query.isBlank()) LiveSuggestions() else innerTube.liveSuggestions(query)
 
     override suspend fun radio(videoId: String, playlistId: String?): List<Song> = innerTube.next(videoId, playlistId)
 
@@ -146,6 +154,8 @@ internal class SearchPagingSource(
     private val innerTube: InnerTubeClient,
     private val query: String,
     private val filter: SearchFilter,
+    private val exactParams: String? = null,
+    private val onCorrection: (SearchCorrection?) -> Unit = {},
 ) : PagingSource<String, MusicItem>() {
     /**
      * Completa el resultado principal solo en la primera página de Todo: como máximo 1 petición extra.
@@ -158,7 +168,7 @@ internal class SearchPagingSource(
         val first = (items.firstOrNull() as? MusicItem.SongItem)?.song ?: return items
         if (!first.isMusicVideo() || SongEquivalenceIndex(items).equivalent(first) != null) return items
         val candidates = try {
-            innerTube.search(query, SearchFilter.SONGS).items
+            innerTube.search(query, SearchFilter.SONGS, exactParams).items
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -171,7 +181,8 @@ internal class SearchPagingSource(
     override fun getRefreshKey(state: PagingState<String, MusicItem>): String? = null
 
     override suspend fun load(params: LoadParams<String>): LoadResult<String, MusicItem> = try {
-        val page = params.key?.let { innerTube.searchContinuation(it) } ?: innerTube.search(query, filter)
+        val page = params.key?.let { innerTube.searchContinuation(it) } ?: innerTube.search(query, filter, exactParams)
+        if (params.key == null) onCorrection(page.correction)
         val ranked = if (params.key == null && filter == SearchFilter.ALL) preferSong(page.items) else page.items
         // Sin repetidos entre páginas (la UI ya no depende de ello para sus claves). O(n) con HashSet.
         val items = ranked.filter { seen.add(it.key) }
