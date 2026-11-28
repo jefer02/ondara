@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ondara.core.designsystem.component.ProgressiveBottomScrim
+import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.OndaraIconButton
@@ -114,7 +116,8 @@ internal fun FullPlayer(
         showQueue = false
     }
     Box(Modifier.fillMaxSize().background(colors.background).grain(OndaraTheme.spec.grain)) {
-        PlayerBackdrop(layout, song)
+        Box(Modifier.fillMaxSize().progressiveBottomBlur()) { PlayerBackdrop(layout, song) }
+        ProgressiveBottomScrim()
         PlayerDetails(song, lyrics, { showLyrics = true }, onNavigate) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 // Barra superior (también es la zona de arrastre para colapsar).

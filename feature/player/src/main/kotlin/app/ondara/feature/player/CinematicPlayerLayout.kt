@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import app.ondara.core.designsystem.component.ProgressiveBottomScrim
+import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalContentColor
@@ -52,7 +54,7 @@ internal fun CinematicPlayerLayout(
             gestures.value(PlayerEvent.SeekBy(delta)); wave = System.nanoTime() to delta
         })
     }) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().progressiveBottomBlur()) {
             CanvasBackground(
                 state.canvas, state.canvasSurfaces, song.thumbnailUrl,
                 { slot, surface -> onEvent(PlayerEvent.CanvasSurface(slot, surface)) },
@@ -60,6 +62,9 @@ internal fun CinematicPlayerLayout(
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
             VideoModeLayer(state, onEvent, Modifier.fillMaxSize())
+        }
+        Box(Modifier.fillMaxSize()) {
+            ProgressiveBottomScrim()
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 0f to Color.Black.copy(alpha = .55f),
                 .25f to Color.Transparent,

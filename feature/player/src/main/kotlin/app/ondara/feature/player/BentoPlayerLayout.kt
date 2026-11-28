@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
+import app.ondara.core.designsystem.component.ProgressiveBottomScrim
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -34,6 +35,8 @@ internal fun BentoPlayerLayout(
     var panel by remember { mutableStateOf("") }
     BackHandler(panel.isNotEmpty()) { panel = "" }
     Box(Modifier.fillMaxSize().background(colors.background)) {
+        // Bento es mate: sin desenfoque, solo el oscurecido inferior suave del color de la portada.
+        ProgressiveBottomScrim(strength = 0.4f)
         PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.md)) {
