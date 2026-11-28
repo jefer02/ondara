@@ -2,6 +2,8 @@ package app.ondara
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -203,6 +205,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        applyOrientationPolicy(resources.configuration)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -211,6 +214,28 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) handleDeepLink(intent)
         setContent { OndaraRoot(appViewModel) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Un plegable que se abre o se cierra cambia de teléfono a tableta sin recrear la actividad.
+        applyOrientationPolicy(newConfig)
+    }
+
+    /**
+     * Teléfonos solo en vertical; tabletas (ancho mínimo ≥ 600 dp) en cualquier orientación. La pantalla
+     * completa del modo vídeo fuerza horizontal por su cuenta y al cerrarse restaura esta política.
+     */
+    private fun applyOrientationPolicy(config: Configuration) {
+        val wanted = if (config.smallestScreenWidthDp >= TABLET_MIN_DP) {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        }
+        // No pisar la orientación horizontal que pide la pantalla completa del vídeo.
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE && requestedOrientation != wanted) {
+            requestedOrientation = wanted
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -449,6 +474,7 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
 }
 
 private const val NOTICE_MS = 4_000L
+private const val TABLET_MIN_DP = 600
 
 internal fun NavHostController.navigateTo(nav: Nav) {
     when (nav) {

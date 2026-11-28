@@ -31,3 +31,5 @@ Ninguno pendiente en v5. Para el usuario: instalar el APK de depuración y medir
 tabla de AGENT.md (canción nueva, siguiente canción, canvas). Revisar también los gestos y el desenfoque a 60 fps.
 
 - cdfc1c8 vídeo centrado en modo vídeo; corazón de favoritos en Cine; «No me interesa» al menú.
+
+- Orientación: teléfonos solo en vertical; tabletas (≥ 600 dp) libres; la pantalla completa del vídeo sigue girando a horizontal.
