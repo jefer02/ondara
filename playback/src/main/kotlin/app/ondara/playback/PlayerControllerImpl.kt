@@ -1,8 +1,12 @@
 package app.ondara.playback
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.drop
+import app.ondara.playback.audio.AudioEffectsControllerImpl
+import androidx.media3.common.TrackSelectionParameters
 import android.content.ComponentName
 import android.content.Context
-import android.media.audiofx.Equalizer
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -66,6 +70,7 @@ class PlayerControllerImpl @Inject constructor(
     private val library: LibraryRepository,
     private val buildFlow: BuildFlowQueueUseCase,
     meter: AmplitudeMeter,
+    private val effects: AudioEffectsControllerImpl,
 ) : PlayerController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
@@ -83,7 +88,6 @@ class PlayerControllerImpl @Inject constructor(
     private var prefetchPlan: Pair<List<String>, AudioQuality>? = null
     private var touchedId: String? = null
     private var serviceRequested = false
-    private var equalizer: Equalizer? = null
     private var normalizationGain = 1f
     private var fadeGain = 1f
     private var crossfadingFrom: String? = null
@@ -95,6 +99,8 @@ class PlayerControllerImpl @Inject constructor(
             p.addListener(this)
             scope.launch(Dispatchers.Main) { settings.state.collect(::applySettings) }
             scope.launch { crossfadeLoop() }
+            scope.launch { effects.chainEnabled.drop(1).collect { rebuildAudioChain() } }
+            scope.launch { effects.state.map { it.spatial.systemSpatializer }.distinctUntilChanged().collect { applyAudioAttributes(p) } }
         }
     }
 
@@ -247,15 +253,8 @@ class PlayerControllerImpl @Inject constructor(
         }
     }
 
-    override fun equalizerBands(): List<EqualizerBand> {
-        val eq = ensureEqualizer() ?: return emptyList()
-        return runCatching {
-            val range = eq.bandLevelRange
-            List(eq.numberOfBands.toInt()) { i ->
-                EqualizerBand(i, eq.getCenterFreq(i.toShort()) / 1000, range[0].toInt(), range[1].toInt())
-            }
-        }.getOrDefault(emptyList())
-    }
+    /** v5: el ecualizador del sistema se sustituyó por el motor propio ([AudioEffectsControllerImpl]). */
+    override fun equalizerBands(): List<EqualizerBand> = emptyList()
 
     /** La usan el servicio (Android Auto) y el widget para resolver ids a canciones conocidas. */
     fun register(list: List<Song>) = list.forEach { songs[it.id] = it }
@@ -292,6 +291,11 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isPlaying) player.currentMediaItem?.let { PerfLog.event(it.mediaId)?.once("primer_audio") }
+        effects.onAudioSession(player.audioSessionId, isPlaying)
+    }
+
+    override fun onAudioSessionIdChanged(audioSessionId: Int) {
+        effects.onAudioSession(audioSessionId, player.isPlaying)
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -448,23 +452,42 @@ class PlayerControllerImpl @Inject constructor(
         player.skipSilenceEnabled = s.skipSilence
         prefetchNext()
         player.currentMediaItem?.mediaId?.let(::updateNormalization)
-        val eq = if (s.equalizer.enabled) ensureEqualizer() else equalizer
-        runCatching {
-            eq?.enabled = s.equalizer.enabled
-            if (s.equalizer.enabled && eq != null) {
-                val range = eq.bandLevelRange
-                s.equalizer.bandLevelsMb.take(eq.numberOfBands.toInt()).forEachIndexed { i, level ->
-                    eq.setBandLevel(i.toShort(), level.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
-                }
-            }
+        applyOffload(s)
+    }
+
+    /**
+     * Al cambiar el interruptor general del ecualizador, Media3 solo reconstruye la cadena de procesadores
+     * al reconfigurar el *sink*: se vuelve a preparar en la misma posición (corte de ~100 ms, solo al
+     * encender o apagar; los demás cambios son instantáneos).
+     */
+    private fun rebuildAudioChain() {
+        applyOffload(settings.value)
+        if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 0) return
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        player.stop()
+        player.seekTo(index, position)
+        player.prepare()
+    }
+
+    /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
+    private fun applyOffload(s: UserSettings) {
+        val mode = if (!effects.chainEnabled.value && s.crossfadeSeconds == 0) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
+        val preferences = TrackSelectionParameters.AudioOffloadPreferences.Builder().setAudioOffloadMode(mode).build()
+        if (player.trackSelectionParameters.audioOffloadPreferences != preferences) {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setAudioOffloadPreferences(preferences).build()
         }
     }
 
-    private fun ensureEqualizer(): Equalizer? {
-        equalizer?.let { return it }
-        val session = player.audioSessionId
-        if (session == 0) return null
-        return runCatching { Equalizer(0, session) }.getOrNull().also { equalizer = it }
+    /** Pide al sistema que espacialice (Android 12L+) salvo que el usuario lo desactive. */
+    private fun applyAudioAttributes(p: ExoPlayer) {
+        val behavior = if (effects.state.value.spatial.systemSpatializer) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
+        if (p.audioAttributes.spatializationBehavior == behavior) return
+        p.setAudioAttributes(p.audioAttributes.buildUpon().setSpatializationBehavior(behavior).build(), true)
     }
 
     /**

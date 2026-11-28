@@ -189,6 +189,8 @@ class DownloadWorker @AssistedInject constructor(
 abstract class PlaybackModule {
     @Binds abstract fun controller(impl: PlayerControllerImpl): PlayerController
 
+    @Binds abstract fun audioEffects(impl: app.ondara.playback.audio.AudioEffectsControllerImpl): app.ondara.core.domain.AudioEffectsController
+
     @Binds abstract fun canvasController(impl: CanvasControllerImpl): CanvasController
 
     @Binds abstract fun canvasRepository(impl: CanvasRepositoryImpl): app.ondara.core.domain.CanvasRepository
