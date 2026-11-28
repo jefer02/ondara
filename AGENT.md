@@ -92,6 +92,21 @@ letra de `:feature:lyrics` en `:feature:player` como *slot*. `:playback` impleme
 | Línea de letra en caja fija (búsqueda binaria del tamaño, 8 pasos) | `feature/lyrics/Lyrics.kt` `CurrentLyricLineContent` | O(8·n) por línea nueva |
 | Dithering Bayer 4×4 (AGSL) | `designsystem/component/Effects.kt` | O(1) por píxel |
 | Colapso del título grande / barra inferior (NestedScroll) | `designsystem/component/Layout.kt` | O(1) por evento de scroll |
+| Carrera de estrategias de stream (gana la de mayor prioridad dentro de 800 ms) | `source/resolver/StreamResolver.kt` | O(k) peticiones en paralelo; tiempo de pared ≈ la más rápida válida |
+| Mejor stream por itag (preferencia por calidad y red) | `source/resolver` `pickAudio` | O(n) formatos |
+| Biquads RBJ (TDF-II, doble precisión) + rampa de coeficientes 50 ms en bloques de 16 | `core/domain/audio/Biquad.kt`, `EffectsEngine.kt` | O(b) por muestra y canal; O(b) por bloque al interpolar |
+| Limitador look-ahead 1,5 ms (deque monótona) + soft-clip tanh | `core/domain/audio/Spatial.kt` `SoftLimiter` | O(1) amortizado por muestra, O(L) memoria |
+| Crossfeed BS2B, amplitud M/S, Ondara Spatial (reflexiones en taps no conmensurables) | `core/domain/audio/Spatial.kt` | O(1) por muestra |
+| Respuesta en frecuencia de la curva (UI) | `EqCurve.responseDb` | O(f·b): 96 frecuencias × ≤16 bandas |
+| Preamplificación automática (pico de la curva) | `EqCurve.autoPreampDb` | O(f·b) |
+| Búsqueda en el índice de AutoEq | `core/domain/audio/AutoEq.kt` | O(n) sobre ~4 000 entradas; índice en caché 7 días |
+| Normalización de consultas (minúsculas, sin tildes, espacios colapsados) | `core/domain/SearchQuery.kt` | O(l) |
+| Caché LRU de sugerencias en vivo / vídeos encontrados | `core/domain/SearchQuery.kt` `LruMap` | O(1) get/put |
+| Máquina de estados del modo vídeo | `core/domain/VideoMode.kt` `VideoModeMachine` | O(1) por evento |
+| Corrección de deriva vídeo/audio (velocidad 0,98–1,02×, seek > 1,5 s) | `core/domain/VideoMode.kt` `DriftCorrector` | O(1) cada 500 ms |
+| Reglas de "deslizar = a continuación" (umbral 30 %, deshacer, mover en la cola) | `core/domain/SwipeQueue.kt` | O(1) |
+| Geometría de la gráfica del EQ (eje log, punto más cercano) | `feature/settings/EqGeometry.kt` | O(1); O(b) para el punto más cercano |
+| Desenfoque progresivo inferior (RenderEffect con máscara en degradado) | `designsystem/component/ProgressiveBlur.kt` | O(p) en GPU por fotograma; sin coste en CPU |
 
 ## Decisiones
 
@@ -340,3 +355,93 @@ Otros pendientes: PoToken propio como estrategia adicional, descarga por rangos 
     servicio y utiliza la conexión web existente. Tras validar la sesión se encola una importación.
     La conexión oficial con Client ID queda en las opciones avanzadas. El lector web solo se monta
     tras pulsar el botón y se libera al salir.
+
+## Decisiones v5 (audio profesional, velocidad, búsqueda en vivo y gestos)
+
+Reparto: Codex CLI escribió `audio-calidad` y casi todo `perf-arranque` hasta agotar su cuota. Claude revisó e
+integró esas dos tareas y, con autorización del usuario, escribió el resto directamente en la rama.
+
+60. **Velocidad de arranque**. El orden de estrategias pasa a Extension → InnerTube → NewPipe. Ahora compiten
+    en paralelo y gana la de mayor prioridad que responda dentro de una ventana de 800 ms, así que NewPipe
+    (descarga del JS del reproductor más Rhino) deja de bloquear. `DefaultLoadControl(15 000, 50 000, 600, 2 000)`.
+    Se precargan las dos canciones siguientes con `CacheWriter` (256 KiB cada una). El canvas resuelve sus
+    proveedores en paralelo, sin `Mutex` global, con caché en Room. `DefaultPreloadManager` se descartó porque el
+    crossfade usa dos ExoPlayers y no comparte el precargado.
+61. **Calidad de audio**. Se elige el itag por calidad, con preferencias separadas para Wi‑Fi y datos móviles.
+    La clave de caché del streaming es `id@CALIDAD`, así que cambiar de calidad nunca sirve bytes de otra. Las
+    descargas siguen con la clave `id`. El indicador del menú muestra códec, kbps, kHz y bits (en lossless).
+    Los archivos locales sin pérdida se reproducen tal cual.
+62. **Motor del ecualizador propio**. Usa biquads RBJ en TDF‑II con doble precisión. Los coeficientes se
+    interpolan durante 50 ms en bloques de 16 muestras y la activación usa un fundido húmedo/seco, así que no hay
+    clics. Tras el preamplificador automático va un limitador look‑ahead de 1,5 ms a −0,3 dBFS y un soft‑clip
+    tanh, de modo que |y| < 1 siempre. El procesador solo existe con el interruptor general encendido; calcula en
+    float pero **entrega la misma codificación que recibe** (16 bits con dither TPDF). Forzar la salida float
+    rompía «saltar silencios» de Media3, que solo acepta 16 bits: ninguna canción sonaba (corregido en 3be0888). Apagado, la ruta es bit a bit y se permite offload. Cambiar el interruptor
+    reconstruye la cadena de audio (≈100 ms de silencio, aceptado frente a pagar float siempre).
+63. **Perfiles por salida**. Hay un perfil por salida (altavoz, cable, USB y cada dispositivo Bluetooth por
+    nombre), detectado con `AudioDeviceCallback`. Si hay varias salidas, la prioridad es BT > USB > cable >
+    altavoz. Todo se guarda en `files/audio-effects.json`. Se incluyen 12 presets con nombres propios, sin
+    marcas. AutoEq se descarga solo bajo demanda (índice en caché 7 días); se acredita AutoEq (MIT).
+    Ondara abre y cierra la sesión de control de efectos para que funcionen los efectos del fabricante, y usa el
+    `Spatializer` del sistema en Android 12L+.
+64. **Pantalla del ecualizador**. Arriba están el interruptor general, la salida con su perfil y AutoEQ.
+    Debajo, la curva en vivo: eje logarítmico de 20 Hz a 20 kHz, interpolada 180 ms entre estados. En modo
+    paramétrico sus puntos se arrastran, y el gesto solo se captura si empieza sobre un punto para no robar el
+    scroll. Pestañas Simple/Gráfico/Paramétrico. Los presets se pueden guardar, renombrar y eliminar.
+    Le siguen Espacialidad, Efectos y el panel de efectos del sistema. Mantener presionado «Original» activa el
+    bypass A/B con fundido. Se llega desde Ajustes, desde el menú ⋯ del reproductor o manteniendo presionado el
+    botón de la cola. La antigua sección de bandas de `android.media.audiofx.Equalizer` desapareció;
+    `UserSettings.equalizer` se conserva por compatibilidad del protobuf.
+65. **Búsqueda en vivo**. Mientras se escribe se muestran las sugerencias de InnerTube con el «mejor resultado»
+    (fila con ▶ que reproduce sin salir). La consulta se normaliza (tildes, mayúsculas, espacios). Cuando YouTube
+    corrige, aparece «Mostrando resultados para X · Buscar en su lugar Y», que repite con los parámetros
+    exactos. Si la consulta coincide con un artista se muestra su tarjeta grande. Las búsquedas recientes, con
+    portada, se guardan en Room (`recent_search_items`, migración automática 3 → 4).
+66. **Modo vídeo**. Un selector discreto «Canción · Vídeo» solo aparece si la canción tiene vídeo. Todas las
+    transiciones pasan por `VideoModeMachine`, pura y probada; el controlador solo ejecuta sus efectos. Hay un
+    único ExoPlayer silenciado: se reutiliza al cambiar de canción y se libera al salir del modo. La sincronía
+    corrige la velocidad entre 0,98× y 1,02× y solo hace seek con desfases de más de 1,5 s. El audio nunca se toca.
+67. **Desenfoque progresivo**. En los tres layouts (Cine, completo y Bento), en API 31+, el fondo se
+    dibuja dos veces: nítido, y desenfocado con una máscara en degradado (`SRC_IN`). Todo ocurre en GPU, sin
+    coste de CPU. Los temas mate y API < 31 usan un velo del color dominante.
+68. **Deslizar = reproducir a continuación**. `SwipeToQueue` usa `AnchoredDraggable` horizontal entre 0 y el
+    50 % del ancho, con umbral posicional de 0,6, lo que equivale al 30 % del ancho. Al cruzarlo hay háptica y el
+    icono crece. Al soltar vuelve con un spring. Solo consume arrastres horizontales tras la pendiente táctil,
+    así que el scroll vertical y el asa de reordenar siguen intactos. La acción llega por `LocalSongSwipe`: la
+    app la provee y muestra un snackbar con Deshacer, que quita actual+1 solo si sigue siendo esa canción. La
+    cola la sustituye por «mover detrás de la actual», y Deshacer la devuelve a su sitio. Cubre `SongRow`, por
+    lo que también `MusicItemRow` (búsqueda, álbum, playlist, artista, biblioteca, recientes, radio y cola), más
+    las filas inmersivas y las de búsqueda en vivo y recientes.
+
+69. **Modo ligero para gama baja**. `DevicePerformance` (`core/designsystem/theme/Performance.kt`) clasifica
+    el equipo una vez por proceso, en O(1): gama baja si el sistema lo marca *low RAM*, ≤ 4 GB de RAM, ≤ 4
+    núcleos, solo núcleos de eficiencia (`CPU part` A53/A55/A35/A7/A510/A520 en `/proc/cpuinfo`, p. ej. Helio
+    G35 o Snapdragon 4xx), núcleo más rápido < 2,1 GHz (Helio G85, Snapdragon 4 Gen 1) o Android ≤ 9.
+    `UserSettings.performanceMode` (último campo: AUTO / LITE / FULL) deja forzarlo en Ajustes → Apariencia.
+    Con el modo activo, `OndaraTheme(lite = true)` pone `materials.blur = 0` (todo el vidrio de Haze y el
+    desenfoque progresivo pasan a su versión mate, ya existente) y `OndaraTheme.blurEffects` es `false`, así que
+    los `Modifier.blur` de 48–90 dp a pantalla completa se sustituyen por `SoftBlurArtwork` (`core/ui/SoftBlur.kt`):
+    la portada se decodifica a 64 px con Coil y se desenfoca una vez en CPU (3 pasadas de caja ≈ gaussiana, O(p),
+    ~1 ms) con caché LRU. Estirar una miniatura sin más se veía mal: las de YouTube ignoran el tamaño de la URL
+    (salían nítidas) y las de 24 px quedaban en manchas. Además:
+    sin vídeo de fondo en Cine (dos ExoPlayer de vídeo), mesh gradient quieto, sin grano, *skeletons* estáticos,
+    transición de tema por fundido, portadas ≤ 720 px sin fundido, progreso del mini-reproductor a 4 Hz y la
+    calidad automática del modo vídeo topada en 480p. Fuera del modo ligero también se dejó de pedir fotogramas
+    en reposo: el vinilo parado, las barras de "sonando" sin animación, los *skeletons* con movimiento reducido
+    y el progreso del mini-reproductor en pausa (1 consulta/s). Coil, en gama baja por hardware, usa el 15 % de
+    la RAM de la app y sin *crossfade*. **R8 sigue desactivado** (decisión 24): es la mejora pendiente más grande
+    para gama baja, pero exige probar el APK minificado en un teléfono.
+
+### Tiempos antes / después (v5)
+
+| Métrica | Antes | Después | Cómo se midió |
+|---|---|---|---|
+| Resolver el audio de una canción nueva | NewPipe primero: 1 400–2 950 ms (≈6 s en el teléfono) | InnerTube gana: 170–420 ms | `LivePerfTest` en JVM de escritorio, red real |
+| Carrera de estrategias (tiempo virtual) | 2 000 ms (cadena secuencial) | 300 ms | Test con `kotlinx-coroutines-test` |
+| Buffer antes de sonar | 2 500 ms (por defecto) | 600 ms | Configuración de `LoadControl` |
+| Siguiente canción | Solo URL pre-resuelta y buffer de 2,5 s | URL + 256 KiB en caché para i+1 e i+2; buffer de 600 ms desde disco | Diseño; objetivo < 300 ms |
+| Canvas de dos canciones seguidas (tiempo virtual) | 1 000 ms (Mutex global y proveedores en serie) | 500 ms | Test de `CanvasChain` |
+| Procesado del EQ (10 s de audio estéreo, 10 bandas + efectos) | — | 266 ms en JVM (≈37× tiempo real) | `EffectsEngineTest` |
+
+**Nada de esto se midió en un teléfono**: no había dispositivo ni `adb` en este entorno.
+

@@ -6,6 +6,7 @@ import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
+import app.ondara.core.model.LiveSuggestions
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.SearchFilter
 import app.ondara.core.model.ArtistRef
@@ -40,8 +41,10 @@ class SearchViewModelTest {
         val player = mockk<PlayerController>(relaxed = true)
         every { catalog.moods() } returns flowOf(Resource.Success(emptyList(), fromCache = false))
         every { library.searchHistory() } returns flowOf(emptyList())
-        every { catalog.search(any(), any()) } returns flowOf(PagingData.empty<MusicItem>())
+        every { library.recentSearchItems() } returns flowOf(emptyList())
+        every { catalog.search(any(), any(), any(), any()) } returns flowOf(PagingData.empty<MusicItem>())
         coEvery { catalog.suggestions(any()) } returns emptyList()
+        coEvery { catalog.liveSuggestions(any()) } returns LiveSuggestions()
         val model = SearchViewModel(catalog, library, player)
         try {
             backgroundScope.launch { model.results.collect() }
@@ -60,7 +63,7 @@ class SearchViewModelTest {
                 for (filter in SearchFilter.entries) {
                     model.onEvent(SearchEvent.FilterChanged(filter))
                     runCurrent()
-                    verify { catalog.search(query, filter) }
+                    verify { catalog.search(query, filter, null, any()) }
                 }
             }
         } finally {

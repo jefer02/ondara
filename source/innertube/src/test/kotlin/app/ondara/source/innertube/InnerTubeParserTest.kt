@@ -198,4 +198,24 @@ class InnerTubeParserTest {
         assertEquals(40, h.substringAfter('_').length)
         assertEquals(null, InnerTubeClient.sapisidHash("foo=1", "https://music.youtube.com"))
     }
+
+    @Test
+    fun `sugerencias con entidades (respuesta grabada de amor pro)`() {
+        val live = InnerTubeParser.liveSuggestions(fixture("search_suggestions"))
+        assertEquals(6, live.queries.size)
+        assertEquals(5, live.items.size)
+        val first = live.items.first() as app.ondara.core.model.MusicItem.SongItem
+        assertEquals("Amor Prohibido", first.song.title)
+        assertEquals("Selena", first.song.artists.first().name)
+    }
+
+    @Test
+    fun `lee la correccion mostrando resultados para`() {
+        val page = InnerTubeParser.search(fixture("search_corrected"))
+        val correction = requireNotNull(page.correction)
+        assertEquals("selena amor prohibido", correction.corrected)
+        assertEquals("selna amor prohibdo", correction.original)
+        assertEquals("QgIIAQ%3D%3D", correction.originalParams)
+        assertEquals(null, InnerTubeParser.search(fixture("search_suggestions")).correction)
+    }
 }

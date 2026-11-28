@@ -51,6 +51,21 @@ enum class ListStyle { PLAIN, SEPARATORS, CARDS }
 
 enum class ColorMode { DARK, LIGHT, SYSTEM }
 
+/**
+ * Aplica la apariencia elegida por el usuario ("THEME", "SYSTEM", "LIGHT", "DARK"). Solo afecta a los temas que
+ * traen paleta clara; los demás se quedan como son. O(1).
+ */
+fun ThemeSpec.withAppearance(appearance: String): ThemeSpec {
+    if (colors.light == null) return this
+    val mode = when (appearance) {
+        "SYSTEM" -> ColorMode.SYSTEM
+        "LIGHT" -> ColorMode.LIGHT
+        "DARK" -> ColorMode.DARK
+        else -> return this
+    }
+    return if (mode == colors.mode) this else copy(colors = colors.copy(mode = mode))
+}
+
 @Serializable
 data class ColorTokens(
     val mode: ColorMode = ColorMode.DARK,

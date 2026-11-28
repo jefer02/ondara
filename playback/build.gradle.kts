@@ -1,6 +1,7 @@
 plugins {
     id("ondara.android.library")
     id("ondara.hilt")
+    alias(libs.plugins.kotlin.serialization)
 }
 
 dependencies {

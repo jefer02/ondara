@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -21,6 +22,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import app.ondara.core.designsystem.component.ProgressiveBottomScrim
+import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalContentColor
@@ -40,6 +43,7 @@ internal fun CinematicPlayerLayout(
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     var panel by remember { mutableStateOf("") }
+    var videoFullscreen by rememberSaveable { mutableStateOf(false) }
     var added by remember(song.id) { mutableStateOf(false) }
     var wave by remember { mutableStateOf(0L to 0L) }
     val haptics = rememberHaptics()
@@ -52,18 +56,27 @@ internal fun CinematicPlayerLayout(
             gestures.value(PlayerEvent.SeekBy(delta)); wave = System.nanoTime() to delta
         })
     }) {
-        Box(Modifier.fillMaxSize()) {
-            CanvasBackground(
+        val videoMode = state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable
+        Box(Modifier.fillMaxSize().progressiveBottomBlur()) {
+            // En modo vídeo el clip de fondo se retira: el vídeo vive en su cuadro y detrás solo queda la
+            // portada desenfocada y oscurecida (dos vídeos a la vez distraían).
+            if (videoMode) VideoModeBackdrop(song.thumbnailUrl) else CanvasBackground(
                 state.canvas, state.canvasSurfaces, song.thumbnailUrl,
                 { slot, surface -> onEvent(PlayerEvent.CanvasSurface(slot, surface)) },
                 Modifier.fillMaxSize(),
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
+        }
+        VideoModeLifecycle(onEvent)
+        Box(Modifier.fillMaxSize()) {
+            // Velos suaves: la parte baja conserva el tono de la imagen desenfocada (como en la referencia);
+            // solo se oscurece lo justo para que el texto blanco cumpla contraste.
+            ProgressiveBottomScrim(strength = 0.55f)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = .55f),
-                .25f to Color.Transparent,
-                .58f to Color.Black.copy(alpha = .58f),
-                1f to Color.Black.copy(alpha = .88f),
+                0f to Color.Black.copy(alpha = .40f),
+                .18f to Color.Transparent,
+                .55f to Color.Black.copy(alpha = .18f),
+                1f to Color.Black.copy(alpha = .62f),
             )))
             SeekWaves(wave)
         }
@@ -76,18 +89,30 @@ internal fun CinematicPlayerLayout(
                         Text(state.player.context?.let { "Reproduciendo desde ${it.type}" } ?: "Reproduciendo",
                             style = OndaraTheme.type.caption, color = Color.White, maxLines = 1)
                         PlayerSingleLine(state.player.context?.title ?: song.album?.title.orEmpty(), OndaraTheme.type.bodyStrong, Color.White, centered = true)
+                        VideoModeToggle(state, onEvent)
                     }
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = Color.White)
                 }
+                // Modo vídeo: el clip va en un cuadro 16:9 centrado en el hueco libre entre el encabezado y los
+                // controles (ampliable a pantalla completa).
                 Spacer(Modifier.weight(1f).fillMaxWidth())
-                if (!compact) CinematicLyricBox(lyrics.currentLine)
+                if (videoMode) {
+                    VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
+                    Spacer(Modifier.weight(1f).fillMaxWidth())
+                }
+                if (!compact && !song.isLocal && !state.videoMode.requested && state.settings.playerLyrics) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(song.thumbnailUrl, Modifier.size(spacing.touch), playing = true)
                     with(sharedScope) {
-                        PlayerMetadata(song, Modifier.weight(1f).padding(horizontal = spacing.md)
+                        PlayerMetadata(song, Modifier.weight(1f).padding(end = spacing.md)
                             .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), Color.White)
                     }
-                    OndaraIconButton(OndaraIcons.Close, "No me interesa", { onEvent(PlayerEvent.NotInterested) }, tint = Color.White)
+                    if (!song.isLocal) OndaraIconButton(
+                        if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
+                        if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos",
+                        { onEvent(PlayerEvent.ToggleFavorite) },
+                        tint = if (state.favorite) OndaraTheme.colors.accent else Color.White,
+                        haptic = true,
+                    )
                     OndaraIconButton(if (added) OndaraIcons.Check else OndaraIcons.Add,
                         "Agregar a playlist", { panel = "Playlist" }, tint = Color.White)
                 }
@@ -98,16 +123,18 @@ internal fun CinematicPlayerLayout(
                 }
                 if (!compact) {
                     PlayerScrollHint(Color.White)
-                    PlayerBottomActions(song, { panel = it }, Color.White)
+                    PlayerBottomActions(song, { panel = it }, Color.White) { onNavigate(Nav.AudioEffects) }
                     Spacer(Modifier.height(spacing.lg))
                 }
             }
         }
+        if (videoFullscreen) VideoFullscreen(state, onEvent) { videoFullscreen = false }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra") PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") SongMenuSheet(song, { panel = "" }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) })
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }
 
@@ -144,6 +171,24 @@ internal fun openAudioOutput(context: Context) {
         } catch (_: Exception) { /* Prueba el siguiente panel del sistema. */ }
     }
     Toast.makeText(context, "No hay selector de salida de audio disponible", Toast.LENGTH_SHORT).show()
+}
+
+/** Fondo del modo vídeo: la misma composición que el fondo normal (portada nítida arriba y desenfocada abajo), atenuada. */
+@Composable
+private fun VideoModeBackdrop(url: String?) {
+    Box(Modifier.fillMaxSize()) {
+        ArtworkBackdrop(url, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+    }
+}
+
+/** Línea actual de la letra en los diseños con portada; reserva dos líneas para que nada salte entre versos. */
+@Composable
+internal fun PlayerLyricLine(currentLine: @Composable (Modifier) -> Unit, color: Color, modifier: Modifier = Modifier) {
+    val height = with(androidx.compose.ui.platform.LocalDensity.current) { OndaraTheme.type.lyric.lineHeight.toDp() * 2 }
+    Box(modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomStart) {
+        CompositionLocalProvider(LocalContentColor provides color) { currentLine(Modifier.fillMaxSize()) }
+    }
 }
 
 /** Reserva tres líneas transparentes aunque la canción esté entre versos. */

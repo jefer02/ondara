@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.R
 
 /** Colores extraídos de la portada en reproducción ("la portada manda"). */
@@ -61,6 +62,14 @@ object OndaraTheme {
     val materials: OndaraMaterials @Composable @ReadOnlyComposable get() = LocalOndaraMaterials.current
     val spacing: OndaraSpacing get() = OndaraSpacing
 
+    /** Modo ligero (gama baja o elegido por el usuario): sin desenfoques, vidrio ni animaciones continuas. */
+    val lite: Boolean @Composable @ReadOnlyComposable get() = LocalLiteMode.current
+
+    /** `Modifier.blur` en tiempo real permitido: Android 12+ y fuera del modo ligero. */
+    val blurEffects: Boolean
+        @Composable @ReadOnlyComposable
+        get() = !LocalLiteMode.current && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+
     /** Paleta de la portada actual, o una neutra del tema. */
     val artwork: ArtworkPalette
         @Composable @ReadOnlyComposable
@@ -88,6 +97,7 @@ fun OndaraTheme(
     artwork: ArtworkPalette? = null,
     reduceMotion: Boolean = rememberReduceMotion(),
     animateColors: Boolean = true,
+    lite: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -96,7 +106,10 @@ fun OndaraTheme(
     val colors = if (animateColors) animated(target, if (spec.colors.dynamic) 800 else motion.mediumMs) else target
     val typography = remember(spec.typography) { spec.typography.resolve() }
     val shapes = remember(spec.shapes) { spec.shapes.resolve() }
-    val materials = remember(spec.materials) { spec.materials.resolve() }
+    // En modo ligero el vidrio pasa a mate: todos los componentes ya saben pintarse sin desenfoque (blur = 0).
+    val materials = remember(spec.materials, lite) {
+        spec.materials.resolve().let { if (lite) it.copy(blur = 0.dp, noise = 0f) else it }
+    }
     CompositionLocalProvider(
         LocalThemeSpec provides spec,
         LocalOndaraColors provides colors,
@@ -105,6 +118,7 @@ fun OndaraTheme(
         LocalOndaraShapes provides shapes,
         LocalOndaraMotion provides motion,
         LocalOndaraMaterials provides materials,
+        LocalLiteMode provides lite,
         LocalArtworkPalette provides artwork,
         LocalIconStyle provides spec.icons,
         LocalContentColor provides colors.onBackground,

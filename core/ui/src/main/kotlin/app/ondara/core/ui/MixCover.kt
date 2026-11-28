@@ -85,7 +85,7 @@ fun MixCover(
         val ready = bitmap
         if (ready == null) Skeleton(Modifier.fillMaxSize(), shape)
         else {
-            if (android.os.Build.VERSION.SDK_INT >= 31 && !ink) {
+            if (OndaraTheme.blurEffects && !ink) {
                 Artwork(key.urls.firstOrNull(), Modifier.fillMaxSize().blur(OndaraTheme.spacing.xxl))
                 Box(Modifier.fillMaxSize().background(base.copy(alpha = 0.85f)))
             }

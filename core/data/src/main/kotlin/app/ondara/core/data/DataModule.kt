@@ -2,16 +2,13 @@ package app.ondara.core.data
 
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
-import app.ondara.core.domain.PersonalRepository
-import app.ondara.core.domain.SyncRepository
-import app.ondara.source.spotify.PkceAuthProvider
-import app.ondara.source.spotify.SpotifyClient
-import app.ondara.source.spotify.WebCookieAuthProvider
 import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.ImportRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.LyricsRepository
+import app.ondara.core.domain.PersonalRepository
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.SyncRepository
 import app.ondara.core.model.UserSettings
 import app.ondara.core.network.HttpClientFactory
 import app.ondara.source.innertube.InnerTubeClient
@@ -25,12 +22,18 @@ import app.ondara.source.resolver.InnerTubeClientStrategy
 import app.ondara.source.resolver.NewPipeStrategy
 import app.ondara.source.resolver.ResolvedStreamCache
 import app.ondara.source.resolver.StreamResolver
+import app.ondara.source.spotify.PkceAuthProvider
+import app.ondara.source.spotify.SpotifyClient
+import app.ondara.source.spotify.WebCookieAuthProvider
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import io.ktor.client.HttpClient
+import javax.inject.Inject
+import javax.inject.Qualifier
+import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,9 +41,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import okhttp3.OkHttpClient
-import javax.inject.Inject
-import javax.inject.Qualifier
-import javax.inject.Singleton
 
 @Qualifier
 @Retention(AnnotationRetention.BINARY)
@@ -103,17 +103,21 @@ abstract class DataModule {
         @Singleton
         fun spotifyClient(http: HttpClient, session: dagger.Lazy<SpotifySession>): SpotifyClient = SpotifyClient(http) { session.get().provider }
 
-        /** Orden = prioridad: extensión (si está configurada) → NewPipe → clientes InnerTube. */
+        @Provides @Singleton fun newPipe(okHttp: OkHttpClient) = NewPipeStrategy(okHttp)
+
+        /** Prioridad de las respuestas dentro de la ventana de gracia. */
         @Provides
         @Singleton
-        fun streamResolver(okHttp: OkHttpClient, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache): StreamResolver =
+        fun streamResolver(newPipe: NewPipeStrategy, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache): StreamResolver =
             StreamResolver(
                 strategies = listOf(
                     ExtensionStrategy(http) { settings.value.extensionEndpoint },
-                    NewPipeStrategy(okHttp),
                     InnerTubeClientStrategy(innerTube),
+                    newPipe,
                 ),
                 cache = ResolvedStreamCache(capacity = 128),
+                // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
+                videoStrategies = listOf(newPipe),
             )
 
         @Provides

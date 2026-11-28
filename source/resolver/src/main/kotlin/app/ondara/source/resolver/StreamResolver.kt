@@ -1,11 +1,17 @@
 package app.ondara.source.resolver
 
+import app.ondara.core.domain.KeyedMutex
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.ResolvedStream
+import java.util.BitSet
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Un motor capaz de convertir un `videoId` en una URL de audio (patrón Strategy). */
 interface StreamStrategy {
@@ -20,7 +26,7 @@ class StreamUnavailableException(val videoId: String, val errors: List<Throwable
  * Núcleo de la reproducción: caché + cadena de estrategias (Chain of Responsibility).
  *
  * - Acierto de caché: **O(1)**.
- * - Fallo de caché: **O(k)** llamadas de red en el peor caso, con k estrategias (se prueban en orden de prioridad).
+ * - Fallo de caché: **O(k)** llamadas de red en el peor caso, con k estrategias en paralelo.
  * - Espacio: O(c) con c = capacidad de la caché.
  *
  * Las resoluciones concurrentes del mismo id se serializan con un mutex por id, de modo que la
@@ -30,23 +36,29 @@ class StreamResolver(
     private val strategies: List<StreamStrategy>,
     private val cache: ResolvedStreamCache,
     private val videoCache: ResolvedVideoCache = ResolvedVideoCache(),
+    private val graceMs: Long = 800,
+    private val timeoutMs: Long = 4_000,
+    private val clockMs: () -> Long = PerfLog::now,
+    /**
+     * Estrategias de vídeo, en orden. Por defecto, las de audio que saben de vídeo. En la app solo NewPipe:
+     * las URLs del cliente IOS de InnerTube solo aceptan rangos acotados y ExoPlayer pide rangos abiertos
+     * (`bytes=N-`), así que devolvían 403 y ni el canvas ni el modo vídeo llegaban a sonar.
+     */
+    videoStrategies: List<VideoStreamStrategy>? = null,
+    /** El vídeo no bloquea el audio: NewPipe (JS + Rhino) puede tardar varios segundos en un móvil. */
+    private val videoTimeoutMs: Long = 20_000,
 ) {
-    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val locks = KeyedMutex()
 
     /** Las estrategias de audio que además saben de vídeo, en el mismo orden de prioridad. */
-    private val videoStrategies = strategies.filterIsInstance<VideoStreamStrategy>()
+    private val videoStrategies = videoStrategies ?: strategies.filterIsInstance<VideoStreamStrategy>()
     private val searchStrategies = strategies.filterIsInstance<VideoSearchStrategy>()
 
     suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
         val key = cacheKey(videoId, quality)
         cache.get(key)?.let { return it }
-        val lock = locks.getOrPut(key) { Mutex() }
-        try {
-            return lock.withLock {
-                cache.get(key) ?: runChain(videoId, quality, skip = null).also { cache.put(key, it) }
-            }
-        } finally {
-            if (!lock.isLocked) locks.remove(key, lock)
+        return locks.withKey(key) {
+            cache.get(key) ?: runChain(videoId, quality, skip = null).also { cache.put(key, it) }
         }
     }
 
@@ -56,8 +68,12 @@ class StreamResolver(
      */
     suspend fun resolveAfterFailure(videoId: String, quality: AudioQuality, failed: ResolvedStream?): ResolvedStream {
         val key = cacheKey(videoId, quality)
-        cache.invalidate(key)
-        return runChain(videoId, quality, skip = failed?.source).also { cache.put(key, it) }
+        return locks.withKey(key) {
+            cache.get(key)?.takeIf { failed != null && it.source != failed.source } ?: run {
+                cache.invalidate(key)
+                runChain(videoId, quality, skip = failed?.source).also { cache.put(key, it) }
+            }
+        }
     }
 
     /** Pre-resuelve sin propagar errores; devuelve `true` si quedó en caché. */
@@ -82,16 +98,11 @@ class StreamResolver(
      * Misma forma que [resolve]: acierto de caché **O(1)**; fallo **O(k)** llamadas de red con k
      * estrategias de vídeo; las resoluciones concurrentes del mismo id comparten un mutex.
      */
-    suspend fun resolveVideo(videoId: String): ResolvedVideo? {
+    suspend fun resolveVideo(videoId: String, songId: String = videoId): ResolvedVideo? {
         videoCache.get(videoId)?.let { return it }
         val key = "video/$videoId"
-        val lock = locks.getOrPut(key) { Mutex() }
-        try {
-            return lock.withLock {
-                videoCache.get(videoId) ?: runVideoChain(videoId)?.also { videoCache.put(videoId, it) }
-            }
-        } finally {
-            if (!lock.isLocked) locks.remove(key, lock)
+        return locks.withKey(key) {
+            videoCache.get(videoId) ?: runVideoChain(videoId, songId)?.also { videoCache.put(videoId, it) }
         }
     }
 
@@ -118,34 +129,98 @@ class StreamResolver(
         return emptyList()
     }
 
-    private suspend fun runVideoChain(videoId: String): ResolvedVideo? {
-        for (strategy in videoStrategies) {
-            val video = try {
-                strategy.resolveVideo(videoId).getOrNull()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
+    private suspend fun runVideoChain(videoId: String, songId: String): ResolvedVideo? {
+        val result = race(songId, "video", videoStrategies.map { it.name }, videoTimeoutMs) { index ->
+            videoStrategies[index].resolveVideo(videoId).getOrThrow().also {
+                check(it.hasVideo && videoCache.usable(it)) { "Vídeo vacío o caducado" }
             }
-            if (video != null) return video
         }
-        return null
+        return result.getOrNull()
     }
 
     private suspend fun runChain(videoId: String, quality: AudioQuality, skip: String?): ResolvedStream {
-        val errors = ArrayList<Throwable>()
-        val ordered = if (skip == null) strategies else strategies.filter { it.name != skip }.ifEmpty { strategies }
-        for (strategy in ordered) {
-            val result = try {
-                strategy.resolve(videoId, quality)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
+        val ordered = strategies.filter { it.name != skip }
+        return race(videoId, "audio", ordered.map { it.name }, timeoutMs) { index ->
+            ordered[index].resolve(videoId, quality).getOrThrow().also {
+                check(it.url.isNotBlank() && cache.usable(it)) { "URL de audio vacía o caducada" }
             }
-            result.onSuccess { return it }.onFailure { errors += it }
+        }.getOrThrow()
+    }
+
+    private data class Arrival<T>(val index: Int, val at: Long, val result: Result<T>) {
+        fun higherPriority(other: Arrival<T>?) = if (other == null || index < other.index) this else other
+    }
+
+    /**
+     * O(k) tiempo y espacio locales. Antes del límite solo se espera a prioridades aún posibles.
+     * El temporizador despierta al árbitro aunque ninguna estrategia complete al cerrar la ventana.
+     */
+    private suspend fun <T : Any> race(
+        id: String, type: String, names: List<String>, timeout: Long, load: suspend (Int) -> T,
+    ): Result<T> = coroutineScope {
+        val deadline = clockMs() + graceMs
+        val arrivals = Channel<Arrival<T>?>(Channel.UNLIMITED)
+        val event = PerfLog.event(id)
+        val jobs = names.mapIndexed { index, name ->
+            launch {
+                val result = attempt(id, "$type/$name", event, timeout) { load(index) }
+                arrivals.trySend(Arrival(index, clockMs(), result))
+            }
         }
-        throw StreamUnavailableException(videoId, errors)
+        val timer = launch {
+            delay((deadline - clockMs()).coerceAtLeast(0))
+            arrivals.send(null)
+        }
+        try {
+            choose(id, names.size, deadline, arrivals)
+        } finally {
+            timer.cancel()
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    /** O(k): el cursor cruza cada prioridad una vez, incluso si las respuestas llegan desordenadas. */
+    private suspend fun <T : Any> choose(
+        id: String, count: Int, deadline: Long, arrivals: Channel<Arrival<T>?>,
+    ): Result<T> {
+        val done = BitSet(count)
+        val errors = mutableListOf<Throwable>()
+        var firstPending = 0
+        var best: Arrival<T>? = null
+        var graceEnded = false
+        while (firstPending < count) {
+            val arrival = arrivals.receive()
+            if (arrival == null || arrival.at > deadline) graceEnded = true
+            if (graceEnded && best != null) break
+            if (arrival == null) continue
+            done.set(arrival.index)
+            firstPending = done.nextClearBit(firstPending)
+            val error = arrival.result.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error != null) errors += error
+            else best = arrival.higherPriority(best)
+            if (best != null && (graceEnded || best.index < firstPending)) break
+        }
+        return best?.result ?: Result.failure(StreamUnavailableException(id, errors))
+    }
+
+    private suspend fun <T : Any> attempt(
+        id: String, stage: String, event: PerfLog.Event?, timeout: Long, load: suspend () -> T,
+    ): Result<T> {
+        val start = clockMs()
+        val result = try {
+            Result.success(withTimeoutOrNull(timeout) { load() } ?: throw TimeoutException("$stage excedió $timeout ms"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+        val status = when (result.exceptionOrNull()) {
+            null -> "ok"
+            is TimeoutException -> "timeout"
+            is CancellationException -> "cancelada"
+            else -> "fallo"
+        }
+        PerfLog.record(id, "$stage/$status", event, clockMs() - start)
+        return result
     }
 
     private fun cacheKey(videoId: String, quality: AudioQuality) = "$videoId/${quality.name}"
@@ -178,6 +253,8 @@ class ResolvedStreamCache(
         return hit
     }
 
+    internal fun usable(stream: ResolvedStream) = !stream.isExpired(now())
+
     @Synchronized
     fun put(key: String, stream: ResolvedStream) {
         map[key] = stream
@@ -204,16 +281,42 @@ internal object StreamUrls {
 }
 
 /** Candidato de audio independiente del motor, para compartir el criterio de selección. */
-internal data class AudioCandidate(val url: String, val mimeType: String, val bitrate: Int, val contentLength: Long?, val loudnessDb: Float?)
+internal data class AudioCandidate(
+    val url: String,
+    val mimeType: String,
+    val bitrate: Int,
+    val contentLength: Long?,
+    val loudnessDb: Float?,
+    val itag: Int? = null,
+    val averageBitrate: Int? = null,
+) {
+    val rankingBitrate: Int
+        get() = when (itag) {
+            141 -> 256_000
+            251 -> 160_000
+            140 -> 128_000
+            250 -> 70_000
+            249 -> 50_000
+            139 -> 48_000
+            else -> bitrate
+        }
+
+    val isOpus: Boolean
+        get() = when (itag) {
+            249, 250, 251 -> true
+            else -> mimeType.contains("opus", ignoreCase = true)
+        }
+}
 
 /**
- * Elige la pista según la calidad: la de mayor bitrate que no supere `quality.maxBitrate`;
- * a igualdad práctica prefiere Opus (mejor calidad por bit). Si todas superan el tope, la más ligera.
- * O(f) con f formatos.
+ * Ordena los itags conocidos por calidad y usa el bitrate nominal para los demás.
+ * Prefiere Opus en caso de empate. Si todas superan el tope, elige la más ligera.
+ * O(f) tiempo y O(1) espacio con f formatos.
  */
 internal fun List<AudioCandidate>.pick(quality: AudioQuality): AudioCandidate? {
-    if (isEmpty()) return null
-    val allowed = filter { it.bitrate <= quality.maxBitrate }
-    if (allowed.isEmpty()) return minByOrNull { it.bitrate }
-    return allowed.maxWithOrNull(compareBy<AudioCandidate> { it.bitrate / 16_000 }.thenBy { if ("opus" in it.mimeType) 1 else 0 })
+    val ranking = compareBy<AudioCandidate> { it.rankingBitrate }.thenBy { it.isOpus }
+    return asSequence().filter { it.rankingBitrate in 1..quality.maxBitrate }.maxWithOrNull(ranking)
+        ?: asSequence().filter { it.rankingBitrate > 0 }
+            .minWithOrNull(compareBy<AudioCandidate> { it.rankingBitrate }.thenByDescending { it.isOpus })
+        ?: maxWithOrNull(ranking)
 }

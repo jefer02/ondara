@@ -1,6 +1,5 @@
 package app.ondara.feature.player
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -32,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ondara.core.designsystem.component.ProgressiveBottomScrim
+import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.OndaraIconButton
@@ -67,7 +69,6 @@ import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.Nav
-import app.ondara.core.ui.SongMenuSheet
 import app.ondara.core.ui.formatPosition
 import kotlinx.coroutines.flow.Flow
 
@@ -90,7 +91,7 @@ internal fun FullPlayer(
     val song = player.current ?: return
     val layout = resolvePlayerLayout(state.settings.playerLayout, OndaraTheme.spec.playerLayout)
     val canvasEnabled = active && layout == PlayerLayout.CINEMATIC &&
-        state.settings.videoBackground && !OndaraTheme.motion.reduced
+        state.settings.videoBackground && !OndaraTheme.motion.reduced && !OndaraTheme.lite
     DisposableEffect(canvasEnabled) {
         onEvent(PlayerEvent.CanvasActive(canvasEnabled))
         onDispose { onEvent(PlayerEvent.CanvasActive(false)) }
@@ -115,7 +116,8 @@ internal fun FullPlayer(
         showQueue = false
     }
     Box(Modifier.fillMaxSize().background(colors.background).grain(OndaraTheme.spec.grain)) {
-        PlayerBackdrop(layout, song)
+        Box(Modifier.fillMaxSize().progressiveBottomBlur()) { PlayerBackdrop(layout, song) }
+        ProgressiveBottomScrim()
         PlayerDetails(song, lyrics, { showLyrics = true }, onNavigate) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 // Barra superior (también es la zona de arrastre para colapsar).
@@ -142,13 +144,16 @@ internal fun FullPlayer(
                     }
                 }
 
+                if (state.settings.playerLyrics && !song.isLocal) {
+                    PlayerLyricLine(lyrics.currentLine, colors.onBackground, Modifier.padding(horizontal = spacing.xxl, vertical = spacing.xs))
+                }
                 // Título + favorito.
                 Row(Modifier.fillMaxWidth().padding(horizontal = spacing.xxl), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
                         PlayerMetadata(song, Modifier.weight(1f)
                             .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope))
                     }
-                    OndaraIconButton(
+                    if (!song.isLocal) OndaraIconButton(
                         if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
                         if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos",
                         { onEvent(PlayerEvent.ToggleFavorite) },
@@ -163,7 +168,7 @@ internal fun FullPlayer(
                     PlayerTransport(player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
                 }
                 PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, { panel ->
+                PlayerBottomActions(song, onEffects = { onNavigate(Nav.AudioEffects) }, onPanel = { panel ->
                     when (panel) {
                         "Cola" -> showQueue = true
                         "Temporizador" -> showTimer = true
@@ -179,7 +184,7 @@ internal fun FullPlayer(
         ) {
             QueuePanel(player, onEvent) { showQueue = false }
         }
-        if (showLyrics) PlayerLyricsOverlay(lyrics) { showLyrics = false }
+        if (showLyrics && !song.isLocal) PlayerLyricsOverlay(lyrics) { showLyrics = false }
     }
 
     if (showTimer) {
@@ -193,7 +198,7 @@ internal fun FullPlayer(
             }
         }
     }
-    if (showMenu) SongMenuSheet(song, { showMenu = false }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) })
+    if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
 }
 
 /** Fondo del reproductor: mesh gradient de la portada, portada desenfocada al máximo, o liso. */
@@ -202,7 +207,7 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
     val colors = OndaraTheme.colors
     when (layout) {
         PlayerLayout.ARTWORK_HERO -> if (!OndaraTheme.spec.accentPulse) MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize()) else NeonGlow()
-        PlayerLayout.IMMERSIVE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && song.thumbnailUrl != null) {
+        PlayerLayout.IMMERSIVE -> if (OndaraTheme.blurEffects && song.thumbnailUrl != null) {
             Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }.blur(90.dp), shape = RectangleShape, sizePx = 240)
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.7f)))
         } else {
@@ -265,7 +270,10 @@ private fun VinylArtwork(song: Song, playing: Boolean, modifier: Modifier) {
     val reduced = OndaraTheme.motion.reduced
     var rotation by remember { mutableFloatStateOf(0f) }
     val speed by animateFloatAsState(if (playing && !reduced) 1f else 0f, OndaraTheme.motion.gentle(), label = "vinylSpeed")
-    LaunchedEffect(Unit) {
+    // Solo gira (y pide fotogramas) mientras tiene velocidad: parado no despierta el reloj de fotogramas.
+    val spinning by remember { derivedStateOf { speed > 0f } }
+    LaunchedEffect(spinning) {
+        if (!spinning) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->

@@ -1,11 +1,11 @@
 package app.ondara.core.database
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -96,10 +96,10 @@ abstract class LibraryDao {
     @Query(
         """
         SELECT s.* FROM songs s JOIN (SELECT songId, COUNT(*) AS plays FROM history GROUP BY songId) h
-        ON h.songId = s.id ORDER BY h.plays DESC LIMIT :limit
+        ON h.songId = s.id WHERE s.id NOT LIKE :localPattern ORDER BY h.plays DESC LIMIT :limit
         """,
     )
-    abstract suspend fun mostPlayed(limit: Int): List<SongEntity>
+    abstract suspend fun mostPlayed(limit: Int, localPattern: String): List<SongEntity>
 
     // ---- Búsquedas ----
     @Query("SELECT `query` FROM search_history ORDER BY at DESC LIMIT 30") abstract fun searchHistory(): Flow<List<String>>
@@ -107,6 +107,16 @@ abstract class LibraryDao {
     @Upsert abstract suspend fun addSearch(entry: SearchHistoryEntity)
 
     @Query("DELETE FROM search_history WHERE `query` = :query") abstract suspend fun removeSearch(query: String)
+
+    @Query("DELETE FROM search_history") abstract suspend fun clearSearches()
+
+    @Query("SELECT * FROM recent_search_items ORDER BY at DESC LIMIT 20") abstract fun recentSearchItems(): Flow<List<RecentSearchItemEntity>>
+
+    @Upsert abstract suspend fun addRecentSearchItem(entry: RecentSearchItemEntity)
+
+    @Query("DELETE FROM recent_search_items WHERE `key` = :key") abstract suspend fun removeRecentSearchItem(key: String)
+
+    @Query("DELETE FROM recent_search_items") abstract suspend fun clearRecentSearchItems()
 
     // ---- v2: fijados, guardados, recientes y estadísticas ----
     @Query("SELECT * FROM pins ORDER BY pinnedAt DESC") abstract fun pins(): Flow<List<PinEntity>>
@@ -228,4 +238,13 @@ interface SpotifyDao {
     suspend fun tracks(playlistId: String): List<SpotifyPlaylistTrackEntity>
 
     @Query("DELETE FROM spotify_playlist_tracks") suspend fun clearAllTracks()
+}
+
+@Dao
+interface CanvasCacheDao {
+    @Query("SELECT * FROM canvas_cache WHERE cacheKey = :key") suspend fun get(key: String): CanvasCacheEntity?
+
+    @Upsert suspend fun put(entry: CanvasCacheEntity)
+
+    @Query("DELETE FROM canvas_cache WHERE cacheKey = :key") suspend fun remove(key: String)
 }

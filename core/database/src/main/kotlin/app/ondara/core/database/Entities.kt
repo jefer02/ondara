@@ -57,6 +57,10 @@ data class HistoryEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
 @Entity(tableName = "search_history")
 data class SearchHistoryEntity(@PrimaryKey val query: String, val at: Long)
 
+/** v4: elementos abiertos desde la búsqueda (canción, álbum, artista, playlist) como `MusicItem` en JSON. */
+@Entity(tableName = "recent_search_items")
+data class RecentSearchItemEntity(@PrimaryKey val key: String, val json: String, val at: Long)
+
 @Entity(tableName = "lyrics")
 data class LyricsEntity(@PrimaryKey val songId: String, val json: String, val fetchedAt: Long)
 
@@ -136,3 +140,19 @@ class Converters {
     @TypeConverter
     fun jsonToArtists(value: String): List<ArtistRef> = runCatching { Json.decodeFromString<List<ArtistRef>>(value) }.getOrDefault(emptyList())
 }
+
+/** Una URL nula representa un negativo; expiresAtMs también limita estos registros. */
+@Entity(tableName = "canvas_cache")
+data class CanvasCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val expiresAtMs: Long,
+    val songId: String?,
+    val url: String?,
+    val source: String?,
+    val artist: String?,
+    val urlExpiresAtMs: Long?,
+    val clipStartMs: Long?,
+    val clipEndMs: Long?,
+    val width: Int?,
+    val height: Int?,
+)

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
+import app.ondara.core.designsystem.component.ProgressiveBottomScrim
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -34,18 +35,22 @@ internal fun BentoPlayerLayout(
     var panel by remember { mutableStateOf("") }
     BackHandler(panel.isNotEmpty()) { panel = "" }
     Box(Modifier.fillMaxSize().background(colors.background)) {
+        // Bento es mate: sin desenfoque, solo el oscurecido inferior suave del color de la portada.
+        ProgressiveBottomScrim(strength = 0.4f)
         PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.md)) {
                 Row(Modifier.fillMaxWidth().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
                     OndaraIconButton(OndaraIcons.ChevronDown, "Minimizar reproductor", onCollapse)
-                    Text(state.player.context?.title ?: "Reproduciendo", style = OndaraTheme.type.caption)
+                    Text(state.player.context?.title ?: "Reproduciendo", Modifier.weight(1f), style = OndaraTheme.type.caption, maxLines = 1)
+                    OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" })
                 }
                 with(sharedScope) {
                     Artwork(song.thumbnailUrl, Modifier.fillMaxWidth().weight(1f).bentoEntry(0, true)
                         .sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
                         shape = OndaraTheme.shapes.large, playing = true, sizePx = 720)
                 }
+                if (state.settings.playerLyrics && !song.isLocal) PlayerLyricLine(lyrics.currentLine, colors.onBackground)
                 Surface(Modifier.fillMaxWidth().bentoEntry(1, true),
                     shape = OndaraTheme.shapes.large, color = colors.blockLight, contentColor = colors.onBlock, hairline = false) {
                     Row(Modifier.padding(spacing.lg), verticalAlignment = Alignment.CenterVertically) {
@@ -53,8 +58,10 @@ internal fun BentoPlayerLayout(
                             PlayerMetadata(song, Modifier.weight(1f)
                                 .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), colors.onBlock)
                         }
-                        OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
-                            "Favorito", { onEvent(PlayerEvent.ToggleFavorite) }, tint = colors.onBlock, haptic = true)
+                        if (!song.isLocal) {
+                            OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
+                                "Favorito", { onEvent(PlayerEvent.ToggleFavorite) }, tint = colors.onBlock, haptic = true)
+                        }
                     }
                 }
                 Surface(Modifier.fillMaxWidth().bentoEntry(2, true),
@@ -69,14 +76,14 @@ internal fun BentoPlayerLayout(
                     }
                 }
                 PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, { panel = it })
+                PlayerBottomActions(song, { panel = it }) { onNavigate(Nav.AudioEffects) }
             }
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra") PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") SongMenuSheet(song, { panel = "" }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) })
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
 }
 
 /** Entrada escalonada de recorrido corto y amortiguación alta; coste O(1) por bloque. */

@@ -42,6 +42,21 @@ private val SIZE_PARAM = Regex("""=w\d+-h\d+""")
 /** Pide a los servidores de Google la miniatura a [px] píxeles (evita descargar de más en listas). */
 fun String.thumbnail(px: Int): String = if (SIZE_PARAM.containsMatchIn(this)) SIZE_PARAM.replace(this, "=w$px-h$px") else this
 
+private val YTIMG = Regex("""^https?://i\d?\.ytimg\.com/vi(?:_webp)?/([\w-]{11})/""")
+
+/**
+ * URLs a probar, en orden, para una portada de [px] píxeles. Las miniaturas de vídeos de YouTube
+ * (`hqdefault`: 480×360 con franjas negras) se sustituyen en tamaños grandes por `maxresdefault`
+ * (1280×720) y luego `hq720`; si no existen se vuelve a la original. O(1).
+ */
+fun artworkCandidates(url: String, px: Int): List<String> {
+    val id = YTIMG.find(url)?.groupValues?.get(1) ?: return listOf(url.thumbnail(px))
+    if (px < LARGE_PX) return listOf(url)
+    return listOf("https://i.ytimg.com/vi/$id/maxresdefault.jpg", "https://i.ytimg.com/vi/$id/hq720.jpg", url).distinct()
+}
+
+private const val LARGE_PX = 480
+
 /** `false` si el usuario desactivó las portadas tramadas (ajuste); solo afecta a los temas que las usan. */
 val LocalDitherArtwork = staticCompositionLocalOf { true }
 
@@ -62,16 +77,23 @@ fun Artwork(
 ) {
     val colors = OndaraTheme.colors
     val dither = OndaraTheme.spec.ditherArtwork && LocalDitherArtwork.current
+    val lite = OndaraTheme.lite
+    // Modo ligero: portadas de como mucho 720 px (en un teléfono de gama baja no se distingue más) y sin fundido.
+    val sizePx = if (lite) sizePx.coerceAtMost(LITE_MAX_ARTWORK_PX) else sizePx
     Box(modifier.clip(shape).background(colors.surfaceHigh), contentAlignment = Alignment.Center) {
         if (url == null) {
             Icon(OndaraIcons.Wave, null, tint = colors.onMuted, size = 22.dp)
         } else {
             var loaded by remember(url) { mutableStateOf(false) }
+            val candidates = remember(url, sizePx) { artworkCandidates(url, sizePx) }
+            var attempt by remember(url, sizePx) { mutableStateOf(0) }
             if (!loaded) Skeleton(Modifier.fillMaxSize(), shape)
             val context = LocalContext.current
             val amount by animateFloatAsState(if (playing) 0f else 1f, tween(300), label = "dither")
             AsyncImage(
-                model = ImageRequest.Builder(context).data(url.thumbnail(sizePx)).crossfade(true).build(),
+                model = remember(candidates, attempt, lite) {
+                    ImageRequest.Builder(context).data(candidates[attempt]).crossfade(!lite).build()
+                },
                 contentDescription = contentDescription,
                 modifier = Modifier.matchParentSize().then(
                     if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight, amount = { amount }) else Modifier,
@@ -79,7 +101,7 @@ fun Artwork(
                 contentScale = ContentScale.Crop,
                 onSuccess = { loaded = true },
                 // Si falla, se quita el shimmer: queda el fondo del tema en vez de una carga eterna.
-                onError = { loaded = true },
+                onError = { if (attempt < candidates.lastIndex) attempt++ else loaded = true },
             )
         }
     }
@@ -118,3 +140,5 @@ fun rememberArtworkPalette(url: String?): ArtworkPalette? {
         palette
     }
 }
+
+private const val LITE_MAX_ARTWORK_PX = 720

@@ -1,18 +1,22 @@
 package app.ondara.playback
 
+import app.ondara.core.domain.LyricsRepository
+import app.ondara.core.model.Lyrics
+import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.ResolvedStream
-import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.Song
+import app.ondara.source.resolver.ResolvedStreamCache
+import app.ondara.source.resolver.ResolvedVideo
 import app.ondara.source.resolver.StreamResolver
 import app.ondara.source.resolver.StreamStrategy
-import app.ondara.source.resolver.ResolvedStreamCache
-import app.ondara.source.resolver.VideoStreamStrategy
-import app.ondara.source.resolver.VideoSearchStrategy
-import app.ondara.source.resolver.ResolvedVideo
 import app.ondara.source.resolver.VideoSearchHit
+import app.ondara.source.resolver.VideoSearchStrategy
 import app.ondara.source.resolver.VideoStream
+import app.ondara.source.resolver.VideoStreamStrategy
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -52,6 +56,7 @@ class VideoTest {
             override val name = "prueba"
             override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = Result.failure(IllegalStateException())
             override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> {
+                if (videoId == song.id) return Result.success(expected.copy(isArtTrack = true))
                 assertEquals("official", videoId)
                 return Result.success(expected)
             }
@@ -89,6 +94,43 @@ class VideoTest {
         assertEquals(app.ondara.core.model.CanvasSource.YOUTUBE_CLIP, canvas.source)
         assertEquals(96_500L, canvas.clipStartMs)
         assertEquals(103_500L, canvas.clipEndMs)
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun `el video propio util cancela la busqueda lenta y espera como maximo 300 ms a Room`() = runTest {
+        var searchFinished = false
+        val strategy = object : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
+            override val name = "prueba"
+            override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = error("solo vídeo")
+            override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> {
+                delay(180)
+                return Result.success(video().copy(videoId = videoId, author = "Artista"))
+            }
+            override suspend fun searchVideos(query: String): Result<List<VideoSearchHit>> {
+                delay(1_500)
+                searchFinished = true
+                return Result.success(emptyList())
+            }
+        }
+        val lyrics = object : LyricsRepository {
+            override suspend fun lyrics(song: Song, forceRefresh: Boolean): Lyrics? = error("no se debe consultar la red")
+            override suspend fun cachedLyrics(songId: String): Lyrics? { delay(1_000); return null }
+        }
+        val resolver = StreamResolver(listOf(strategy), ResolvedStreamCache(), clockMs = { testScheduler.currentTime })
+        val clip = YouTubeCanvasProvider(resolver, lyrics) { true }.resolve(song)?.canvas
+        assertEquals(96_500L, clip?.clipStartMs)
+        assertEquals(480L, testScheduler.currentTime)
+        assertEquals(false, searchFinished)
+    }
+
+    @Test
+    fun `la precarga sigue dos posiciones y respeta la vuelta de la cola`() {
+        assertEquals(listOf(2, 3), upcomingIndices(1, 4, false))
+        assertEquals(listOf(3, 0), upcomingIndices(2, 4, true))
+        assertEquals(emptyList<Int>(), upcomingIndices(3, 4, false))
+        assertEquals(listOf(0), upcomingIndices(1, 2, true))
+        assertEquals(emptyList<Int>(), upcomingIndices(-1, 0, true))
     }
 
     @Test

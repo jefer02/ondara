@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.theme.ArtworkPalette
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
+import app.ondara.core.designsystem.theme.LocalLiteMode
 import app.ondara.core.designsystem.theme.OndaraTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -181,7 +182,9 @@ private class MeshShader {
 @Composable
 fun MeshGradientBackground(palette: ArtworkPalette, modifier: Modifier = Modifier, dim: Float = 0.45f) {
     val base = OndaraTheme.colors.background
-    val reduced = OndaraTheme.motion.reduced
+    // En modo ligero el fondo queda quieto: animarlo obliga a redibujar la pantalla entera en cada fotograma.
+    val reduced = OndaraTheme.motion.reduced || OndaraTheme.lite
+    val blur = OndaraTheme.blurEffects
     fun shade(c: Color) = androidx.compose.ui.graphics.lerp(c, base, dim)
     val spec = tween<Color>(800)
     val c0 by animateColorAsState(shade(palette.dominant), spec, label = "mesh0")
@@ -212,7 +215,7 @@ fun MeshGradientBackground(palette: ArtworkPalette, modifier: Modifier = Modifie
         Box(
             modifier
                 .background(base)
-                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(48.dp) else Modifier)
+                .then(if (blur) Modifier.blur(48.dp) else Modifier)
                 .drawBehind {
                     val t = time * 0.31415927f
                     val r = max(size.width, size.height) * 0.75f
@@ -233,6 +236,7 @@ fun MeshGradientBackground(palette: ArtworkPalette, modifier: Modifier = Modifie
 fun Modifier.grain(intensity: Float): Modifier = if (intensity <= 0f) this else composedGrain(intensity)
 
 private fun Modifier.composedGrain(intensity: Float): Modifier = composed {
+    if (LocalLiteMode.current) return@composed this
     val brush = remember {
         val size = 128
         val random = Random(42)

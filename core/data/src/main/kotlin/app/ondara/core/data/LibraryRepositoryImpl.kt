@@ -7,10 +7,11 @@ import app.ondara.core.database.LibraryDao
 import app.ondara.core.database.LyricsEntity
 import app.ondara.core.database.PinEntity
 import app.ondara.core.database.PlaylistEntity
-import app.ondara.core.database.RecentItemEntity
-import app.ondara.core.database.SavedItemEntity
 import app.ondara.core.database.PlaylistSongEntity
 import app.ondara.core.database.PlaylistWithCount
+import app.ondara.core.database.RecentItemEntity
+import app.ondara.core.database.SavedItemEntity
+import app.ondara.core.database.RecentSearchItemEntity
 import app.ondara.core.database.SearchHistoryEntity
 import app.ondara.core.database.toEntity
 import app.ondara.core.domain.LibraryRepository
@@ -23,22 +24,25 @@ import app.ondara.core.model.PlaylistSource
 import app.ondara.core.model.SavedItem
 import app.ondara.core.model.Song
 import app.ondara.source.lyrics.LyricsAggregator
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import java.util.UUID
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, private val likes: LikePusher) : LibraryRepository {
+    private val recentJson = Json { ignoreUnknownKeys = true }
+
     override fun favorites(): Flow<List<Song>> = dao.favorites().map { list -> list.map { it.toModel() } }
 
     override fun isFavorite(songId: String): Flow<Boolean> = dao.isFavorite(songId)
 
     override suspend fun toggleFavorite(song: Song): Boolean {
+        if (song.isLocal) return false
         val now = !dao.isFavoriteNow(song.id)
         if (now) {
             dao.upsertSongs(listOf(song.toEntity()))
@@ -98,7 +102,7 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
 
     override suspend fun clearHistory() = dao.clearHistory()
 
-    override suspend fun mostPlayed(limit: Int): List<Song> = dao.mostPlayed(limit).map { it.toModel() }
+    override suspend fun mostPlayed(limit: Int): List<Song> = dao.mostPlayed(limit, Song.LOCAL_PREFIX + "%").map { it.toModel() }
 
     override fun searchHistory(): Flow<List<String>> = dao.searchHistory()
 
@@ -107,6 +111,20 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
     }
 
     override suspend fun removeSearch(query: String) = dao.removeSearch(query)
+
+    override fun recentSearchItems(): Flow<List<MusicItem>> = dao.recentSearchItems().map { rows ->
+        rows.mapNotNull { runCatching { recentJson.decodeFromString(MusicItem.serializer(), it.json) }.getOrNull() }
+    }
+
+    override suspend fun addRecentSearchItem(item: MusicItem) =
+        dao.addRecentSearchItem(RecentSearchItemEntity(item.key, recentJson.encodeToString(MusicItem.serializer(), item), System.currentTimeMillis()))
+
+    override suspend fun removeRecentSearchItem(key: String) = dao.removeRecentSearchItem(key)
+
+    override suspend fun clearSearchHistory() {
+        dao.clearSearches()
+        dao.clearRecentSearchItems()
+    }
 
     override fun pins(): Flow<List<MusicItem>> = dao.pins().map { list -> list.mapNotNull { decodeItem(it.json) } }
 
@@ -168,12 +186,13 @@ class LyricsRepositoryImpl @Inject constructor(
 ) : LyricsRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
+    override suspend fun cachedLyrics(songId: String): Lyrics? = cache.lyrics(songId)?.let { row ->
+        runCatching { json.decodeFromString(Lyrics.serializer(), row.json) }.getOrNull()
+    }
+
     override suspend fun lyrics(song: Song, forceRefresh: Boolean): Lyrics? = withContext(Dispatchers.IO) {
-        if (!forceRefresh) {
-            cache.lyrics(song.id)?.let { row ->
-                runCatching { json.decodeFromString(Lyrics.serializer(), row.json) }.getOrNull()?.let { return@withContext it }
-            }
-        }
+        if (song.isLocal) return@withContext null
+        if (!forceRefresh) cachedLyrics(song.id)?.let { return@withContext it }
         val query = LyricsQuery(song.id, song.title, song.artists.firstOrNull()?.name.orEmpty(), song.album?.title, song.durationSec)
         val original = aggregator.find(query)?.lyrics ?: return@withContext null
         val prefs = settings.value

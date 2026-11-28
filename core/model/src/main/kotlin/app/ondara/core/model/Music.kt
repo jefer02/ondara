@@ -12,7 +12,7 @@ data class AlbumRef(val id: String, val title: String)
 @Serializable
 enum class MusicVideoType { SONG, OFFICIAL_VIDEO, USER_VIDEO, PODCAST, UNKNOWN }
 
-/** Una pista reproducible. [id] es el `videoId` de YouTube. */
+/** Una pista reproducible. [id] es un `videoId` de YouTube o una URI de documento codificada con prefijo local. */
 @Serializable
 data class Song(
     val id: String,
@@ -25,6 +25,11 @@ data class Song(
     val videoType: MusicVideoType = MusicVideoType.UNKNOWN,
 ) {
     val artistLine: String get() = artists.joinToString(", ") { it.name }
+    val isLocal: Boolean get() = id.startsWith(LOCAL_PREFIX)
+
+    companion object {
+        const val LOCAL_PREFIX = "local:"
+    }
 }
 
 @Serializable
@@ -116,4 +121,13 @@ data class PlaylistPage(val playlist: Playlist, val songs: List<Song>, val conti
 
 enum class SearchFilter { ALL, SONGS, ALBUMS, ARTISTS, PLAYLISTS }
 
-data class SearchPage(val items: List<MusicItem>, val continuation: String?)
+data class SearchPage(val items: List<MusicItem>, val continuation: String?, val correction: SearchCorrection? = null)
+
+/**
+ * "Mostrando resultados para [corrected]" de YouTube Music. [originalParams] son los parámetros que el servidor
+ * da para "Buscar en su lugar [original]" sin corrección.
+ */
+data class SearchCorrection(val corrected: String, val original: String, val originalParams: String?)
+
+/** Sugerencias mientras se escribe: texto y entidades (canciones, artistas, álbumes) del endpoint de sugerencias. */
+data class LiveSuggestions(val queries: List<String> = emptyList(), val items: List<MusicItem> = emptyList())

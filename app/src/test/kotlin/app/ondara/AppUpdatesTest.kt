@@ -29,4 +29,13 @@ class AppUpdatesTest {
         assertNull(parseAppUpdate("""{"tag_name":"v0.2.0"}""", 1000))
         assertNull(parseAppUpdate(release(url = "https://example.com/app.apk"), 1000))
     }
+
+    @Test fun checksumOfTheApkIsFound() {
+        val hash = "a".repeat(64)
+        val sums = "${"b".repeat(64)}  otro.apk\n$hash  Ondara-0.2.0.apk\n"
+        assertEquals(hash, expectedSha256(sums, "Ondara-0.2.0.apk"))
+        assertEquals(hash, expectedSha256("${hash.uppercase()} *Ondara-0.2.0.apk", "Ondara-0.2.0.apk"))
+        assertNull(expectedSha256("nohash  Ondara-0.2.0.apk", "Ondara-0.2.0.apk"))
+        assertNull(expectedSha256(sums, "Ondara-0.3.0.apk"))
+    }
 }

@@ -17,18 +17,19 @@ class BuildFlowQueueUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(seed: Song?, exclude: Collection<String>, limit: Int = 25): List<Song> {
         val base = seed ?: library.mostPlayed(1).firstOrNull() ?: return emptyList()
+        if (base.isLocal) return emptyList()
         val seen = HashSet(exclude).apply { add(base.id) }
         val related = runCatching { catalog.radio(base.id) }.getOrDefault(emptyList())
         val out = ArrayList<Song>(limit)
         for (song in related) {
             if (out.size >= limit) break
-            if (seen.add(song.id)) out += song
+            if (!song.isLocal && seen.add(song.id)) out += song
         }
         if (out.size < limit / 2) {
             // Sin red o radio corta: completa con lo que el usuario más escucha.
             for (song in library.mostPlayed(limit)) {
                 if (out.size >= limit) break
-                if (seen.add(song.id)) out += song
+                if (!song.isLocal && seen.add(song.id)) out += song
             }
         }
         return out

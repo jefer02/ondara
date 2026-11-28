@@ -234,6 +234,33 @@ object OndaraIcons {
     val Equalizer by lazy {
         build("Equalizer") { stroke(2.4f) { line(6f, 20f, 6f, 11f); line(12f, 20f, 12f, 4f); line(18f, 20f, 18f, 14f) } }
     }
+    val Headphones by lazy {
+        build("Headphones") {
+            stroke {
+                moveTo(4.5f, 15f); lineTo(4.5f, 12f); arcTo(7.5f, 7.5f, 0f, false, true, 19.5f, 12f); lineTo(19.5f, 15f)
+                roundRect(3.5f, 13.5f, 4.5f, 6.5f, 1.6f); roundRect(16f, 13.5f, 4.5f, 6.5f, 1.6f)
+            }
+        }
+    }
+    val Expand by lazy {
+        build("Expand") {
+            stroke {
+                moveTo(14f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 10f); line(19.5f, 4.5f, 13.5f, 10.5f)
+                moveTo(10f, 19.5f); lineTo(4.5f, 19.5f); lineTo(4.5f, 14f); line(4.5f, 19.5f, 10.5f, 13.5f)
+            }
+        }
+    }
+    val Shrink by lazy {
+        build("Shrink") {
+            stroke {
+                moveTo(13.5f, 5f); lineTo(13.5f, 10.5f); lineTo(19f, 10.5f); line(13.5f, 10.5f, 19.5f, 4.5f)
+                moveTo(10.5f, 19f); lineTo(10.5f, 13.5f); lineTo(5f, 13.5f); line(10.5f, 13.5f, 4.5f, 19.5f)
+            }
+        }
+    }
+    val Speaker by lazy {
+        build("Speaker") { stroke { roundRect(6f, 3.5f, 12f, 17f, 2.5f); circle(12f, 14.5f, 3f); circle(12f, 7.5f, 0.6f) } }
+    }
     val Edit by lazy {
         build("Edit") { stroke { moveTo(4f, 20f); lineTo(5f, 15.5f); lineTo(15.5f, 5f); lineTo(19f, 8.5f); lineTo(8.5f, 19f); close(); line(13.5f, 7f, 17f, 10.5f) } }
     }

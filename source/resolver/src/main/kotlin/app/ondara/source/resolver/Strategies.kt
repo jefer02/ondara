@@ -1,6 +1,7 @@
 package app.ondara.source.resolver
 
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.MusicItem
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.network.array
 import app.ondara.core.network.double
@@ -15,11 +16,14 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -28,7 +32,9 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.VideoStream
 
@@ -41,26 +47,18 @@ private inline fun <T> resultOf(block: () -> T): Result<T> = try {
 }
 
 /**
- * Motor principal: NewPipeExtractor (descifra `signatureCipher` y el parámetro `n` ejecutando
- * el JS del reproductor con Rhino). Es bloqueante, por eso corre en `Dispatchers.IO`.
+ * Motor de respaldo: NewPipeExtractor (descifra `signatureCipher` y el parámetro `n` ejecutando
+ * el JS del reproductor con Rhino). Sus cachés estáticas se acceden en un hilo dedicado.
  */
 class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
     override val name = "newpipe"
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = resultOf {
-        runInterruptible(Dispatchers.IO) {
+        extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
-            val candidates = extractor.audioStreams.filter { it.isUrl }.map { s ->
-                AudioCandidate(
-                    url = s.content,
-                    mimeType = s.format?.mimeType ?: "audio/mp4",
-                    bitrate = (if (s.averageBitrate > 0) s.averageBitrate else s.bitrate.coerceAtLeast(0)).let { if (it < 4000) it * 1000 else it },
-                    contentLength = s.itagItem?.contentLength?.takeIf { it > 0 },
-                    loudnessDb = null,
-                )
-            }
+            val candidates = extractor.audioStreams.filter { it.isUrl }.map { it.toCandidate() }
             val best = candidates.pick(quality) ?: error("NewPipe no devolvió pistas de audio")
             best.toResolved(videoId, name)
         }
@@ -72,13 +70,11 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
      * Una extracción de red; la selección es O(f) con f formatos.
      */
     override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> = resultOf {
-        runInterruptible(Dispatchers.IO) {
+        extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
-            val audio = extractor.audioStreams.filter { it.isUrl }.map { s ->
-                AudioCandidate(s.content, s.format?.mimeType ?: "audio/mp4", s.averageBitrate.coerceAtLeast(0), null, null)
-            }.pick(AudioQuality.HIGH)
+            val audio = extractor.audioStreams.filter { it.isUrl }.map { it.toCandidate() }.pick(AudioQuality.HIGH)
             VideoSelection.build(
                 videoId = videoId,
                 source = name,
@@ -98,7 +94,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
 
     /** Búsqueda de vídeos en YouTube Music (filtro `music_videos`). Una llamada de red, O(r) con r resultados. */
     override suspend fun searchVideos(query: String): Result<List<VideoSearchHit>> = resultOf {
-        runInterruptible(Dispatchers.IO) {
+        extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS), "")
             extractor.fetchPage()
@@ -109,6 +105,16 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         }
     }
 
+    private fun AudioStream.toCandidate() = AudioCandidate(
+        url = content,
+        mimeType = (format?.mimeType ?: "audio/mp4") + (codec?.takeIf { it.isNotBlank() }?.let { "; codecs=\"$it\"" } ?: ""),
+        bitrate = bitrate.coerceAtLeast(0),
+        contentLength = itagItem?.contentLength?.takeIf { it > 0 },
+        loudnessDb = null,
+        itag = itag.takeIf { it > 0 },
+        averageBitrate = averageBitrate.takeIf { it > 0 }?.times(1000),
+    )
+
     private fun VideoStream.toCandidate(hasAudio: Boolean) = VideoCandidate(
         url = content,
         mimeType = (format?.mimeType ?: "video/mp4") + (codec?.takeIf { it.isNotBlank() }?.let { "; codecs=\"$it\"" } ?: ""),
@@ -117,6 +123,44 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         bitrate = bitrate.coerceAtLeast(0),
         hasAudio = hasAudio,
     )
+
+    /**
+     * v0.27.1 guarda el JS, el timestamp y las funciones de firma y n en campos estáticos.
+     * El timestamp carga iframe_api y base.js; el id solo se usa si falla iframe_api.
+     */
+    suspend fun warmUp(): Result<Unit> = resultOf {
+        extract {
+            ensureInit()
+            try {
+                YoutubeJavaScriptPlayerManager.getSignatureTimestamp("5NV6Rdv1a3I")
+            } catch (error: Exception) {
+                // El extractor también memoriza errores de parseo. Permitir un intento real posterior.
+                YoutubeJavaScriptPlayerManager.clearAllCaches()
+                throw error
+            }
+        }
+    }
+
+    /** Serializa el acceso al HashMap estático del extractor. Cancelar abandona Rhino y cierra la red. */
+    private suspend fun <T> extract(block: () -> T): T = suspendCancellableCoroutine { continuation ->
+        val call = AtomicReference<Call?>()
+        val task = FutureTask {
+            beforeRequest.set { request ->
+                call.set(request)
+                if (!continuation.isActive) throw CancellationException()
+            }
+            try {
+                continuation.resumeWith(runCatching(block))
+            } finally {
+                beforeRequest.remove()
+            }
+        }
+        continuation.invokeOnCancellation {
+            task.cancel(true)
+            call.get()?.cancel()
+        }
+        worker.execute(task)
+    }
 
     private fun ensureInit() {
         if (initialized) return
@@ -137,7 +181,9 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
                 builder.removeHeader(name)
                 values.forEach { builder.addHeader(name, it) }
             }
-            client.newCall(builder.build()).execute().use { response ->
+            val call = client.newCall(builder.build())
+            beforeRequest.get()?.invoke(call)
+            call.execute().use { response ->
                 if (response.code == 429) throw ReCaptchaException("reCaptcha", request.url())
                 return Response(
                     response.code, response.message, response.headers.toMultimap(),
@@ -148,21 +194,31 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     }
 
     private companion object {
+        val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "Ondara-NewPipe").apply { isDaemon = true } }
+        val beforeRequest = ThreadLocal<(Call) -> Unit>()
+
         @Volatile var initialized = false
         val VIDEO_ID = Regex("""(?:[?&]v=|youtu\.be/)([\w-]{11})""")
     }
 }
 
 /**
- * Respaldo: endpoint `player` de InnerTube rotando identidades de cliente (ANDROID → IOS → ANDROID_VR).
+ * Endpoint `player` de InnerTube con rotación IOS → ANDROID.
  * Estos clientes devuelven URLs directas (sin cifrado de firma) y además la loudness de la pista.
  * O(c) peticiones en el peor caso con c clientes.
  */
 class InnerTubeClientStrategy(
     private val client: InnerTubeClient,
     private val rotation: List<YouTubeClient> = YouTubeClient.PLAYER_ROTATION,
-) : StreamStrategy, VideoStreamStrategy {
+) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
     override val name = "innertube"
+
+    /** Una petición al filtro de vídeos musicales; O(r) sobre los resultados. */
+    override suspend fun searchVideos(query: String): Result<List<VideoSearchHit>> = resultOf {
+        client.searchMusicVideos(query).items.filterIsInstance<MusicItem.SongItem>().map { (song) ->
+            VideoSearchHit(song.id, song.title, song.artistLine, song.durationSec)
+        }
+    }
 
     /** Igual que [resolve] pero para las pistas de vídeo: O(c) peticiones en el peor caso con c clientes. */
     override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> {
@@ -184,10 +240,7 @@ class InnerTubeClientStrategy(
         val details = json["videoDetails"]
         check(details["videoId"].string.let { it == null || it == videoId }) { "$clientName devolvió otro vídeo" }
         val adaptive = json.path("streamingData", "adaptiveFormats").array
-        val audio = adaptive.mapNotNull { f ->
-            val mime = f["mimeType"].string?.takeIf { it.startsWith("audio/") } ?: return@mapNotNull null
-            AudioCandidate(f["url"].string ?: return@mapNotNull null, mime, f["averageBitrate"].int ?: f["bitrate"].int ?: 0, null, null)
-        }.pick(AudioQuality.HIGH)
+        val audio = adaptive.mapNotNull { it.toAudioCandidate() }.pick(AudioQuality.HIGH)
         return VideoSelection.build(
             videoId = videoId,
             source = name,
@@ -226,26 +279,29 @@ class InnerTubeClientStrategy(
         check(status == "OK") { "$clientName: ${json.path("playabilityStatus", "reason").string ?: status}" }
         check(json.path("videoDetails", "videoId").string.let { it == null || it == videoId }) { "$clientName devolvió otro vídeo" }
         val loudness = json.path("playerConfig", "audioConfig", "loudnessDb").double?.toFloat()
-        val candidates = json.path("streamingData", "adaptiveFormats").array.mapNotNull { f ->
-            val mime = f["mimeType"].string ?: return@mapNotNull null
-            if (!mime.startsWith("audio/")) return@mapNotNull null
-            AudioCandidate(
-                url = f["url"].string ?: return@mapNotNull null,
-                mimeType = mime.substringBefore(';') + if ("opus" in mime) "; codecs=opus" else "",
-                bitrate = f["averageBitrate"].int ?: f["bitrate"].int ?: 0,
-                contentLength = f["contentLength"].long,
-                loudnessDb = f["loudnessDb"].double?.toFloat() ?: loudness,
-            )
-        }
+        val candidates = json.path("streamingData", "adaptiveFormats").array.mapNotNull { it.toAudioCandidate(loudness) }
         val best = candidates.pick(quality) ?: error("$clientName: sin formatos de audio con URL directa")
         return best.toResolved(videoId, name)
+    }
+
+    private fun JsonElement.toAudioCandidate(loudness: Float? = null): AudioCandidate? {
+        val mime = this["mimeType"].string?.takeIf { it.startsWith("audio/") } ?: return null
+        return AudioCandidate(
+            url = this["url"].string ?: return null,
+            mimeType = mime,
+            bitrate = this["bitrate"].int ?: 0,
+            contentLength = this["contentLength"].long,
+            loudnessDb = this["loudnessDb"].double?.toFloat() ?: loudness,
+            itag = this["itag"].int,
+            averageBitrate = this["averageBitrate"].int,
+        )
     }
 }
 
 /**
  * Opcional: servidor externo configurado por el usuario (p. ej. audio a mayor bitrate).
  *
- * Contrato: `GET {endpoint}/stream?videoId=…&quality=LOW|HIGH` →
+ * Contrato: `GET {endpoint}/stream?videoId=…&quality=LOW|HIGH|NORMAL|ALTA` →
  * `{"url": "...", "mimeType": "audio/flac", "bitrate": 900000, "expiresAt": 1730000000000, "loudnessDb": -1.2}`.
  * Sin endpoint configurado falla de inmediato y la cadena sigue con YouTube.
  */
@@ -277,9 +333,10 @@ internal fun AudioCandidate.toResolved(videoId: String, source: String) = Resolv
     videoId = videoId,
     url = url,
     mimeType = mimeType,
-    bitrate = bitrate,
+    bitrate = averageBitrate?.takeIf { it > 0 } ?: bitrate.takeIf { it > 0 } ?: rankingBitrate,
     expiresAtMs = StreamUrls.expiresAtMs(url),
     loudnessDb = loudnessDb,
     contentLength = contentLength,
     source = source,
+    itag = itag,
 )

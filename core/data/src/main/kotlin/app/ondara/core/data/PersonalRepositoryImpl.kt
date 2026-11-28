@@ -287,7 +287,7 @@ class PersonalRepositoryImpl @Inject constructor(
      * O(s) peticiones para s semillas (≤ 3) y O(n) para deduplicar con `HashSet`.
      */
     private suspend fun buildMix(id: String, seed: Int): List<Song> {
-        val played = library.playsSince(0)
+        val played = library.playsSince(0).filterNot(Song::isLocal)
         val top = played.rankBy { it.id }.map { it.first }
         val heard = played.mapTo(HashSet()) { it.id }
         return when (id) {

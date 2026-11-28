@@ -3,27 +3,28 @@ package app.ondara.feature.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.core.designsystem.component.Label
+import app.ondara.core.designsystem.component.OndaraChip
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSwitch
 import app.ondara.core.designsystem.component.OndaraValueSlider
@@ -32,14 +33,18 @@ import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Skeleton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.PerformanceMode
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.ui.CollectEffects
-import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
 
-private enum class Dialog { NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION, STREAM_QUALITY, DOWNLOAD_QUALITY, COUNTRY }
+private enum class Dialog {
+    NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
+    STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY,
+}
 
 @Composable
 fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: SettingsViewModel = hiltViewModel()) {
@@ -87,7 +92,6 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
     }
-    LaunchedEffect(settings.equalizer.enabled) { if (settings.equalizer.enabled) viewModel.onEvent(SettingsEvent.LoadBands) }
 
     ScreenScaffold("Ajustes", modifier, onBack = { onNavigate(Nav.Back) }) {
         state.busy?.let { busy ->
@@ -103,6 +107,42 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Temas", subtitle = "Galería, editor y temas compartidos",
                 icon = OndaraIcons.Palette,
                 onClick = { onNavigate(Nav.Themes) }) }
+        item(key = "appearance", contentType = "setting") {
+            Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
+                SettingRow("Modo claro u oscuro", subtitle = "En los temas que tienen versión clara, como Ondara", icon = OndaraIcons.Palette)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
+                    horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+                ) {
+                    listOf("THEME" to "Según el tema", "SYSTEM" to "Sistema", "LIGHT" to "Claro", "DARK" to "Oscuro").forEach { (value, label) ->
+                        OndaraChip(label, settings.appearance == value, { update { it.copy(appearance = value) } })
+                    }
+                }
+            }
+        }
+        item(key = "performance", contentType = "setting") {
+            val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
+            val lite = DevicePerformance.resolveLite(PerformanceMode.from(settings.performanceMode), lowEnd)
+            Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
+                SettingRow(
+                    "Modo ligero",
+                    subtitle = (if (lowEnd) "Este equipo es de gama baja. " else "") +
+                        (if (lite) "Activo: sin desenfoques, vidrio, vídeo de fondo ni animaciones continuas; vídeo hasta 480p"
+                        else "Inactivo: todos los efectos visuales"),
+                    icon = OndaraIcons.Bolt,
+                )
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
+                    horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+                ) {
+                    listOf(
+                        PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre", PerformanceMode.FULL to "Nunca",
+                    ).forEach { (mode, label) ->
+                        OndaraChip(label, PerformanceMode.from(settings.performanceMode) == mode, { update { it.copy(performanceMode = mode.name) } })
+                    }
+                }
+            }
+        }
         item(key = "setting-2", contentType = "setting") {
             SettingRow("Showcase de componentes", subtitle = "Todo el sistema de diseño con el tema activo",
                 icon = OndaraIcons.Wave,
@@ -133,7 +173,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
 
         section("Reproducción")
         item(key = "setting-4", contentType = "setting") {
-            SettingRow("Calidad de streaming", subtitle = qualityLabel(settings.streamQuality),
+            SettingRow("Calidad de streaming", subtitle = "Wi-Fi: ${qualityLabel(settings.streamQuality)} · Datos: ${qualityLabel(settings.streamQualityMobile)}",
                 icon = OndaraIcons.Wave,
                 onClick = { dialog = Dialog.STREAM_QUALITY }) }
         item(key = "setting-5", contentType = "setting") {
@@ -154,26 +194,10 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Ondara Flow", subtitle = "Radio infinita cuando se acaba la cola",
                 icon = OndaraIcons.Radio) { OndaraSwitch(settings.ondaraFlow, { v -> update { it.copy(ondaraFlow = v) } }) } }
 
-        section("Ecualizador")
-        item(key = "setting-9", contentType = "setting") {
-            SettingRow("Ecualizador", subtitle = "Ajusta cada banda de frecuencia",
-                icon = OndaraIcons.Equalizer) { OndaraSwitch(settings.equalizer.enabled, { v -> update { it.copy(equalizer = it.equalizer.copy(enabled = v)) } }) } }
-        if (settings.equalizer.enabled) {
-            if (state.bands.isEmpty()) {
-                item(key = "setting-10", contentType = "setting") { Label("Empieza a reproducir algo para ver las bandas del dispositivo.", Modifier.padding(horizontal = OndaraTheme.spacing.screen), maxLines = 2) }
-            }
-            items(state.bands.size, key = { "band$it" }, contentType = { "band" }) { i ->
-                val band = state.bands[i]
-                val level = settings.equalizer.bandLevelsMb.getOrElse(i) { 0 }
-                Row(Modifier.padding(horizontal = OndaraTheme.spacing.screen), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (band.centerHz >= 1000) "${band.centerHz / 1000} kHz" else "${band.centerHz} Hz", Modifier.width(64.dp), style = OndaraTheme.type.mono)
-                    OndaraValueSlider(
-                        level.toFloat(), { viewModel.onEvent(SettingsEvent.SetBand(i, it.toInt())) }, band.minMb.toFloat()..band.maxMb.toFloat(),
-                        Modifier.weight(1f), description = "Banda de ${band.centerHz} hercios",
-                    )
-                    Text("%+d dB".format(level / 100), Modifier.width(56.dp).padding(start = 8.dp), style = OndaraTheme.type.mono, color = OndaraTheme.colors.onMuted)
-                }
-            }
+        item(key = "audio-effects", contentType = "setting") {
+            SettingRow("Ecualizador y efectos", subtitle = "Curva por salida de audio, AutoEQ, espacialidad y efectos",
+                icon = OndaraIcons.Equalizer,
+                onClick = { onNavigate(Nav.AudioEffects) })
         }
 
         section("Descargas")
@@ -288,17 +312,32 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             dialog = Dialog.NONE
             update { it.copy(contentCountry = code.uppercase().take(2)) }
         }
-        Dialog.STREAM_QUALITY, Dialog.DOWNLOAD_QUALITY -> {
-            val stream = dialog == Dialog.STREAM_QUALITY
-            OndaraSheet({ dialog = Dialog.NONE }, title = if (stream) "Calidad de streaming" else "Calidad de descarga") {
-                SettingsViewModel.QUALITIES.forEach { (quality, label) ->
-                    MenuAction(
-                        OndaraIcons.Check, label,
-                        {
-                            update { if (stream) it.copy(streamQuality = quality) else it.copy(downloadQuality = quality) }
+        Dialog.STREAM_QUALITY -> OndaraSheet({ dialog = Dialog.NONE }, title = "Calidad de streaming") {
+            SettingRow("Calidad con Wi-Fi", subtitle = qualityLabel(settings.streamQuality), onClick = { dialog = Dialog.WIFI_QUALITY })
+            SettingRow("Calidad con datos", subtitle = qualityLabel(settings.streamQualityMobile), onClick = { dialog = Dialog.MOBILE_QUALITY })
+        }
+        Dialog.WIFI_QUALITY, Dialog.MOBILE_QUALITY, Dialog.DOWNLOAD_QUALITY -> {
+            val target = dialog
+            val (title, current) = when (target) {
+                Dialog.WIFI_QUALITY -> "Calidad con Wi-Fi" to settings.streamQuality
+                Dialog.MOBILE_QUALITY -> "Calidad con datos" to settings.streamQualityMobile
+                else -> "Calidad de descarga" to settings.downloadQuality
+            }
+            OndaraSheet({ dialog = Dialog.NONE }, title = title) {
+                SettingsViewModel.QUALITIES.forEach { (quality, label, details) ->
+                    SettingRow(
+                        label, subtitle = details,
+                        icon = OndaraIcons.Check.takeIf { quality == current },
+                        onClick = {
+                            update {
+                                when (target) {
+                                    Dialog.WIFI_QUALITY -> it.copy(streamQuality = quality)
+                                    Dialog.MOBILE_QUALITY -> it.copy(streamQualityMobile = quality)
+                                    else -> it.copy(downloadQuality = quality)
+                                }
+                            }
                             dialog = Dialog.NONE
                         },
-                        active = (if (stream) settings.streamQuality else settings.downloadQuality) == quality,
                     )
                 }
             }
@@ -306,7 +345,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     }
 }
 
-private fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.first == quality }.second
+private fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.quality == quality }.label
 
 private fun LazyListScope.section(title: String) {
     item(key = "section-$title", contentType = "section") {

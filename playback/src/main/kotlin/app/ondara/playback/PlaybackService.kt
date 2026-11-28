@@ -95,7 +95,11 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(
-            mediaItems.map { item -> this@PlaybackService.controller.knownSong(item.mediaId)?.toMediaItem() ?: item.toSong().toMediaItem() }.toMutableList(),
+            mediaItems.mapNotNull { item ->
+                // Un controlador externo solo puede seleccionar documentos ya registrados por Ondara.
+                val song = this@PlaybackService.controller.knownSong(item.mediaId) ?: item.toSong().takeUnless { it.isLocal }
+                song?.toMediaItem()
+            }.toMutableList(),
         )
 
         private fun playable(songs: List<Song>): List<MediaItem> {

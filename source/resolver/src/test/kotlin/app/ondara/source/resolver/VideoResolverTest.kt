@@ -52,6 +52,19 @@ class VideoResolverTest {
     }
 
     @Test
+    fun `calidades una por altura con el mejor codec y seleccion por tope`() {
+        val vp9 = candidate(720, "video/webm; codecs=vp9")
+        val list = VideoSelection.byHeight(listOf(candidate(360), vp9, candidate(720), candidate(1080), candidate(2160), candidate(480)))
+        assertEquals(listOf(1080, 720, 480, 360), list.map { it.height })
+        assertTrue("avc" in list[1].mimeType)
+        val video = VideoSelection.build("v", "t", listOf(candidate(360), candidate(720), candidate(1080)), emptyList(), null, false, 0)
+        assertEquals(1080, video.streamFor(0)?.height)
+        assertEquals(720, video.streamFor(720)?.height)
+        assertEquals(720, video.streamFor(800)?.height)
+        assertEquals(360, video.streamFor(144)?.height)
+    }
+
+    @Test
     fun `art track detection uses musicVideoType and falls back to the topic channel heuristic`() {
         assertTrue(VideoSelection.isArtTrack("MUSIC_VIDEO_TYPE_ATV", "Artista", null))
         assertFalse(VideoSelection.isArtTrack("MUSIC_VIDEO_TYPE_OMV", "Artista - Topic", null))
@@ -176,6 +189,32 @@ class VideoResolverTest {
         StreamResolver(strategies.toList(), ResolvedStreamCache(), ResolvedVideoCache(capacity = 2, safetyMarginMs = 60_000) { clock })
 
     @Test
+    fun `el video usa solo las estrategias indicadas aunque otra responda antes`() = runTest {
+        val innerTube = Fake("innertube")
+        val newPipe = Fake("newpipe")
+        val resolver = StreamResolver(
+            listOf(innerTube, newPipe), ResolvedStreamCache(), ResolvedVideoCache(capacity = 2, safetyMarginMs = 60_000) { clock },
+            videoStrategies = listOf(newPipe),
+        )
+        assertEquals("newpipe", resolver.resolveVideo("v1")?.source)
+        assertEquals(0, innerTube.calls)
+    }
+
+    @Test
+    fun `el video tolera estrategias lentas mas alla del limite del audio`() = runTest {
+        val slow = object : StreamStrategy, VideoStreamStrategy {
+            override val name = "lenta"
+            override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = Result.failure(IllegalStateException("n/a"))
+            override suspend fun resolveVideo(videoId: String): Result<ResolvedVideo> {
+                delay(9_000)
+                return Result.success(resolved(videoId, name, 6 * 3_600_000L))
+            }
+        }
+        val resolver = StreamResolver(listOf(slow), ResolvedStreamCache(), ResolvedVideoCache(capacity = 2, safetyMarginMs = 60_000) { clock })
+        assertEquals("lenta", resolver.resolveVideo("v1")?.source)
+    }
+
+    @Test
     fun `first video strategy that works wins and is cached`() = runTest {
         val a = Fake("a", fail = true)
         val b = Fake("b")
@@ -186,7 +225,7 @@ class VideoResolverTest {
         assertEquals("b", resolver.cachedVideo("v1")?.source)
         assertEquals(1, a.calls)
         assertEquals(1, b.calls)
-        assertEquals(0, c.calls)
+        assertEquals(1, c.calls)
     }
 
     @Test
