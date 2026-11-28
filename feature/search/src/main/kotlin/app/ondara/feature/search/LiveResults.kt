@@ -29,6 +29,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.SearchCorrection
 import app.ondara.core.ui.Artwork
+import app.ondara.core.ui.SwipeToQueue
 
 /** Título, subtítulo con tipo ("Canción · artista") y portada de cualquier elemento. O(1). */
 internal fun MusicItem.searchDisplay(): Triple<String, String, String?> = when (this) {
@@ -48,6 +49,12 @@ internal fun MusicItem.searchDisplay(): Triple<String, String, String?> = when (
  */
 @Composable
 internal fun LiveResultRow(item: MusicItem, onOpen: () -> Unit, onPlay: (() -> Unit)?, onMore: (() -> Unit)?) {
+    if (item is MusicItem.SongItem) SwipeToQueue(item.song) { LiveResultRowContent(item, onOpen, onPlay, onMore) }
+    else LiveResultRowContent(item, onOpen, onPlay, onMore)
+}
+
+@Composable
+private fun LiveResultRowContent(item: MusicItem, onOpen: () -> Unit, onPlay: (() -> Unit)?, onMore: (() -> Unit)?) {
     val (title, subtitle, image) = item.searchDisplay()
     val spacing = OndaraTheme.spacing
     Row(
@@ -77,6 +84,12 @@ internal fun LiveResultRow(item: MusicItem, onOpen: () -> Unit, onPlay: (() -> U
 /** Búsqueda reciente (REF 8‑H): portada, título, tipo, ⊕ (a la cola, solo canciones) y ✕. */
 @Composable
 internal fun RecentItemRow(item: MusicItem, onOpen: () -> Unit, onQueue: (() -> Unit)?, onRemove: () -> Unit) {
+    if (item is MusicItem.SongItem) SwipeToQueue(item.song) { RecentItemRowContent(item, onOpen, onQueue, onRemove) }
+    else RecentItemRowContent(item, onOpen, onQueue, onRemove)
+}
+
+@Composable
+private fun RecentItemRowContent(item: MusicItem, onOpen: () -> Unit, onQueue: (() -> Unit)?, onRemove: () -> Unit) {
     val (title, subtitle, image) = item.searchDisplay()
     val spacing = OndaraTheme.spacing
     Row(

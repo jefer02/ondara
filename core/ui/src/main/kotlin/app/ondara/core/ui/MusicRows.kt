@@ -103,7 +103,6 @@ fun SongRow(
     onMore: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     val style = OndaraTheme.spec.list
     val now = LocalNowPlaying.current
@@ -115,47 +114,63 @@ fun SongRow(
             .fillMaxWidth()
             .padding(horizontal = if (card) spacing.md else 0.dp, vertical = if (card) 3.dp else 0.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .then(if (card) Modifier.clip(OndaraTheme.shapes.medium).background(colors.surface) else Modifier)
-                .pressable(onLongClick = onMore, onClick = onClick)
-                .semantics { if (current) stateDescription = "Reproduciendo" }
-                .padding(start = if (card) spacing.md else spacing.screen, end = spacing.xs, top = spacing.sm, bottom = spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (trackNumber != null) {
-                Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterStart) {
-                    if (current) PlayingBars(animate = now.isPlaying) else Text("$trackNumber", style = OndaraTheme.type.mono, color = colors.onMuted)
-                }
-            } else {
-                Box {
-                    Artwork(song.thumbnailUrl, Modifier.size(52.dp), sizePx = 160, playing = current)
-                    if (current) {
-                        Box(Modifier.matchParentSize().clip(OndaraTheme.shapes.small).background(colors.background.copy(alpha = 0.6f)), Alignment.Center) {
-                            PlayingBars(animate = now.isPlaying)
-                        }
-                    }
-                }
-                Spacer(Modifier.width(spacing.md))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(song.title, style = OndaraTheme.type.headline, color = if (current) colors.accent else colors.onBackground, maxLines = 1)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (song.explicit) {
-                        Icon(OndaraIcons.Explicit, "Explícita", tint = colors.onMuted, size = 14.dp)
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
-                }
-            }
-            if (song.durationSec > 0) {
-                Text(formatDuration(song.durationSec), Modifier.padding(horizontal = spacing.sm), style = OndaraTheme.type.mono, color = colors.onMuted)
-            }
-            trailing?.invoke()
-            if (onMore != null) OndaraIconButton(OndaraIcons.More, "Más opciones de ${song.title}", onMore, tint = colors.onMuted, size = 20.dp)
-        }
+        SwipeToQueue(song) { SongRowContent(song, onClick, trackNumber, onMore, trailing, current, card) }
         if (style == ListStyle.SEPARATORS) Hairline(startIndent = if (trackNumber != null) spacing.screen else spacing.screen + 64.dp)
+    }
+}
+
+@Composable
+private fun SongRowContent(
+    song: Song,
+    onClick: () -> Unit,
+    trackNumber: Int?,
+    onMore: (() -> Unit)?,
+    trailing: @Composable (() -> Unit)?,
+    current: Boolean,
+    card: Boolean,
+) {
+    val colors = OndaraTheme.colors
+    val spacing = OndaraTheme.spacing
+    val now = LocalNowPlaying.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (card) Modifier.clip(OndaraTheme.shapes.medium).background(colors.surface) else Modifier)
+            .pressable(onLongClick = onMore, onClick = onClick)
+            .semantics { if (current) stateDescription = "Reproduciendo" }
+            .padding(start = if (card) spacing.md else spacing.screen, end = spacing.xs, top = spacing.sm, bottom = spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (trackNumber != null) {
+            Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterStart) {
+                if (current) PlayingBars(animate = now.isPlaying) else Text("$trackNumber", style = OndaraTheme.type.mono, color = colors.onMuted)
+            }
+        } else {
+            Box {
+                Artwork(song.thumbnailUrl, Modifier.size(52.dp), sizePx = 160, playing = current)
+                if (current) {
+                    Box(Modifier.matchParentSize().clip(OndaraTheme.shapes.small).background(colors.background.copy(alpha = 0.6f)), Alignment.Center) {
+                        PlayingBars(animate = now.isPlaying)
+                    }
+                }
+            }
+            Spacer(Modifier.width(spacing.md))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(song.title, style = OndaraTheme.type.headline, color = if (current) colors.accent else colors.onBackground, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (song.explicit) {
+                    Icon(OndaraIcons.Explicit, "Explícita", tint = colors.onMuted, size = 14.dp)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+            }
+        }
+        if (song.durationSec > 0) {
+            Text(formatDuration(song.durationSec), Modifier.padding(horizontal = spacing.sm), style = OndaraTheme.type.mono, color = colors.onMuted)
+        }
+        trailing?.invoke()
+        if (onMore != null) OndaraIconButton(OndaraIcons.More, "Más opciones de ${song.title}", onMore, tint = colors.onMuted, size = 20.dp)
     }
 }
 

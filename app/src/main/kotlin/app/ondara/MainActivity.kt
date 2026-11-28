@@ -2,50 +2,27 @@ package app.ondara
 
 import android.Manifest
 import android.content.Intent
-import androidx.activity.compose.BackHandler
-import androidx.activity.viewModels
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.TransformOrigin
-import app.ondara.core.designsystem.component.BottomFade
-import app.ondara.core.designsystem.component.GlassOverlaySheet
-import app.ondara.core.designsystem.component.GlassSurface
-import app.ondara.core.designsystem.component.LocalChromeState
-import app.ondara.core.designsystem.component.NavPillHeight
-import app.ondara.core.designsystem.component.NavPillMargin
-import app.ondara.core.designsystem.component.Text
-import app.ondara.core.designsystem.component.rememberChromeState
-import app.ondara.core.domain.AccountRepository
-import app.ondara.core.domain.SyncRepository
-import app.ondara.core.ui.LocalDitherArtwork
-import app.ondara.core.ui.LocalProfileBadge
-import app.ondara.core.ui.ProfileBadge
-import app.ondara.feature.account.AccountSheetContent
-import app.ondara.feature.lyrics.CurrentLyricLine
-import app.ondara.feature.lyrics.LyricsPreview
-import app.ondara.feature.player.LyricsSlots
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.launch
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -70,16 +48,27 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.ondara.core.designsystem.component.BottomFade
+import app.ondara.core.designsystem.component.GlassOverlaySheet
+import app.ondara.core.designsystem.component.GlassSurface
 import app.ondara.core.designsystem.component.LocalBottomInset
+import app.ondara.core.designsystem.component.LocalChromeState
 import app.ondara.core.designsystem.component.LocalHapticsEnabled
 import app.ondara.core.designsystem.component.LocalHazeState
+import app.ondara.core.designsystem.component.LocalSnackbar
 import app.ondara.core.designsystem.component.LocalStartInset
 import app.ondara.core.designsystem.component.LocalThemeTransition
 import app.ondara.core.designsystem.component.NavItem
+import app.ondara.core.designsystem.component.NavPillHeight
+import app.ondara.core.designsystem.component.NavPillMargin
 import app.ondara.core.designsystem.component.OndaraBackground
 import app.ondara.core.designsystem.component.OndaraNavigation
+import app.ondara.core.designsystem.component.OndaraSnackbarHost
+import app.ondara.core.designsystem.component.OndaraSnackbarState
 import app.ondara.core.designsystem.component.RailWidth
+import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.ThemeTransitionHost
+import app.ondara.core.designsystem.component.rememberChromeState
 import app.ondara.core.designsystem.component.rememberThemeTransitionState
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
@@ -88,27 +77,44 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ThemeSpec
 import app.ondara.core.designsystem.theme.ThemeStore
 import app.ondara.core.designsystem.theme.rememberReduceMotion
+import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.SwipeQueueLogic
+import app.ondara.core.domain.SyncRepository
+import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
+import app.ondara.core.ui.LocalDitherArtwork
 import app.ondara.core.ui.LocalNowPlaying
+import app.ondara.core.ui.LocalProfileBadge
+import app.ondara.core.ui.LocalSongSwipe
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.NowPlaying
+import app.ondara.core.ui.ProfileBadge
 import app.ondara.core.ui.rememberArtworkPalette
+import app.ondara.feature.account.AccountSheetContent
+import app.ondara.feature.lyrics.CurrentLyricLine
+import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
+import app.ondara.feature.player.LyricsSlots
 import app.ondara.feature.player.MiniPlayerHeight
 import app.ondara.feature.player.PlayerHost
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import javax.inject.Inject
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
-import javax.inject.Inject
+import kotlinx.coroutines.launch
 
 data class AppUiState(
     val theme: ThemeSpec,
@@ -161,6 +167,15 @@ class AppViewModel @Inject constructor(
 
     /** Se lee en la fase de dibujo (tema Neón); no provoca recomposiciones. */
     val amplitude: () -> Float = { player.amplitude.value }
+
+    /** Gesto "deslizar a la derecha": la canción suena justo después de la actual. */
+    fun queueNext(song: Song) = player.playNext(song)
+
+    /** Deshacer del snackbar: quita actual+1 solo si sigue siendo esa canción. */
+    fun undoQueueNext(songId: String) {
+        val state = player.state.value
+        SwipeQueueLogic.undoIndex(state.queue.map { it.id }, state.currentIndex, songId)?.let(player::removeQueueItem)
+    }
 
     fun finishOnboarding() {
         viewModelScope.launch { settings.update { it.copy(onboardingDone = true) } }
@@ -242,7 +257,16 @@ private fun OndaraRoot(viewModel: AppViewModel) {
                     }
                 }
             }
+            val snackbar = remember { OndaraSnackbarState() }
+            val swipe: (Song) -> Unit = remember(viewModel, snackbar) {
+                { song ->
+                    viewModel.queueNext(song)
+                    snackbar.show("Se reproducirá a continuación", "Deshacer") { viewModel.undoQueueNext(song.id) }
+                }
+            }
             CompositionLocalProvider(
+                LocalSnackbar provides snackbar,
+                LocalSongSwipe provides swipe,
                 LocalHapticsEnabled provides state.haptics,
                 LocalNowPlaying provides state.nowPlaying,
                 LocalAudioAmplitude provides viewModel.amplitude,
@@ -409,6 +433,10 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
             if (!fullscreen) GlassOverlaySheet(accountOpen, { accountOpen = false }, origin = TransformOrigin(0.92f, 0f)) {
                 AccountSheetContent(onNavigate = onNavigate, onDismiss = { accountOpen = false })
             }
+            OndaraSnackbarHost(
+                LocalSnackbar.current ?: remember { OndaraSnackbarState() },
+                Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + OndaraTheme.spacing.sm),
+            )
             notice?.let { text ->
                 GlassSurface(
                     Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(OndaraTheme.spacing.md),

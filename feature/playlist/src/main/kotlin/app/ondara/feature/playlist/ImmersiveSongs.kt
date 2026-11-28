@@ -16,10 +16,16 @@ import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.LocalNowPlaying
 import app.ondara.core.ui.PlayingBars
+import app.ondara.core.ui.SwipeToQueue
 
 /** Fila inmersiva que conserva el contraste de la página y el menú de canción. */
 @Composable
 internal fun ImmersiveSongRow(song: Song, number: Int, onPlay: () -> Unit, onMore: () -> Unit) {
+    SwipeToQueue(song) { ImmersiveSongRowContent(song, number, onPlay, onMore) }
+}
+
+@Composable
+private fun ImmersiveSongRowContent(song: Song, number: Int, onPlay: () -> Unit, onMore: () -> Unit) {
     val foreground = LocalContentColor.current
     val secondary = ImmersiveSecondaryColor()
     val now = LocalNowPlaying.current
