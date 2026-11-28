@@ -123,10 +123,11 @@ fun OndaraIconButton(
     container: Color = Color.Transparent,
     enabled: Boolean = true,
     haptic: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Box(
         modifier
-            .pressable(enabled = enabled, haptic = haptic, onClick = onClick)
+            .pressable(enabled = enabled, haptic = haptic, onLongClick = onLongClick, onClick = onClick)
             .size(maxOf(OndaraTheme.spacing.touch, size + 20.dp))
             .clip(CircleShape)
             .background(container)

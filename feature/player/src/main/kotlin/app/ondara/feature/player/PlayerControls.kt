@@ -18,6 +18,7 @@ import app.ondara.core.model.RepeatMode
 import app.ondara.core.model.Song
 import app.ondara.core.model.StreamInfo
 import app.ondara.core.ui.Nav
+import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.SongMenuSheet
 import java.text.NumberFormat
 import java.util.Locale
@@ -64,7 +65,7 @@ internal fun PlayerTransport(
 
 /** Acciones comunes sobre la canción real; O(1). */
 @Composable
-internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foreground: Color = OndaraTheme.colors.onBackground) {
+internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foreground: Color = OndaraTheme.colors.onBackground, onEffects: () -> Unit = {}) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         OndaraIconButton(OndaraIcons.Cast, "Dispositivos de audio", { openAudioOutput(context) }, tint = foreground)
@@ -77,7 +78,8 @@ internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foregrou
                 }, "Compartir canción"))
             }, tint = foreground)
         }
-        OndaraIconButton(OndaraIcons.Queue, "Cola", { onPanel("Cola") }, tint = foreground)
+        // Mantener presionado el botón de la cola abre el ecualizador (atajo de v5).
+        OndaraIconButton(OndaraIcons.Queue, "Cola · mantén presionado para el ecualizador", { onPanel("Cola") }, tint = foreground, onLongClick = onEffects)
     }
 }
 
@@ -88,6 +90,7 @@ internal fun PlayerSongMenu(song: Song, streamInfo: StreamInfo?, onDismiss: () -
         onArtist = { onNavigate(Nav.Artist(it)) },
         onAlbum = { onNavigate(Nav.Album(it)) },
         streamDetails = streamInfo?.label(),
+        extra = { MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) }) },
     )
 }
 

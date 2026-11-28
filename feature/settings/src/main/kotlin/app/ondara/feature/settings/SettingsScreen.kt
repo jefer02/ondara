@@ -4,20 +4,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -89,7 +85,6 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
     }
-    LaunchedEffect(settings.equalizer.enabled) { if (settings.equalizer.enabled) viewModel.onEvent(SettingsEvent.LoadBands) }
 
     ScreenScaffold("Ajustes", modifier, onBack = { onNavigate(Nav.Back) }) {
         state.busy?.let { busy ->
@@ -156,26 +151,10 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Ondara Flow", subtitle = "Radio infinita cuando se acaba la cola",
                 icon = OndaraIcons.Radio) { OndaraSwitch(settings.ondaraFlow, { v -> update { it.copy(ondaraFlow = v) } }) } }
 
-        section("Ecualizador")
-        item(key = "setting-9", contentType = "setting") {
-            SettingRow("Ecualizador", subtitle = "Ajusta cada banda de frecuencia",
-                icon = OndaraIcons.Equalizer) { OndaraSwitch(settings.equalizer.enabled, { v -> update { it.copy(equalizer = it.equalizer.copy(enabled = v)) } }) } }
-        if (settings.equalizer.enabled) {
-            if (state.bands.isEmpty()) {
-                item(key = "setting-10", contentType = "setting") { Label("Empieza a reproducir algo para ver las bandas del dispositivo.", Modifier.padding(horizontal = OndaraTheme.spacing.screen), maxLines = 2) }
-            }
-            items(state.bands.size, key = { "band$it" }, contentType = { "band" }) { i ->
-                val band = state.bands[i]
-                val level = settings.equalizer.bandLevelsMb.getOrElse(i) { 0 }
-                Row(Modifier.padding(horizontal = OndaraTheme.spacing.screen), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (band.centerHz >= 1000) "${band.centerHz / 1000} kHz" else "${band.centerHz} Hz", Modifier.width(64.dp), style = OndaraTheme.type.mono)
-                    OndaraValueSlider(
-                        level.toFloat(), { viewModel.onEvent(SettingsEvent.SetBand(i, it.toInt())) }, band.minMb.toFloat()..band.maxMb.toFloat(),
-                        Modifier.weight(1f), description = "Banda de ${band.centerHz} hercios",
-                    )
-                    Text("%+d dB".format(level / 100), Modifier.width(56.dp).padding(start = 8.dp), style = OndaraTheme.type.mono, color = OndaraTheme.colors.onMuted)
-                }
-            }
+        item(key = "audio-effects", contentType = "setting") {
+            SettingRow("Ecualizador y efectos", subtitle = "Curva por salida de audio, AutoEQ, espacialidad y efectos",
+                icon = OndaraIcons.Equalizer,
+                onClick = { onNavigate(Nav.AudioEffects) })
         }
 
         section("Descargas")

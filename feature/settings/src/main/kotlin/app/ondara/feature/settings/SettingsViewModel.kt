@@ -4,11 +4,9 @@ import androidx.lifecycle.viewModelScope
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.ImportRepository
-import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.AccountsState
 import app.ondara.core.model.AudioQuality
-import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.UserSettings
 import app.ondara.core.ui.MviViewModel
 import app.ondara.core.ui.Nav
@@ -19,7 +17,6 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
-    val bands: List<EqualizerBand> = emptyList(),
     val accounts: AccountsState = AccountsState(),
     /** Texto de progreso de una operación larga (importación, backup) o null. */
     val busy: String? = null,
@@ -27,8 +24,6 @@ data class SettingsUiState(
 
 sealed interface SettingsEvent {
     data class Update(val transform: (UserSettings) -> UserSettings) : SettingsEvent
-    data class SetBand(val index: Int, val levelMb: Int) : SettingsEvent
-    data object LoadBands : SettingsEvent
     data class ImportYouTube(val url: String) : SettingsEvent
     data class ImportCsv(val name: String, val csv: String) : SettingsEvent
     data class ExportBackup(val password: String) : SettingsEvent
@@ -44,7 +39,6 @@ sealed interface SettingsEffect {
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
-    private val player: PlayerController,
     private val imports: ImportRepository,
     private val backup: BackupRepository,
     private val accounts: AccountRepository,
@@ -57,8 +51,6 @@ class SettingsViewModel @Inject constructor(
     override fun onEvent(event: SettingsEvent) {
         when (event) {
             is SettingsEvent.Update -> viewModelScope.launch { repository.update(event.transform) }
-            SettingsEvent.LoadBands -> setState { copy(bands = player.equalizerBands()) }
-            is SettingsEvent.SetBand -> setBand(event.index, event.levelMb)
             is SettingsEvent.ImportYouTube -> task("Importando playlist…") {
                 val result = imports.importYouTubePlaylist(event.url)
                 emit(SettingsEffect.Message("Importadas ${result.matched} canciones"))
@@ -73,17 +65,6 @@ class SettingsViewModel @Inject constructor(
             is SettingsEvent.ImportBackup -> task("Restaurando backup…") {
                 backup.import(event.bytes, event.password.ifEmpty { null })
                 emit(SettingsEffect.Message("Backup restaurado"))
-            }
-        }
-    }
-
-    private fun setBand(index: Int, levelMb: Int) {
-        val count = state.value.bands.size
-        viewModelScope.launch {
-            repository.update { s ->
-                val levels = MutableList(count) { i -> s.equalizer.bandLevelsMb.getOrElse(i) { 0 } }
-                if (index in levels.indices) levels[index] = levelMb
-                s.copy(equalizer = s.equalizer.copy(bandLevelsMb = levels))
             }
         }
     }

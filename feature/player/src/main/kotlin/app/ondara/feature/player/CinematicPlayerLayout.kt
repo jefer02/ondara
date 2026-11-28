@@ -105,7 +105,7 @@ internal fun CinematicPlayerLayout(
                 }
                 if (!compact) {
                     PlayerScrollHint(Color.White)
-                    PlayerBottomActions(song, { panel = it }, Color.White)
+                    PlayerBottomActions(song, { panel = it }, Color.White) { onNavigate(Nav.AudioEffects) }
                     Spacer(Modifier.height(spacing.lg))
                 }
             }

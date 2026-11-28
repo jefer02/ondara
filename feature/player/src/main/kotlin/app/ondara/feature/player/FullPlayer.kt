@@ -165,7 +165,7 @@ internal fun FullPlayer(
                     PlayerTransport(player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
                 }
                 PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, { panel ->
+                PlayerBottomActions(song, onEffects = { onNavigate(Nav.AudioEffects) }, onPanel = { panel ->
                     when (panel) {
                         "Cola" -> showQueue = true
                         "Temporizador" -> showTimer = true

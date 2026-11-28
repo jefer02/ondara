@@ -64,6 +64,7 @@ sealed interface Nav {
     data object Downloads : Nav
     data object About : Nav
     data object PlayerSettings : Nav
+    data object AudioEffects : Nav
 
     /** Lista de una categoría de la Biblioteca. */
     data class LibraryCategory(val category: String) : Nav

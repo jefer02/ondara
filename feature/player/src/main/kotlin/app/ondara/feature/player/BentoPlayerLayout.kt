@@ -75,7 +75,7 @@ internal fun BentoPlayerLayout(
                     }
                 }
                 PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, { panel = it })
+                PlayerBottomActions(song, { panel = it }) { onNavigate(Nav.AudioEffects) }
             }
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
