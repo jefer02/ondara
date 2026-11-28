@@ -2,6 +2,7 @@ package app.ondara.source.resolver
 
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.ResolvedStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class StreamResolverTest {
     private var clock = 1_000_000L
 
@@ -30,6 +32,61 @@ class StreamResolverTest {
         }
     }
 
+    private inner class Timed(override val name: String, val waitMs: Long) : StreamStrategy {
+        var cancelled = false
+        override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> {
+            try {
+                delay(waitMs)
+                return Result.success(stream(videoId, name))
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            }
+        }
+    }
+
+    @Test
+    fun `dentro de la ventana gana la mayor prioridad y se cancela el respaldo`() = runTest {
+        val slow = Timed("respaldo", 3_000)
+        val resolver = StreamResolver(listOf(Timed("preferida", 700), Timed("rápida", 100), slow), cache(),
+            clockMs = { testScheduler.currentTime })
+        assertEquals("preferida", resolver.resolve("v", AudioQuality.HIGH).source)
+        assertEquals(700L, testScheduler.currentTime)
+        assertTrue(slow.cancelled)
+    }
+
+    @Test
+    fun `al cerrarse la ventana devuelve el mejor resultado disponible`() = runTest {
+        val slow = Timed("preferida", 900)
+        val resolver = StreamResolver(listOf(slow, Timed("media", 500), Timed("rápida", 30)), cache(),
+            graceMs = 600, clockMs = { testScheduler.currentTime })
+        assertEquals("media", resolver.resolve("v", AudioQuality.HIGH).source)
+        assertEquals(600L, testScheduler.currentTime)
+        assertTrue(slow.cancelled)
+    }
+
+    @Test
+    fun `si la ventana queda vacia gana el primer exito posterior`() = runTest {
+        val slow = Timed("preferida", 950)
+        val resolver = StreamResolver(listOf(slow, Timed("segunda", 850)), cache(),
+            clockMs = { testScheduler.currentTime })
+        assertEquals("segunda", resolver.resolve("v", AudioQuality.HIGH).source)
+        assertEquals(850L, testScheduler.currentTime)
+        assertTrue(slow.cancelled)
+    }
+
+    @Test
+    fun `los timeouts individuales se agregan sin cancelar al consumidor`() = runTest {
+        val slow = Timed("lenta", 2_000)
+        val resolver = StreamResolver(listOf(slow, Fake("fallida", true)), cache(), timeoutMs = 100,
+            clockMs = { testScheduler.currentTime })
+        val error = assertThrows<StreamUnavailableException> { resolver.resolve("v", AudioQuality.HIGH) }
+        assertEquals(100L, testScheduler.currentTime)
+        assertEquals(2, error.errors.size)
+        assertTrue(error.errors.any { it is java.util.concurrent.TimeoutException })
+        assertTrue(slow.cancelled)
+    }
+
     private fun cache() = ResolvedStreamCache(capacity = 2, safetyMarginMs = 60_000) { clock }
 
     @Test
@@ -42,7 +99,7 @@ class StreamResolverTest {
         assertEquals("b", resolver.resolve("v1", AudioQuality.HIGH).source)
         assertEquals(1, a.calls)
         assertEquals(1, b.calls)
-        assertEquals(0, c.calls)
+        assertEquals(1, c.calls)
     }
 
     @Test
@@ -85,6 +142,16 @@ class StreamResolverTest {
         assertEquals("b", second.source)
         assertEquals("b", resolver.cached("v1", AudioQuality.HIGH)?.source)
         assertEquals(1, a.calls)
+    }
+
+    @Test
+    fun `el reintento no reutiliza la unica estrategia si ya fallo`() = runTest {
+        val only = Fake("única")
+        val resolver = StreamResolver(listOf(only), cache())
+        val failed = resolver.resolve("v", AudioQuality.HIGH)
+        assertThrows<StreamUnavailableException> { resolver.resolveAfterFailure("v", AudioQuality.HIGH, failed) }
+        assertEquals(1, only.calls)
+        assertNull(resolver.cached("v", AudioQuality.HIGH))
     }
 
     @Test

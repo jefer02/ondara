@@ -136,3 +136,19 @@ class Converters {
     @TypeConverter
     fun jsonToArtists(value: String): List<ArtistRef> = runCatching { Json.decodeFromString<List<ArtistRef>>(value) }.getOrDefault(emptyList())
 }
+
+/** Una URL nula representa un negativo; expiresAtMs también limita estos registros. */
+@Entity(tableName = "canvas_cache")
+data class CanvasCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val expiresAtMs: Long,
+    val songId: String?,
+    val url: String?,
+    val source: String?,
+    val artist: String?,
+    val urlExpiresAtMs: Long?,
+    val clipStartMs: Long?,
+    val clipEndMs: Long?,
+    val width: Int?,
+    val height: Int?,
+)

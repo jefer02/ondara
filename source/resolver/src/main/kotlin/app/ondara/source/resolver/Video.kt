@@ -80,6 +80,8 @@ class ResolvedVideoCache(
         return hit
     }
 
+    internal fun usable(video: ResolvedVideo) = !video.isExpired(now())
+
     @Synchronized
     fun put(key: String, video: ResolvedVideo) {
         map[key] = video

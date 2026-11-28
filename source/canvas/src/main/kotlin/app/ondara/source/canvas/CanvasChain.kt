@@ -1,21 +1,21 @@
 // Adaptado de Echo Music (https://github.com/EchoMusicApp/Echo-Music), GPL-3.0.
 package app.ondara.source.canvas
 
+import app.ondara.core.domain.KeyedMutex
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.Canvas
-import app.ondara.core.model.CanvasState
 import app.ondara.core.model.CanvasSource
+import app.ondara.core.model.CanvasState
 import app.ondara.core.model.Lyrics
 import app.ondara.core.model.Song
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import java.io.File
 import java.text.Normalizer
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 
 /** Resultado con identidad comprobable y caducidad de la URL. */
 @Serializable
@@ -23,6 +23,7 @@ data class CanvasResult(val canvas: Canvas, val artist: String, val expiresAtMs:
 
 fun interface CanvasProvider {
     suspend fun resolve(song: Song): CanvasResult?
+    val timeoutMs: Long get() = 1_200
 }
 
 /** Normaliza acentos, puntuación y espacios. O(c) en caracteres. */
@@ -46,23 +47,24 @@ suspend fun <T> canvasAttempt(block: suspend () -> T): T? = try {
     null
 }
 
-/**
- * Cadena ordenada y LRU de 64 entradas. O(p) proveedores por fallo, O(1) por acierto en memoria.
- * La persistencia opcional escribe O(64) entradas; la exclusión mutua comparte cargas y precargas.
- * Los negativos duran cinco minutos; las URLs conservan la caducidad del proveedor menos un minuto.
- */
+data class CanvasEntry(val result: CanvasResult?, val expiresAtMs: Long)
+
+interface CanvasStore {
+    suspend fun get(key: String): CanvasEntry?
+    suspend fun put(key: String, entry: CanvasEntry)
+    suspend fun remove(key: String)
+}
+
+/** O(p) por fallo, O(1) por acierto tras normalizar la clave. La red solo bloquea su propia clave. */
 class CanvasChain(
     private val providers: List<CanvasProvider>,
-    private val file: File? = null,
+    private val store: CanvasStore? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    @Serializable
-    private data class Entry(val result: CanvasResult?, val expires: Long)
-    private val mutex = Mutex()
-    private val cache = object : LinkedHashMap<String, Entry>(64, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 64
+    private val locks = KeyedMutex()
+    private val cache = object : LinkedHashMap<String, CanvasEntry>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CanvasEntry>?) = size > 64
     }
-    private var loaded = false
 
     /** Emisión de estado; O(p) al resolver y O(1) con caché. */
     fun observeCanvas(song: Song, youtubeAllowed: Boolean = true) = flow<CanvasState> {
@@ -71,39 +73,82 @@ class CanvasChain(
         emit(result?.let { CanvasState.Ready(it.canvas) } ?: CanvasState.None(song.id))
     }
 
-    suspend fun resolve(song: Song, youtubeAllowed: Boolean = true): CanvasResult? = mutex.withLock {
-        if (!loaded) {
-            loaded = true
-            canvasAttempt { file?.takeIf { it.exists() }?.readText()?.let { Json.decodeFromString<Map<String, Entry>>(it) } }
-                ?.entries?.toList()?.takeLast(64)?.forEach { cache[it.key] = it.value }
-        }
-        // Separar políticas impide que un negativo móvil suprima el respaldo al recuperar Wi-Fi.
-        val key = "${song.id}|$youtubeAllowed"
-        cache[key]?.takeIf { it.expires > now() }?.let { return@withLock it.result }
-        var result: CanvasResult? = null
-        for (provider in providers) {
-            val candidate = canvasAttempt { provider.resolve(song) } ?: continue
-            if (!youtubeAllowed && candidate.canvas.source == CanvasSource.YOUTUBE_CLIP) continue
-            if (!canvasArtistMatches(song, candidate.artist) || candidate.expiresAtMs <= now() + 60_000) continue
-            result = candidate
-            break
-        }
-        cache[key] = Entry(result, result?.expiresAtMs?.minus(60_000) ?: (now() + 300_000))
-        canvasAttempt {
-            file?.let {
-                it.parentFile?.mkdirs()
-                val temporary = File(it.parentFile, "${it.name}.tmp")
-                temporary.writeText(Json.encodeToString(cache.toMap()))
-                check(temporary.renameTo(it))
-            }
-        }
-        result
+    private fun key(song: Song, youtubeAllowed: Boolean): String {
+        // Un negativo con YouTube desactivado nunca debe ocultar el respaldo al recuperar Wi-Fi.
+        val artist = normalizeCanvasText(song.artistLine)
+        val title = normalizeCanvasText(song.title)
+        val identity = if (artist.isEmpty() || title.isEmpty()) "id/${song.id}" else "$artist/$title"
+        return "$identity/$youtubeAllowed"
     }
 
-    /** Olvida lo resuelto para [songId] (p. ej. tras un 403 de una URL caducada). O(64). */
-    suspend fun invalidate(songId: String) = mutex.withLock {
-        cache.keys.removeAll { it.startsWith("$songId|") }
-        Unit
+    suspend fun resolve(song: Song, youtubeAllowed: Boolean = true): CanvasResult? {
+        val key = key(song, youtubeAllowed)
+        return locks.withKey(key) {
+            val hit = synchronized(cache) { cache[key] } ?: canvasAttempt { store?.get(key) }
+            if (hit != null && hit.expiresAtMs > now()) {
+                synchronized(cache) { cache[key] = hit }
+                return@withKey hit.result?.let { it.copy(canvas = it.canvas.copy(songId = song.id)) }
+            }
+            val entry = fetch(song, youtubeAllowed) ?: return@withKey null
+            canvasAttempt { store?.put(key, entry) }
+            synchronized(cache) { cache[key] = entry }
+            entry.result
+        }
+    }
+
+    /** O(p) tareas simultáneas. Un timeout no demuestra la ausencia de canvas durante 24 h. */
+    private suspend fun fetch(song: Song, youtubeAllowed: Boolean): CanvasEntry? = coroutineScope {
+        val event = PerfLog.event(song.id)
+        val jobs = providers.map { provider -> async { attempt(provider, song, event) } }
+        try {
+            var complete = true
+            for (job in jobs) {
+                val response = job.await()
+                if (response == null) complete = false
+                val candidate = response?.result ?: continue
+                if (!youtubeAllowed && candidate.canvas.source == CanvasSource.YOUTUBE_CLIP) continue
+                if (canvasArtistMatches(song, candidate.artist) && candidate.expiresAtMs > now() + 60_000) {
+                    return@coroutineScope CanvasEntry(candidate, candidate.expiresAtMs - 60_000)
+                }
+            }
+            if (complete) CanvasEntry(null, now() + 86_400_000) else null
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    private data class Response(val result: CanvasResult?)
+
+    private suspend fun attempt(provider: CanvasProvider, song: Song, event: PerfLog.Event?): Response? {
+        val start = PerfLog.now()
+        var status = "cancelado"
+        try {
+            val response = withTimeoutOrNull(provider.timeoutMs) { Response(provider.resolve(song)) }
+            status = when {
+                response == null -> "timeout"
+                response.result == null -> "vacio"
+                else -> "ok"
+            }
+            return response
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            status = "fallo"
+            return null
+        } finally {
+            PerfLog.record(song.id, "canvas/${provider.javaClass.simpleName}/$status", event, PerfLog.now() - start)
+        }
+    }
+
+    /** Invalida ambas políticas en memoria y en el almacén tras un error de vídeo. O(1). */
+    suspend fun invalidate(song: Song) {
+        for (allowed in listOf(false, true)) {
+            val key = key(song, allowed)
+            locks.withKey(key) {
+                synchronized(cache) { cache.remove(key) }
+                canvasAttempt { store?.remove(key) }
+            }
+        }
     }
 }
 

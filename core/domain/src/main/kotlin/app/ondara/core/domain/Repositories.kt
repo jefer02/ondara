@@ -4,26 +4,26 @@ import androidx.paging.PagingData
 import app.ondara.core.model.AccountsState
 import app.ondara.core.model.AlbumPage
 import app.ondara.core.model.Artist
-import app.ondara.core.model.ListeningStats
-import app.ondara.core.model.MoodCategory
-import app.ondara.core.model.PersonalHome
-import app.ondara.core.model.SavedItem
-import app.ondara.core.model.SpotifyAccount
-import app.ondara.core.model.SyncProgress
-import app.ondara.core.model.UnmatchedTrack
-import app.ondara.core.model.YouTubeAccount
 import app.ondara.core.model.ArtistPage
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.HomeFeed
 import app.ondara.core.model.HomeShelf
+import app.ondara.core.model.ListeningStats
 import app.ondara.core.model.Lyrics
+import app.ondara.core.model.MoodCategory
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PersonalHome
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistPage
+import app.ondara.core.model.SavedItem
 import app.ondara.core.model.SearchFilter
 import app.ondara.core.model.Song
+import app.ondara.core.model.SpotifyAccount
+import app.ondara.core.model.SyncProgress
+import app.ondara.core.model.UnmatchedTrack
 import app.ondara.core.model.UserSettings
+import app.ondara.core.model.YouTubeAccount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -174,6 +174,9 @@ interface SyncRepository {
 }
 
 interface LyricsRepository {
+    /** Lectura local para consumidores que no deben activar los proveedores de letras. */
+    suspend fun cachedLyrics(songId: String): Lyrics? = null
+
     /** Devuelve la letra en caché o lanza la carrera de proveedores. `null` si nadie la tiene. */
     suspend fun lyrics(song: Song, forceRefresh: Boolean = false): Lyrics?
 }

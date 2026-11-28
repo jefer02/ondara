@@ -7,10 +7,10 @@ import app.ondara.core.database.LibraryDao
 import app.ondara.core.database.LyricsEntity
 import app.ondara.core.database.PinEntity
 import app.ondara.core.database.PlaylistEntity
-import app.ondara.core.database.RecentItemEntity
-import app.ondara.core.database.SavedItemEntity
 import app.ondara.core.database.PlaylistSongEntity
 import app.ondara.core.database.PlaylistWithCount
+import app.ondara.core.database.RecentItemEntity
+import app.ondara.core.database.SavedItemEntity
 import app.ondara.core.database.SearchHistoryEntity
 import app.ondara.core.database.toEntity
 import app.ondara.core.domain.LibraryRepository
@@ -23,14 +23,14 @@ import app.ondara.core.model.PlaylistSource
 import app.ondara.core.model.SavedItem
 import app.ondara.core.model.Song
 import app.ondara.source.lyrics.LyricsAggregator
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import java.util.UUID
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, private val likes: LikePusher) : LibraryRepository {
@@ -169,13 +169,13 @@ class LyricsRepositoryImpl @Inject constructor(
 ) : LyricsRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
+    override suspend fun cachedLyrics(songId: String): Lyrics? = cache.lyrics(songId)?.let { row ->
+        runCatching { json.decodeFromString(Lyrics.serializer(), row.json) }.getOrNull()
+    }
+
     override suspend fun lyrics(song: Song, forceRefresh: Boolean): Lyrics? = withContext(Dispatchers.IO) {
         if (song.isLocal) return@withContext null
-        if (!forceRefresh) {
-            cache.lyrics(song.id)?.let { row ->
-                runCatching { json.decodeFromString(Lyrics.serializer(), row.json) }.getOrNull()?.let { return@withContext it }
-            }
-        }
+        if (!forceRefresh) cachedLyrics(song.id)?.let { return@withContext it }
         val query = LyricsQuery(song.id, song.title, song.artists.firstOrNull()?.name.orEmpty(), song.album?.title, song.durationSec)
         val original = aggregator.find(query)?.lyrics ?: return@withContext null
         val prefs = settings.value

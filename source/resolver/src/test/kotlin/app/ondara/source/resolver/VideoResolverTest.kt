@@ -186,7 +186,7 @@ class VideoResolverTest {
         assertEquals("b", resolver.cachedVideo("v1")?.source)
         assertEquals(1, a.calls)
         assertEquals(1, b.calls)
-        assertEquals(0, c.calls)
+        assertEquals(1, c.calls)
     }
 
     @Test
