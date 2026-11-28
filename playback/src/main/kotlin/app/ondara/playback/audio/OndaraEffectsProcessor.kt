@@ -41,8 +41,9 @@ class EffectsHub @Inject constructor() {
 /**
  * Procesador de Media3 que aplica la cadena de Ondara ([EffectsEngine]) en **float de 32 bits**.
  *
- * Acepta PCM de 16 bits y float, de 1 a 8 canales; la salida es siempre float (margen para el EQ antes del
- * limitador, sin saturar). La espacialidad solo se aplica en estéreo.
+ * Acepta PCM de 16 bits y float, de 1 a 8 canales, y entrega la misma codificación que recibe: el cálculo
+ * va en float (el limitador deja |y| < 1) y, en 16 bits, se cuantiza con *dither* TPDF. Otros formatos pasan
+ * sin efectos. La espacialidad solo se aplica en estéreo.
  *
  * **Activo/inactivo**: Media3 solo decide la cadena al configurar un formato. Por eso el procesador se
  * activa si el interruptor general está encendido en ese momento ([EffectsHub.wantsProcessor]); con él
@@ -57,16 +58,19 @@ class EffectsHub @Inject constructor() {
 class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor() {
     private val engine = EffectsEngine().also(hub::register)
     private var scratch = FloatArray(0)
+    private val dither = Pcm16.Dither()
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val encoding = inputAudioFormat.encoding
-        if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
-        }
-        if (!hub.wantsProcessor || inputAudioFormat.channelCount !in 1..MAX_CHANNELS) return AudioProcessor.AudioFormat.NOT_SET
+        // Nunca se lanza UnhandledAudioFormatException: un formato que no se sabe tratar (24/32 bits enteros,
+        // más de 8 canales) simplemente pasa sin efectos. Lanzar aquí rompe la reproducción de toda la cola.
+        val supported = encoding == C.ENCODING_PCM_16BIT || encoding == C.ENCODING_PCM_FLOAT
+        if (!supported || !hub.wantsProcessor || inputAudioFormat.channelCount !in 1..MAX_CHANNELS) return AudioProcessor.AudioFormat.NOT_SET
         engine.setConfig(hub.config)
         engine.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
-        return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, C.ENCODING_PCM_FLOAT)
+        // La salida conserva la codificación de entrada: los procesadores que Media3 pone después
+        // (saltar silencios, velocidad) solo aceptan PCM de 16 bits. El cálculo interno sigue en float.
+        return inputAudioFormat
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -83,8 +87,12 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
             for (i in 0 until samples) scratch[i] = ordered.getFloat()
         }
         engine.process(scratch, samples / channels)
-        val output = replaceOutputBuffer(samples * 4)
-        for (i in 0 until samples) output.putFloat(scratch[i])
+        val output = replaceOutputBuffer(samples * bytesPerSample)
+        if (sixteen) {
+            for (i in 0 until samples) output.putShort(Pcm16.quantize(scratch[i], dither))
+        } else {
+            for (i in 0 until samples) output.putFloat(scratch[i])
+        }
         output.flip()
     }
 
@@ -98,5 +106,26 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
 
     private companion object {
         const val MAX_CHANNELS = 8
+    }
+}
+
+/** Cuantización float → PCM de 16 bits con dither TPDF (±1 LSB). O(1) por muestra, sin asignaciones. */
+internal object Pcm16 {
+    /** Generador xorshift32: barato, sin sincronización (cada procesador tiene el suyo). */
+    class Dither(private var state: Int = 0x2545F491) {
+        fun next(): Float {
+            state = state xor (state shl 13)
+            state = state xor (state ushr 17)
+            state = state xor (state shl 5)
+            return (state ushr 8) / 16_777_216f
+        }
+
+        /** Ruido triangular en [−1, 1) LSB. */
+        fun tpdf(): Float = next() - next()
+    }
+
+    fun quantize(sample: Float, dither: Dither?): Short {
+        val scaled = sample * 32_767f + (dither?.tpdf() ?: 0f)
+        return Math.round(scaled).coerceIn(-32_768, 32_767).toShort()
     }
 }

@@ -81,6 +81,9 @@ class PlayerControllerImpl @Inject constructor(
 
     private val songs = HashMap<String, Song>()
     private val retried = HashSet<String>()
+
+    /** Fallos seguidos sin que ninguna canción llegue a sonar; corta el bucle de saltos. */
+    private var consecutiveFailures = 0
     private var originalOrder: List<String>? = null
     private var sleepJob: Job? = null
     private var flowJob: Job? = null
@@ -318,6 +321,7 @@ class PlayerControllerImpl @Inject constructor(
             player.currentMediaItem?.mediaId?.let { id ->
                 PerfLog.event(id)?.once("STATE_READY")
                 retried.remove(id)
+                consecutiveFailures = 0
                 updateNormalization(id)
             }
         }
@@ -349,13 +353,19 @@ class PlayerControllerImpl @Inject constructor(
                 }
             }
         } else {
-            fail(error.cause?.message ?: error.message)
+            fail(error.cause?.message ?: error.message, skip = !PlaybackErrors.isPipelineError(error.errorCode))
         }
     }
 
-    private fun fail(message: String?) {
+    /**
+     * Muestra el error y, si es propio de la canción, salta a la siguiente. Un fallo del sistema de audio o
+     * del decodificador se repetiría con cualquier canción, así que no se salta; tampoco tras
+     * [PlaybackErrors.MAX_CONSECUTIVE] fallos seguidos (evita recorrer toda la cola sin sonar nada).
+     */
+    private fun fail(message: String?, skip: Boolean = true) {
+        consecutiveFailures++
         _state.update { it.copy(error = message ?: "No se pudo reproducir", isBuffering = false) }
-        if (player.hasNextMediaItem()) {
+        if (PlaybackErrors.shouldSkip(skip, consecutiveFailures) && player.hasNextMediaItem()) {
             player.seekToNextMediaItem()
             player.prepare()
             player.play()

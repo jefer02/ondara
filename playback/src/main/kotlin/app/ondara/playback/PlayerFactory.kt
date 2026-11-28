@@ -235,9 +235,10 @@ class PlayerFactory @Inject constructor(
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
-                    // El medidor ve el audio decodificado; los efectos van después y salen en float.
+                    // El medidor ve el audio decodificado; los efectos van después y conservan la codificación
+                    // (forzar float rompía «saltar silencios», que solo acepta 16 bits).
                     .setAudioProcessors(arrayOf(TeeAudioProcessor(meter), OndaraEffectsProcessor(effects)))
-                    .setEnableFloatOutput(enableFloatOutput || effects.wantsProcessor)
+                    .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
         }
