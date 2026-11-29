@@ -116,7 +116,7 @@ internal fun CinematicPlayerLayout(
                     OndaraIconButton(if (added) OndaraIcons.Check else OndaraIcons.Add,
                         "Agregar a playlist", { panel = "Playlist" }, tint = Color.White)
                 }
-                Progress(state.player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, light = true)
+                Progress(state.player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, light = true, quality = state.streamInfo)
                 with(sharedScope) {
                     PlayerTransport(state.player, onEvent,
                         Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope), Color.White, light = true)

@@ -58,13 +58,16 @@ import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.OndaraIconButton
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSlider
+import app.ondara.core.designsystem.component.QualityPill
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.grain
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PlayerLayout
+import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.PlayerState
+import app.ondara.core.model.badgeFor
 import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.MenuAction
@@ -162,7 +165,7 @@ internal fun FullPlayer(
                     )
                 }
 
-                Progress(player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(horizontal = spacing.xxl))
+                Progress(player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(horizontal = spacing.xxl), quality = state.streamInfo)
 
                 with(sharedScope) {
                     PlayerTransport(player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
@@ -333,22 +336,32 @@ private fun MinimalArtwork(song: Song, positionFlow: Flow<Long>, player: PlayerS
 internal fun Progress(
     player: PlayerState, positionFlow: Flow<Long>, onSeek: (Float) -> Unit, modifier: Modifier = Modifier,
     light: Boolean = false, foreground: Color = OndaraTheme.colors.onMuted,
+    quality: AudioQualityInfo? = null,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle(0L)
     var scrub by remember { mutableStateOf<Float?>(null) }
+    var showInfo by remember { mutableStateOf(false) }
+    val badge = remember(quality) { badgeFor(quality) }
     val duration = player.durationMs
     val fraction = if (duration > 0) position.toFloat() / duration else 0f
     Column(modifier.fillMaxWidth()) {
         OndaraSlider(fraction, onSeek, activeColor = if (light) Color.White else foreground,
             trackColor = if (light) Color.White.copy(alpha = .3f) else foreground.copy(alpha = .18f), onScrub = { scrub = it },
             description = "Posición de reproducción")
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatPosition(scrub?.let { (it * duration).toLong() } ?: position),
                 style = OndaraTheme.type.mono, color = if (light) Color.White else foreground)
             Spacer(Modifier.weight(1f))
-            if (player.isBuffering) Label("Cargando…", color = OndaraTheme.colors.accent) else player.error?.let { Label(it, color = OndaraTheme.colors.error) }
+            when {
+                player.isBuffering -> Label("Cargando…", color = OndaraTheme.colors.accent)
+                player.error != null -> Label(player.error.orEmpty(), color = OndaraTheme.colors.error)
+                // REF 9‑C: insignia propia centrada entre los tiempos; solo para fuentes sin pérdida.
+                badge != null -> QualityPill(badge.label, { showInfo = true }, color = if (light) Color.White else foreground)
+            }
             Spacer(Modifier.weight(1f))
             Text(formatPosition(duration), style = OndaraTheme.type.mono, color = if (light) Color.White else foreground)
         }
     }
+    val song = player.current
+    if (showInfo && song != null) AudioInfoSheet(song, quality) { showInfo = false }
 }

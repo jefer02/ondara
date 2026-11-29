@@ -231,3 +231,18 @@ shimmer, el stagger y el blur de las líneas de letra. El layout Cine usa la por
 - `LazyColumn` siempre con `key` y `contentType`.
 - Miniaturas pedidas al tamaño justo (`String.thumbnail(px)`).
 - Presupuesto: 60 fps mínimo en gama media; se mide con `:benchmark` (`ScrollBenchmark`, `StartupBenchmark`).
+
+## Insignia de calidad (v6, REF 9‑C)
+
+- **Diseño propio**: píldora con borde de 1 dp al 85 % del color del texto, esquinas al 50 %, texto `type.mono`
+  ("Hi-Res 24/96", "Lossless 16/44,1", "Hi-Res DSD64"). No usa el logotipo "Hi-Res AUDIO" de la Japan Audio
+  Society (marca registrada con licencia) ni su dorado/negro: hereda el color de los tiempos de cada layout.
+- **Ubicación**: debajo de la barra de progreso, centrada entre el tiempo transcurrido y el total (componente
+  `Progress`, compartido por los layouts completo, portada, inmersivo, vinilo, mínimo, Cine y el bento de Tinta).
+  "Cargando…" y los errores tienen prioridad sobre la insignia en ese hueco.
+- **Reglas** (`badgeFor`, O(1)): Hi-Res = códec sin pérdida con ≥ 24 bits o > 48 kHz (DSD siempre); Lossless =
+  sin pérdida de calidad CD; los códecs con pérdida (MP3, AAC, Opus, Vorbis — todo YouTube Music) nunca la llevan.
+  La insignia describe la **fuente**; no promete salida bit a bit.
+- **Interacción**: tocarla abre "Información de audio" (`OndaraSheet`): fuente, proveedor, códec, bits, frecuencia,
+  bitrate, canales, salida, DAC USB, bit-perfect y re-muestreo, con una nota de que la insignia no garantiza la ruta.
+- Mide ~22 dp para no mover los tiempos; la prueba de toque se amplía a 48 dp (`minimumTouchTargetSize`).
