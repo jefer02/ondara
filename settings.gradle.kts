@@ -20,7 +20,7 @@ rootProject.name = "Ondara"
 include(":app")
 include(
     ":core:model", ":core:domain", ":core:data", ":core:database", ":core:datastore",
-    ":core:network", ":core:designsystem", ":core:ui",
+    ":core:network", ":core:designsystem", ":core:ui", ":core:usbaudio",
 )
 include(":source:innertube", ":source:resolver", ":source:lyrics", ":source:canvas", ":source:spotify", ":source:servers")
 include(":playback")
