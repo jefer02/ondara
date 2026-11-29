@@ -267,7 +267,7 @@ private val SEARCH_TAB = NavItem(OndaraIcons.Search, "Buscar")
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
-    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ProfileRoute::class, AboutRoute::class,
+    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, ProfileRoute::class, AboutRoute::class,
 )
 
 @Composable
@@ -518,5 +518,6 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.About -> AboutRoute
     Nav.PlayerSettings -> PlayerSettingsRoute
     Nav.AudioEffects -> AudioEffectsRoute
+    Nav.Servers -> ServersRoute
     else -> null
 }

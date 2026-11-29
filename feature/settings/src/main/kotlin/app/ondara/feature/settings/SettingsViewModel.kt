@@ -88,6 +88,10 @@ class SettingsViewModel @Inject constructor(
 
     companion object {
         val QUALITIES = listOf(
+            QualityOption(
+                AudioQuality.LOSSLESS, "Lossless",
+                "FLAC / ALAC original (sin pérdida) en servidores y extensiones; en YouTube Music, la máxima disponible (con pérdida)",
+            ),
             QualityOption(AudioQuality.HIGH, "Máxima", "Opus ~160 kbps (72 MB/h) o AAC 256 kbps (115 MB/h), según disponibilidad"),
             QualityOption(AudioQuality.ALTA, "Alta", "AAC ~128 kbps (58 MB/h) u Opus hasta ~140 kbps (63 MB/h)"),
             QualityOption(AudioQuality.NORMAL, "Normal", "Opus ~70 kbps (32 MB/h)"),

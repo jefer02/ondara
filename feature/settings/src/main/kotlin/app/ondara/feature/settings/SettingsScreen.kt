@@ -194,6 +194,11 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Ondara Flow", subtitle = "Radio infinita cuando se acaba la cola",
                 icon = OndaraIcons.Radio) { OndaraSwitch(settings.ondaraFlow, { v -> update { it.copy(ondaraFlow = v) } }) } }
 
+        item(key = "servers", contentType = "setting") {
+            SettingRow("Servidores y extensiones", subtitle = "Navidrome, Jellyfin, Subsonic… streaming sin pérdida",
+                icon = OndaraIcons.Library,
+                onClick = { onNavigate(Nav.Servers) })
+        }
         item(key = "audio-effects", contentType = "setting") {
             SettingRow("Ecualizador y efectos", subtitle = "Curva por salida de audio, AutoEQ, espacialidad y efectos",
                 icon = OndaraIcons.Equalizer,
