@@ -78,7 +78,8 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
 
 private fun Song.playbackUri(): Uri {
     if (!isLocal) return "$SONG_SCHEME://song/$id".toUri()
-    return Uri.decode(id.removePrefix(Song.LOCAL_PREFIX)).toUri().takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: Uri.EMPTY
+    val value = id.removePrefix(Song.LOCAL_PREFIX)
+    return (if (value.startsWith("content://")) value else Uri.decode(value)).toUri().takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: Uri.EMPTY
 }
 
 /** Reconstruye un [Song] mínimo desde un MediaItem ajeno (p. ej. pedido por Android Auto). */
@@ -284,15 +285,16 @@ class PlayerFactory @Inject constructor(
 
     fun create(handleAudioFocus: Boolean): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context)
-                    // El medidor ve el audio decodificado; los efectos van después y conservan la codificación
-                    // (forzar float rompía «saltar silencios», que solo acepta 16 bits).
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+                fun sink(highResolution: Boolean) = DefaultAudioSink.Builder(context)
                     .setAudioProcessors(arrayOf(TeeAudioProcessor(meter), OndaraEffectsProcessor(effects)))
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(highResolution)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
+                return DeviceAudioSink(sink(true), sink(false)) { effects.wantsProcessor || settings.value.skipSilence }
+            }
         }
+        renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 600, 2_000).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory()))

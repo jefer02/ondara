@@ -99,7 +99,7 @@ internal fun PlayerSongMenu(
         onAlbum = { onNavigate(Nav.Album(it)) },
         streamDetails = streamInfo?.label(),
         extra = {
-            if (lyricsShown != null && !song.isLocal) {
+            if (lyricsShown != null && song.canShowLyrics) {
                 MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
             }
             MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) })

@@ -16,6 +16,7 @@ dependencies {
     api(project(":source:spotify"))
     api(project(":source:servers"))
     implementation(libs.androidx.work.runtime)
+    implementation(libs.media3.extractor)
     implementation(libs.hilt.work)
     ksp(libs.hilt.androidx.compiler)
     implementation(libs.androidx.paging.runtime)

@@ -41,7 +41,7 @@ class LiveSearchTest {
         every { catalog.moods() } returns flowOf(Resource.Success(emptyList(), fromCache = false))
         every { library.searchHistory() } returns flowOf(emptyList())
         every { library.recentSearchItems() } returns flowOf(emptyList())
-        return SearchViewModel(catalog, library, mockk<PlayerController>(relaxed = true))
+        return SearchViewModel(catalog, library, mockk<PlayerController>(relaxed = true), NoProviders)
     }
 
     @Test

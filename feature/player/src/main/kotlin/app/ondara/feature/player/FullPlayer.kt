@@ -147,7 +147,7 @@ internal fun FullPlayer(
                     }
                 }
 
-                if (state.settings.playerLyrics && !song.isLocal) {
+                if (state.settings.playerLyrics && song.canShowLyrics) {
                     PlayerLyricLine(lyrics.currentLine, colors.onBackground, Modifier.padding(horizontal = spacing.xxl, vertical = spacing.xs))
                 }
                 // Título + favorito.
@@ -187,7 +187,7 @@ internal fun FullPlayer(
         ) {
             QueuePanel(player, onEvent) { showQueue = false }
         }
-        if (showLyrics && !song.isLocal) PlayerLyricsOverlay(lyrics) { showLyrics = false }
+        if (showLyrics && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { showLyrics = false }
     }
 
     if (showTimer) {

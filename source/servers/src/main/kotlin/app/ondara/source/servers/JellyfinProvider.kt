@@ -1,7 +1,6 @@
 package app.ondara.source.servers
 
 import app.ondara.core.model.ServerConfig
-import app.ondara.core.model.ServerKind
 
 import app.ondara.core.domain.provider.MusicProvider
 import app.ondara.core.domain.provider.ProviderCapabilities
@@ -181,14 +180,16 @@ class JellyfinProvider(
         session ?: login().also { session = it }
     }
 
+    /** Clave de API: no hay login; se valida pidiendo el usuario dueño de la clave. */
+    private suspend fun loginWithToken(token: String): Pair<String, String> {
+        session = token to ""
+        val me = getJson("/Users/Me")
+        return token to (me["Id"].string ?: throw ServerException("El token de ${config.name} no es válido"))
+    }
+
     private suspend fun login(): Pair<String, String> {
         val password = secret() ?: throw ServerException("Falta la contraseña de ${config.name}")
-        if (password.startsWith(API_TOKEN_PREFIX)) {
-            val token = password.removePrefix(API_TOKEN_PREFIX)
-            session = token to ""
-            val me = getJson("/Users/Me")
-            return token to (me["Id"].string ?: throw ServerException("El token de ${config.name} no es válido"))
-        }
+        if (password.startsWith(API_TOKEN_PREFIX)) return loginWithToken(password.removePrefix(API_TOKEN_PREFIX))
         val response = guard {
             http.post("$base/Users/AuthenticateByName") {
                 header("Authorization", authorization)

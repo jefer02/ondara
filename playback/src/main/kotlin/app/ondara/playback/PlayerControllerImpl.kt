@@ -67,6 +67,7 @@ import kotlinx.coroutines.withContext
 class PlayerControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val factory: PlayerFactory,
+    private val localTracks: app.ondara.core.database.LocalTrackDao,
     private val settings: SettingsCache,
     private val library: LibraryRepository,
     private val buildFlow: BuildFlowQueueUseCase,
@@ -443,12 +444,24 @@ class PlayerControllerImpl @Inject constructor(
         applyVolume()
     }
 
+    private var qualityJob: Job? = null
+
     private fun updateStreamInfo() {
+        qualityJob?.cancel()
         val item = player.currentMediaItem ?: return
         val format = player.currentAudioFormat()
         val stream = factory.streamSelection(item.mediaId)?.stream
-        val info = format?.toStreamInfo(stream)?.withProvider(factory.providerSelection(item.mediaId)?.candidate?.quality)
+        val local = item.mediaId.startsWith(Song.LOCAL_PREFIX)
+        val info = format?.toStreamInfo(stream, local)?.withProvider(factory.providerSelection(item.mediaId)?.candidate?.quality)
         _streamInfo.value = info
+        if (local && info != null) qualityJob = scope.launch {
+            val row = localTracks.get(item.mediaId) ?: return@launch
+            if (player.currentMediaItem?.mediaId == item.mediaId) {
+                _streamInfo.value = info.copy(bitDepth = row.bits ?: info.bitDepth, channels = row.channels ?: info.channels,
+                    sampleRateHz = row.frequency ?: info.sampleRateHz, bitrate = row.bitrate ?: info.bitrate,
+                    dsdConverted = row.codec == "DSD" && info.codec == "PCM")
+            }
+        }
         if (player.isPlaying && !loggedStream && info != null) {
             loggedStream = true
             Log.d("OndaraAudio", "itag=${info.itag ?: "?"} códec=${info.codec} bitrate=${info.bitrate.takeIf { it > 0 } ?: "?"} bps")
@@ -460,7 +473,9 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     private fun applySettings(s: UserSettings) {
+        val changed = player.skipSilenceEnabled != s.skipSilence
         player.skipSilenceEnabled = s.skipSilence
+        if (changed) rebuildAudioChain()
         prefetchNext()
         player.currentMediaItem?.mediaId?.let(::updateNormalization)
         applyOffload(s)
@@ -483,7 +498,7 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
     private fun applyOffload(s: UserSettings) {
-        val mode = if (!effects.chainEnabled.value && s.crossfadeSeconds == 0) {
+        val mode = if (!effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -564,17 +579,11 @@ private fun ExoPlayer.currentAudioFormat(): Format? {
     return audioFormat?.takeIf { it == selected } ?: selected
 }
 
-private val CODEC_NAMES = mapOf(
-    MimeTypes.AUDIO_OPUS to "Opus", MimeTypes.AUDIO_AAC to "AAC", MimeTypes.AUDIO_MPEG to "MP3",
-    MimeTypes.AUDIO_FLAC to "FLAC", MimeTypes.AUDIO_ALAC to "ALAC", MimeTypes.AUDIO_RAW to "PCM",
-    MimeTypes.AUDIO_VORBIS to "Vorbis",
-)
-
 @OptIn(UnstableApi::class)
-private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
+private fun Format.toStreamInfo(stream: ResolvedStream?, local: Boolean): StreamInfo? {
     val mime = sampleMimeType ?: codecs?.let(MimeTypes::getAudioMediaMimeType) ?: return null
-    val codec = CODEC_NAMES[mime] ?: codecs ?: mime.substringAfter('/')
-    val lossless = mime == MimeTypes.AUDIO_FLAC || mime == MimeTypes.AUDIO_ALAC || mime == MimeTypes.AUDIO_RAW
+    val codec = app.ondara.core.model.audioCodec(mime)
+    val lossless = app.ondara.core.model.isLosslessCodec(codec)
     val bitrate = averageBitrate.takeIf { it > 0 } ?: stream?.bitrate?.takeIf { it > 0 } ?: this.bitrate.coerceAtLeast(0)
     return StreamInfo(
         codec = codec,
@@ -582,6 +591,9 @@ private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
         sampleRateHz = sampleRate.takeIf { it > 0 },
         itag = stream?.itag,
         lossless = lossless,
+        channels = channelCount.takeIf { it > 0 },
+        sourceName = if (local) "En este dispositivo" else null,
+        providerId = if (local) "local" else null,
         bitDepth = if (lossless && Util.isEncodingLinearPcm(pcmEncoding)) Util.getPcmFrameSize(pcmEncoding, 1) * 8 else null,
     )
 }

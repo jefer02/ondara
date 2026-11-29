@@ -21,8 +21,8 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 | Ola | Tarea | Responsable | Estado |
 |---|---|---|---|
 | 0 | interfaces compartidas | Claude | hecha (1ec1d9c) |
-| 1 | ligero-auto | Codex (gpt-6.2-astra/high) | en curso |
-| 1 | local-biblioteca | Codex (gpt-6.2-astra/high) | en curso |
+| 1 | ligero-auto | Codex (gpt-6.2-astra/high) | hecha (f9816d5) |
+| 1 | local-biblioteca | Codex (parcial, sin cuota) + Claude | hecha (ver commit feat(local)) |
 | 3* | insignia-calidad | Claude (adelantada: solo dependía de `badgeFor`) | hecha (bf09853) |
 | 3* | servidor-lossless (núcleo) | Claude | proveedores 6ad6754, verificación en vivo 4a8fb6e, repositorio 323d813, reproducción 8e0180b, ajustes 5c0dab4 |
 | 2 | ligero-video, usb-dac | Codex | briefs listos; tras integrar la ola 1 |
@@ -36,12 +36,20 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
   (protocolo compatible con Echo Music; sin ejecutar código). **Verificado en vivo** contra Navidrome 0.64.2:
   Lossless = FLAC 24/96 byte a byte (`docs/verificacion/v6/servidor-lossless-navidrome.md`).
 - Credenciales de servidores cifradas (SecretStore/Keystore); `AudioQuality.LOSSLESS`; reproducción y descargas `srv.*`.
+- Modo ligero automático: gobernador JankStats FULL/LIGHT/MINIMAL, histéresis entre sesiones, overlay de depuración.
+- Biblioteca del dispositivo: MediaStore incremental + carpetas SAF, Room v5, STREAMINFO FLAC exacto, LRC,
+  ReplayGain, pantalla «En este dispositivo» (canciones/álbumes/artistas/carpetas), sink de alta resolución.
+- `ProviderRegistryImpl` une local + servidores; la búsqueda consulta todos en paralelo (4 s, 8 resultados).
+- Toda la base pasa `detekt` (corregidos avisos previos en servidores, insignia y parser UAC).
 
 ## Pendiente de servidor-lossless
-- Búsqueda general con resultados de servidores; navegación por álbumes/artistas/playlists remotos en Biblioteca.
-- `ProviderRegistryImpl` común (lo crea local-biblioteca) para unir local + servidores.
+- Navegación por álbumes/artistas/playlists remotos en Biblioteca.
 - Qobuz/Deezer: **no integrados**. Requieren APIs/credenciales de socio que el proyecto no tiene; no se usan
-  endpoints no autorizados. Ver la sección de limitaciones en AGENT.md (decisiones v6).
+  endpoints no autorizados. Ver la sección de limitaciones en AGENT.md (decisión 73).
+
+## Pendiente de local-biblioteca
+- APE, WavPack y DSF/DFF se indexan pero Media3 no tiene extractor: no se reproducen (AGENT.md decisión 74).
+- Medidor del tema Neón ciego en la ruta de alta resolución.
 
 ## Siguiente paso exacto
-Revisar e integrar los resultados de Codex de la ola 1 (ligero-auto y local-biblioteca); luego lanzar ligero-video y usb-dac.
+Ola 2: ligero-video y usb-dac (briefs en `.codex-tasks/`).

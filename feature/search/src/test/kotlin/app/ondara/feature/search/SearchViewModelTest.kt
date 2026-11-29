@@ -45,7 +45,7 @@ class SearchViewModelTest {
         every { catalog.search(any(), any(), any(), any()) } returns flowOf(PagingData.empty<MusicItem>())
         coEvery { catalog.suggestions(any()) } returns emptyList()
         coEvery { catalog.liveSuggestions(any()) } returns LiveSuggestions()
-        val model = SearchViewModel(catalog, library, player)
+        val model = SearchViewModel(catalog, library, player, NoProviders)
         try {
             backgroundScope.launch { model.results.collect() }
             runCurrent()

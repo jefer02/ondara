@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.AudioRouteKind
 import app.ondara.core.model.BitPerfectState
@@ -62,19 +63,33 @@ internal fun audioInfoRows(song: Song, info: AudioQualityInfo?): List<Pair<Strin
         info.providerId?.let { add("Proveedor" to it) }
         add("Calidad" to (badge?.label ?: "Con pérdida"))
         add("Códec" to info.codec)
-        add("Bits" to (info.bitDepth?.let { if (it == 1) "1 (DSD)" else "$it bits" } ?: if (info.lossless) UNKNOWN else "— (códec con pérdida)"))
+        add("Bits" to bitsLabel(info))
         add("Frecuencia" to (info.sampleRateHz?.let { "${QualityBadge.formatKhz(it)} kHz" } ?: UNKNOWN))
-        add("Bitrate" to (info.bitrate.takeIf { it > 0 }?.let { "${NumberFormat.getIntegerInstance(Locale.forLanguageTag("es")).format(it / 1000)} kbps" } ?: UNKNOWN))
+        add("Bitrate" to bitrateLabel(info.bitrate))
         add("Canales" to (info.channels?.let(::channelsLabel) ?: UNKNOWN))
         info.decodedEncoding?.let { add("Decodificado" to it) }
         add("Salida" to (info.output?.let { "${routeLabel(it.kind)} · ${it.name}" } ?: UNKNOWN))
-        info.output?.takeIf { it.kind == AudioRouteKind.USB_DAC }?.let { dac ->
-            add("DAC USB" to listOfNotNull(dac.name, dac.maxBitDepth?.let { "$it bits" }, dac.maxSampleRateHz?.let { "${QualityBadge.formatKhz(it)} kHz" }).joinToString(" · "))
-        }
+        info.output?.takeIf { it.kind == AudioRouteKind.USB_DAC }?.let { add("DAC USB" to dacLabel(it)) }
         add("Bit-perfect" to bitPerfectLabel(info.bitPerfect))
-        add("Re-muestreo" to when (info.resampled) { true -> "Sí, a ${QualityBadge.formatKhz(info.outputSampleRateHz ?: 0)} kHz"; false -> "No"; null -> "No verificable" })
+        add("Re-muestreo" to resampleLabel(info))
         if (info.dsdConverted) add("DSD" to "Convertido a PCM")
     }
+}
+
+private fun bitsLabel(info: AudioQualityInfo) =
+    info.bitDepth?.let { if (it == 1) "1 (DSD)" else "$it bits" } ?: if (info.lossless) UNKNOWN else "— (códec con pérdida)"
+
+private fun bitrateLabel(bitrate: Int) =
+    bitrate.takeIf { it > 0 }?.let { "${NumberFormat.getIntegerInstance(Locale.forLanguageTag("es")).format(it / 1000)} kbps" } ?: UNKNOWN
+
+private fun dacLabel(dac: AudioOutputRoute) = listOfNotNull(
+    dac.name, dac.maxBitDepth?.let { "$it bits" }, dac.maxSampleRateHz?.let { "${QualityBadge.formatKhz(it)} kHz" },
+).joinToString(" · ")
+
+private fun resampleLabel(info: AudioQualityInfo) = when (info.resampled) {
+    true -> "Sí, a ${QualityBadge.formatKhz(info.outputSampleRateHz ?: 0)} kHz"
+    false -> "No"
+    null -> "No verificable"
 }
 
 private fun channelsLabel(n: Int) = when (n) { 1 -> "Mono"; 2 -> "Estéreo"; else -> "$n canales" }

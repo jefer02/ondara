@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import app.ondara.core.model.MoodCategory
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -45,6 +46,7 @@ import javax.inject.Singleton
 class CatalogRepositoryImpl @Inject constructor(
     private val innerTube: InnerTubeClient,
     private val cache: CacheDao,
+    private val local: LocalMusicProvider,
 ) : CatalogRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -64,10 +66,22 @@ class CatalogRepositoryImpl @Inject constructor(
         }
 
     override fun album(browseId: String): Flow<Resource<AlbumPage>> =
-        cached("album:$browseId", AlbumPage.serializer(), PAGE_TTL_MS, false) { innerTube.album(browseId) }
+        if (browseId.startsWith("local:album:")) devicePage {
+            val (album, songs) = local.album(browseId)
+            AlbumPage(album, songs)
+        } else cached("album:$browseId", AlbumPage.serializer(), PAGE_TTL_MS, false) { innerTube.album(browseId) }
 
     override fun artist(browseId: String): Flow<Resource<ArtistPage>> =
-        cached("artist:$browseId", ArtistPage.serializer(), PAGE_TTL_MS, false) { innerTube.artist(browseId) }
+        if (browseId.startsWith("local:artist:")) devicePage {
+            val albums = local.artistAlbums(browseId)
+            val artist = app.ondara.core.model.Artist(browseId, browseId.removePrefix("local:artist:"))
+            ArtistPage(artist, shelves = listOf(HomeShelf("Álbumes", items = albums.map(MusicItem::AlbumItem))))
+        } else cached("artist:$browseId", ArtistPage.serializer(), PAGE_TTL_MS, false) { innerTube.artist(browseId) }
+
+    private fun <T> devicePage(load: suspend () -> T): Flow<Resource<T>> = flow<Resource<T>> {
+        emit(Resource.Loading)
+        emit(Resource.Success(load(), fromCache = true))
+    }.catch { emit(Resource.Error("No se pudo abrir el elemento local")) }.flowOn(Dispatchers.IO)
 
     override fun playlist(playlistId: String): Flow<Resource<PlaylistPage>> =
         cached("playlist:$playlistId", PlaylistPage.serializer(), HOME_TTL_MS, false) { innerTube.playlist(playlistId) }

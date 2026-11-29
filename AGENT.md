@@ -445,3 +445,51 @@ integró esas dos tareas y, con autorización del usuario, escribió el resto di
 
 **Nada de esto se midió en un teléfono**: no había dispositivo ni `adb` en este entorno.
 
+
+## Decisiones v6 (modo ligero inteligente, Lossless, música local, DAC USB e insignias)
+
+Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, worktree aislado) implementó
+`ligero-auto` y parte de `local-biblioteca` hasta agotar su cuota; Claude completó el resto.
+
+70. **Gobernador de rendimiento** (`core/domain/perf`, `app/AppPerformanceGovernor.kt`). JankStats alimenta
+    ventanas de 5 s *con interacción*. Dos ventanas seguidas con > 15 % de fotogramas con tirón y p95 > 1,5× el
+    presupuesto del refresco actual bajan un nivel (FULL → LIGHT → MINIMAL). Se ignoran los 5 s del arranque en frío
+    y los 500 ms tras cada navegación. Subir exige varias ventanas limpias (histéresis); el nivel y el % de tirones
+    se recuerdan entre sesiones. El estado térmico y el ahorro de batería fuerzan un nivel mínimo. Política pura y
+    probada (13 tests); la preferencia manual AUTO/LITE/FULL de v5 sigue mandando sobre el automático.
+71. **Insignia de calidad** (`badgeFor`, `QualityPill`). Hi‑Res = códec sin pérdida con ≥ 24 bits o > 48 kHz
+    (DSD siempre); Lossless = sin pérdida en el resto; un códec con pérdida **nunca** lleva insignia, aunque la
+    fuente lo declare. Diseño propio (píldora con borde de 1 dp y tipografía mono); no se usa el logotipo Hi‑Res
+    AUDIO (marca de la Japan Audio Society). Al tocarla se abre «Información de audio» con fuente, códec, bits,
+    frecuencia, salida y estado bit a bit. «Bit a bit» solo aparece con confirmación (`BitPerfectState.BIT_PERFECT`);
+    si no se puede comprobar se muestra «No verificable».
+72. **Servidores propios** (`:source:servers`). Subsonic/OpenSubsonic (token + sal, y `enc:` si el servidor
+    responde con el error 41), Jellyfin (usuario/contraseña o `token:<clave API>`) y extensiones HTTP con el
+    protocolo manifest/search/stream de Echo Music. Las extensiones **no ejecutan código**: solo JSON, solo URLs
+    http(s), cuerpo ≤ 2 MB. `servers.json` no guarda secretos; las contraseñas van cifradas al `SecretStore`
+    (Keystore). Los ids de canción son `srv.<id>:<id remoto>`. `pickCandidate` elige la calidad pedida, si no la
+    mejor inferior y si no la superior más cercana. Lossless solo se ofrece cuando el original es sin pérdida;
+    una transcodificación nunca se etiqueta como Lossless. Las URLs con credenciales no se cachean.
+73. **Qobuz, Deezer, Tidal**: no integrados. Sus APIs de streaming sin pérdida exigen acuerdos de socio que el
+    proyecto no tiene, y el prompt prohíbe endpoints no autorizados o eludir DRM.
+74. **Biblioteca del dispositivo** («En este dispositivo», `LocalLibraryScanner`, Room v5). MediaStore con
+    escaneo incremental por generación (Android 11+) o por fecha de modificación, más carpetas SAF elegidas por el
+    usuario (SAF no tiene generaciones: se visita el árbol y solo se abren los archivos modificados). Formatos:
+    los que extrae Media3 (FLAC, ALAC/AAC en MP4, WAV, MP3, Opus, Vorbis). El decodificador FFmpeg de jellyfin
+    (`media3-ffmpeg-decoder`) amplía los **códecs** dentro de esos contenedores (p. ej. ALAC en dispositivos sin
+    decodificador), pero **APE, WavPack y DSF/DFF se indexan y no se reproducen**: Media3 no tiene extractores para
+    esos contenedores. Queda pendiente (extractor propio o DSD→DoP en el driver USB); `dsdConverted` ya existe en
+    el modelo para cuando haya ruta DSD.
+    **Precisión**: bits y frecuencia se leen del STREAMINFO de FLAC (exacto) o de `MediaFormat`; si el formato no
+    los declara se dejan vacíos en vez de inventarlos. Los archivos sin pérdida se entregan en float/alta
+    resolución con `DeviceAudioSink`, que solo pasa a la ruta procesada (16 bits) si el EQ o «saltar silencios»
+    están activos. **Limitación conocida**: en la ruta de alta resolución Media3 no aplica procesadores, así que
+    el medidor de amplitud del tema Neón no recibe ese audio. Letras: `.lrc` hermano del archivo o etiqueta
+    LYRICS; ReplayGain desde las etiquetas.
+75. **Búsqueda en proveedores**. La búsqueda consulta en paralelo todos los proveedores (local y servidores),
+    4 s máx. por proveedor y 8 resultados cada uno, y muestra una sección por fuente; un proveedor lento o caído no
+    retrasa a los demás.
+76. **Driver USB propio** (`core/usbaudio`, experimental). Solo la base JVM: parser UAC1/UAC2, elección del
+    ajuste alternativo sin truncar bits nunca, empaquetador isócrono con acumulador racional exacto (44 100
+    fotogramas exactos por segundo), realimentación asíncrona (±1 %) y DoP v1.1. La transferencia isócrona en sí
+    necesita código nativo (usbfs/libusb) y el NDK, que no está instalado en este entorno.

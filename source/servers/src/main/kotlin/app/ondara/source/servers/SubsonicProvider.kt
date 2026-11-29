@@ -1,7 +1,6 @@
 package app.ondara.source.servers
 
 import app.ondara.core.model.ServerConfig
-import app.ondara.core.model.ServerKind
 
 import app.ondara.core.domain.provider.MusicProvider
 import app.ondara.core.domain.provider.ProviderCapabilities
@@ -189,11 +188,13 @@ class SubsonicProvider(
             throw ServerException("No se pudo conectar con ${config.name}: ${e.message ?: e.javaClass.simpleName}", e)
         }
         if (!response.status.isSuccess()) throw ServerException("${config.name} respondió HTTP ${response.status.value}")
-        val root = runCatching { json.parseToJsonElement(response.bodyAsText()) }.getOrNull()
+        val body = subsonicBody(response.bodyAsText())
             ?: throw ServerException("La respuesta de ${config.name} no es de un servidor Subsonic")
-        val body = root.path("subsonic-response") as? JsonObject ?: throw ServerException("La respuesta de ${config.name} no es de un servidor Subsonic")
         return if (body["status"].string == "ok") Triple(body, null, null) else Triple(null, body.path("error", "code").int, body.path("error", "message").string)
     }
+
+    private fun subsonicBody(text: String): JsonObject? =
+        runCatching { json.parseToJsonElement(text) }.getOrNull()?.path("subsonic-response") as? JsonObject
 
     companion object {
         const val API_VERSION = "1.16.1"
@@ -214,4 +215,3 @@ class SubsonicProvider(
         }
     }
 }
-

@@ -77,9 +77,12 @@ import app.ondara.core.ui.toNav
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
@@ -105,6 +108,8 @@ data class SearchUiState(
     /** "Mostrando resultados para…" de la búsqueda enviada. */
     val correction: SearchCorrection? = null,
     val moods: List<MoodCategory> = emptyList(),
+    /** Canciones de otras fuentes (dispositivo, servidores, extensiones): (nombre de la fuente, canciones). */
+    val providerSongs: List<Pair<String, List<Song>>> = emptyList(),
     val moodsLoading: Boolean = true,
     val moodsError: String? = null,
     val artwork: Map<MoodCategory, String?> = emptyMap(),
@@ -137,6 +142,7 @@ class SearchViewModel @Inject constructor(
     private val catalog: CatalogRepository,
     private val library: LibraryRepository,
     private val player: PlayerController,
+    private val providers: app.ondara.core.domain.provider.ProviderRegistry,
 ) : MviViewModel<SearchUiState, SearchEvent, SearchEffect>(SearchUiState()) {
     private val artworkRequests = mutableSetOf<MoodCategory>()
     private val artworkSemaphore = Semaphore(3)
@@ -160,6 +166,12 @@ class SearchViewModel @Inject constructor(
         .cachedIn(viewModelScope)
 
     init {
+        viewModelScope.launch {
+            request.collectLatest { r ->
+                val found = if (r.query.isNotBlank() && r.filter == SearchFilter.ALL) searchProviders(r.query) else emptyList()
+                setState { copy(providerSongs = found) }
+            }
+        }
         loadMoods()
         // Resultados en vivo: 200 ms de debounce, sin repetir la consulta normalizada y cancelando la anterior.
         viewModelScope.launch {
@@ -198,6 +210,20 @@ class SearchViewModel @Inject constructor(
                 setState { copy(query = "", submitted = "", suggestions = emptyList(), liveItems = emptyList(), correction = null) }
             }
         }
+    }
+
+    /**
+     * Consulta en paralelo las fuentes activas (archivos y servidores); una que falle o tarde más de 4 s se omite
+     * sin afectar a YouTube Music. Tiempo de pared ≈ la más lenta, acotado. O(p) peticiones.
+     */
+    private suspend fun searchProviders(query: String): List<Pair<String, List<Song>>> = kotlinx.coroutines.coroutineScope {
+        providers.providers.value.map { provider ->
+            async {
+                kotlinx.coroutines.withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                    runCatching { provider.search(query, PROVIDER_LIMIT).songs }.getOrNull()
+                }?.takeIf { it.isNotEmpty() }?.let { provider.displayName to it }
+            }
+        }.awaitAll().filterNotNull()
     }
 
     private fun loadMoods() {
@@ -281,6 +307,8 @@ class SearchViewModel @Inject constructor(
 }
 
 private const val RECENT_ITEMS = 8
+private const val PROVIDER_TIMEOUT_MS = 4_000L
+private const val PROVIDER_LIMIT = 8
 private const val RECENT_TERMS = 4
 
 private val FILTERS = listOf(
@@ -401,6 +429,12 @@ internal fun SearchContent(
                     }
                 }
             }
+            if (state.filter == SearchFilter.ALL) state.providerSongs.forEach { (source, songs) ->
+                item(key = "provider-heading-$source") { SectionTitle(source) }
+                items(songs, key = { "provider_${it.id}" }) { song ->
+                    MusicItemRow(MusicItem.SongItem(song), { onEvent(SearchEvent.PlayLive(song)) }, onMore = { menu = song })
+                }
+            }
             state.correction?.let { correction ->
                 item(key = "correction", contentType = "correction") { CorrectionBanner(correction) { onEvent(SearchEvent.SearchInstead) } }
             }
@@ -410,7 +444,7 @@ internal fun SearchContent(
                     EmptyState(OndaraIcons.Wave, "No se pudo buscar", message = refresh.error.message, action = "Reintentar", onAction = { results.retry() })
                 }
                 else -> {
-                    if (loaded.isEmpty()) item(key = "none", contentType = "empty") {
+                    if (loaded.isEmpty() && state.providerSongs.isEmpty()) item(key = "none", contentType = "empty") {
                         EmptyState(OndaraIcons.Search, "Sin resultados", message = "Prueba con otras palabras.")
                     }
                     items(resultRows.size, key = { index ->

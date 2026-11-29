@@ -25,36 +25,51 @@ object UacDescriptors {
     private const val FORMAT_TYPE_I = 0x01
 
     fun parse(raw: ByteArray): UsbAudioDevice {
+        val state = ParseState()
+        var i = 0
+        while (i + 1 < raw.size) {
+            val length = raw.u8(i)
+            if (length < 2 || i + length > raw.size) break
+            when (raw.u8(i + 1)) {
+                DT_INTERFACE -> state.interfaceDescriptor(raw, i)
+                DT_CS_INTERFACE -> state.classSpecific(raw, i, length)
+                DT_ENDPOINT -> state.current?.endpoint(raw, i)
+            }
+            i += length
+        }
+        return state.finish()
+    }
+
+    /** Estado del recorrido: interfaz actual y ajuste alternativo en construcción. */
+    private class ParseState {
         val alts = mutableListOf<StreamingAlt>()
         val clocks = mutableListOf<Int>()
         var version = UacVersion.UNKNOWN
         var current: AltBuilder? = null
         var inStreaming = false
         var inControl = false
-        var i = 0
-        while (i + 1 < raw.size) {
-            val length = raw.u8(i)
-            if (length < 2 || i + length > raw.size) break
-            when (raw.u8(i + 1)) {
-                DT_INTERFACE -> {
-                    current?.build()?.let(alts::add)
-                    current = null
-                    val audio = raw.u8(i + 5) == CLASS_AUDIO
-                    inControl = audio && raw.u8(i + 6) == SUBCLASS_CONTROL
-                    inStreaming = audio && raw.u8(i + 6) == SUBCLASS_STREAMING
-                    if (audio) version = if (raw.u8(i + 7) == PROTOCOL_UAC2) UacVersion.UAC2 else UacVersion.UAC1
-                    if (inStreaming && raw.u8(i + 4) > 0) current = AltBuilder(raw.u8(i + 2), raw.u8(i + 3), version)
-                }
-                DT_CS_INTERFACE -> when {
-                    inControl && version == UacVersion.UAC2 && raw.u8(i + 2) == AC_CLOCK_SOURCE -> clocks += raw.u8(i + 3)
-                    inStreaming -> current?.classSpecific(raw, i, length)
-                }
-                DT_ENDPOINT -> current?.endpoint(raw, i)
-            }
-            i += length
+
+        fun interfaceDescriptor(raw: ByteArray, i: Int) {
+            current?.build()?.let(alts::add)
+            current = null
+            val audio = raw.u8(i + 5) == CLASS_AUDIO
+            inControl = audio && raw.u8(i + 6) == SUBCLASS_CONTROL
+            inStreaming = audio && raw.u8(i + 6) == SUBCLASS_STREAMING
+            if (audio) version = if (raw.u8(i + 7) == PROTOCOL_UAC2) UacVersion.UAC2 else UacVersion.UAC1
+            if (inStreaming && raw.u8(i + 4) > 0) current = AltBuilder(raw.u8(i + 2), raw.u8(i + 3), version)
         }
-        current?.build()?.let(alts::add)
-        return UsbAudioDevice(version, alts, clocks)
+
+        fun classSpecific(raw: ByteArray, i: Int, length: Int) {
+            when {
+                inControl && version == UacVersion.UAC2 && raw.u8(i + 2) == AC_CLOCK_SOURCE -> clocks += raw.u8(i + 3)
+                inStreaming -> current?.classSpecific(raw, i, length)
+            }
+        }
+
+        fun finish(): UsbAudioDevice {
+            current?.build()?.let(alts::add)
+            return UsbAudioDevice(version, alts, clocks)
+        }
     }
 
     /**

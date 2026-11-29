@@ -56,6 +56,10 @@ class SettingsCache @Inject constructor(repository: SettingsRepository, @Applica
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class DataModule {
+    @Binds abstract fun deviceLibrary(impl: LocalLibraryScanner): app.ondara.core.domain.DeviceLibrary
+
+    @Binds abstract fun providers(impl: ProviderRegistryImpl): app.ondara.core.domain.provider.ProviderRegistry
+
     @Binds abstract fun catalog(impl: CatalogRepositoryImpl): CatalogRepository
 
     @Binds abstract fun library(impl: LibraryRepositoryImpl): LibraryRepository

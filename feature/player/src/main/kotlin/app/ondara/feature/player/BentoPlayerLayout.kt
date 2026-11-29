@@ -50,7 +50,7 @@ internal fun BentoPlayerLayout(
                         .sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
                         shape = OndaraTheme.shapes.large, playing = true, sizePx = 720)
                 }
-                if (state.settings.playerLyrics && !song.isLocal) PlayerLyricLine(lyrics.currentLine, colors.onBackground)
+                if (state.settings.playerLyrics && song.canShowLyrics) PlayerLyricLine(lyrics.currentLine, colors.onBackground)
                 Surface(Modifier.fillMaxWidth().bentoEntry(1, true),
                     shape = OndaraTheme.shapes.large, color = colors.blockLight, contentColor = colors.onBlock, hairline = false) {
                     Row(Modifier.padding(spacing.lg), verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +80,7 @@ internal fun BentoPlayerLayout(
             }
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }

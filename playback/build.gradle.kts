@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:database"))
     api(libs.media3.exoplayer)
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.exoplayer.hls)
     api(libs.media3.session)

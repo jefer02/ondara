@@ -100,7 +100,7 @@ internal fun CinematicPlayerLayout(
                     VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
                     Spacer(Modifier.weight(1f).fillMaxWidth())
                 }
-                if (!compact && !song.isLocal && !state.videoMode.requested && state.settings.playerLyrics) CinematicLyricBox(lyrics.currentLine)
+                if (!compact && song.canShowLyrics && !state.videoMode.requested && state.settings.playerLyrics) CinematicLyricBox(lyrics.currentLine)
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
                         PlayerMetadata(song, Modifier.weight(1f).padding(end = spacing.md)
@@ -130,7 +130,7 @@ internal fun CinematicPlayerLayout(
         }
         if (videoFullscreen) VideoFullscreen(state, onEvent) { videoFullscreen = false }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra" && !song.isLocal) PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,

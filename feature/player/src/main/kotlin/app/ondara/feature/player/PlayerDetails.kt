@@ -36,7 +36,7 @@ internal fun PlayerDetails(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.xl),
             ) {
-                if (!song.isLocal) LyricPreview(song, lyrics, onLyrics)
+                if (song.canShowLyrics) LyricPreview(song, lyrics, onLyrics)
                 Surface(color = colors.surface, shape = OndaraTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().padding(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
                         Text("Créditos", style = OndaraTheme.type.title)

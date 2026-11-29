@@ -78,7 +78,11 @@ class ServerProvidersTest {
     }
 
     @Test fun `FLAC 24-96 ofrece el original como Lossless y transcodificaciones`() = runTest {
-        val song = ok(""""song":{"id":"42","title":"Sonata","artist":"Ana","albumId":"a1","album":"Disco","duration":180,"suffix":"flac","contentType":"audio/flac","bitRate":2900,"bitDepth":24,"samplingRate":96000,"channelCount":2,"coverArt":"al-a1"}""")
+        val song = ok(
+            """"song":{"id":"42","title":"Sonata","artist":"Ana","albumId":"a1","album":"Disco","duration":180,""" +
+                """"suffix":"flac","contentType":"audio/flac","bitRate":2900,"bitDepth":24,"samplingRate":96000,""" +
+                """"channelCount":2,"coverArt":"al-a1"}""",
+        )
         val provider = SubsonicProvider(subsonic, { "pw" }, client { respond(song, headers = jsonHeaders) })
         val candidates = provider.streamCandidates("srv.nd:42")
         assertEquals(listOf(StreamingTier.LOSSLESS, StreamingTier.HIGH, StreamingTier.MEDIUM, StreamingTier.LOW), candidates.map { it.tier })
