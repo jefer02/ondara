@@ -33,6 +33,11 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.PerfLog
+import app.ondara.core.domain.provider.MusicProvider
+import app.ondara.core.domain.provider.ServerRepository
+import app.ondara.core.domain.provider.StreamCandidate
+import app.ondara.core.domain.provider.pickCandidate
+import app.ondara.core.domain.provider.toStreamingTier
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
 import app.ondara.playback.audio.EffectsHub
@@ -155,11 +160,16 @@ class PlayerFactory @Inject constructor(
     private val settings: SettingsCache,
     private val meter: AmplitudeMeter,
     private val effects: EffectsHub,
+    private val servers: ServerRepository,
 ) {
     internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream)
 
+    /** Versión elegida de una canción de servidor/extensión (lo que el servidor declara). */
+    internal data class ProviderSelection(val quality: AudioQuality, val candidate: StreamCandidate)
+
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val selections = LruCache<String, StreamSelection>(128)
+    private val providerSelections = LruCache<String, ProviderSelection>(128)
 
     internal fun effectiveStreamQuality(): AudioQuality {
         val preferences = settings.value
@@ -173,6 +183,15 @@ class PlayerFactory @Inject constructor(
 
     internal fun streamSelection(id: String): StreamSelection? = selections.get(id)
 
+    internal fun providerSelection(id: String): ProviderSelection? = providerSelections.get(id)
+
+    /** Proveedor dueño de un id prefijado (`srv.<id>:…`), o `null` para YouTube Music. O(p). */
+    private fun providerFor(id: String): MusicProvider? =
+        if (id.startsWith(SERVER_PREFIX)) servers.providers.value.firstOrNull { id.startsWith(it.id + ":") } else null
+
+    /** Clave de caché: YouTube nunca distingue LOSSLESS de HIGH (no tiene flujos sin pérdida). */
+    private fun keyQuality(id: String, quality: AudioQuality) = if (id.startsWith(SERVER_PREFIX)) quality else quality.forYouTube()
+
     /**
      * Caché de streaming con clave `id@calidad`: cambiar de calidad (Wi‑Fi ↔ datos) nunca mezcla bytes de
      * dos pistas distintas, y la clave se conoce **antes** de resolver la URL, así que un prefijo
@@ -181,7 +200,7 @@ class PlayerFactory @Inject constructor(
     private fun streamingFactory(upstream: DataSource.Factory, quality: () -> AudioQuality = ::effectiveStreamQuality) =
         CacheDataSource.Factory()
             .setCache(caches.streaming).setUpstreamDataSourceFactory(upstream)
-            .setCacheKeyFactory { spec -> streamKey(spec.key ?: spec.uri.toString(), quality()) }
+            .setCacheKeyFactory { spec -> (spec.key ?: spec.uri.toString()).let { key -> streamKey(key, keyQuality(key, quality())) } }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /**
@@ -193,14 +212,23 @@ class PlayerFactory @Inject constructor(
         val downloads = CacheDataSource.Factory().setCache(caches.downloads)
             .setUpstreamDataSourceFactory(streamingFactory(network)).setCacheWriteDataSinkFactory(null)
         val remote = DefaultDataSource.Factory(context, downloads)
-        return DataSource.Factory { FirstByteSource(remote.createDataSource()) }
+        // Extensiones que no permiten caché: directo a la red, sin pasar por ninguna SimpleCache.
+        val uncached = DefaultDataSource.Factory(context, network)
+        return DataSource.Factory {
+            FirstByteSource(RoutingDataSource(remote.createDataSource(), uncached.createDataSource()) { spec ->
+                spec.key?.let(::providerFor)?.capabilities?.cacheAllowed == false
+            })
+        }
     }
 
     /**
      * O(b) con b ≤ 256 KiB. CacheWriter comparte los bytes por id entre ambos ExoPlayer del
      * crossfade; DefaultPreloadManager asociaría sus fuentes y su búfer a un único reproductor.
      */
-    suspend fun prefetch(id: String, quality: AudioQuality) {
+    suspend fun prefetch(id: String, requested: AudioQuality) {
+        // Servidores/extensiones: sin precarga de bytes (puede ser FLAC de decenas de MB; basta con resolver al sonar).
+        if (id.startsWith(SERVER_PREFIX)) return
+        val quality = requested.forYouTube()
         val length = ContentMetadata.getContentLength(caches.downloads.getContentMetadata(id))
         if (caches.isDownloaded(id, length)) return
         val stream = resolver.resolve(id, quality)
@@ -210,7 +238,13 @@ class PlayerFactory @Inject constructor(
     }
 
     /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
-    suspend fun recover(id: String, quality: AudioQuality) {
+    suspend fun recover(id: String, requested: AudioQuality) {
+        if (id.startsWith(SERVER_PREFIX)) {
+            providerSelections.remove(id)
+            caches.streaming.removeResource(streamKey(id, requested))
+            return
+        }
+        val quality = requested.forYouTube()
         val failed = selections.get(id)?.stream ?: resolver.cached(id, quality)
         resolver.resolveAfterFailure(id, quality, failed)
         caches.streaming.removeResource(streamKey(id, quality))
@@ -220,7 +254,8 @@ class PlayerFactory @Inject constructor(
     private fun resolve(spec: DataSpec): DataSpec {
         if (spec.uri.scheme != SONG_SCHEME) return spec
         val id = spec.key ?: spec.uri.lastPathSegment ?: return spec
-        val quality = effectiveStreamQuality()
+        if (id.startsWith(SERVER_PREFIX)) return resolveProvider(spec, id, effectiveStreamQuality())
+        val quality = effectiveStreamQuality().forYouTube()
         val stream = try {
             resolver.cached(id, quality) ?: runBlocking { resolver.resolve(id, quality) }
         } catch (e: Exception) {
@@ -229,6 +264,22 @@ class PlayerFactory @Inject constructor(
         }
         selections.put(id, StreamSelection(quality, stream))
         return spec.withUri(stream.url.toUri())
+    }
+
+    /**
+     * Canción de servidor/extensión: pide sus versiones (una petición, cacheada por id y calidad) y elige la del
+     * nivel pedido con [pickCandidate]; si no existe, la mejor inferior (p. ej. Lossless → High). La calidad real se
+     * lee después del `Format` que decodifica Media3. O(c) candidatos.
+     */
+    private fun resolveProvider(spec: DataSpec, id: String, quality: AudioQuality): DataSpec {
+        val provider = providerFor(id) ?: throw java.io.IOException("El servidor de esta canción ya no está configurado")
+        val chosen = providerSelections.get(id)?.takeIf { it.quality == quality }?.candidate ?: try {
+            runBlocking { pickCandidate(provider.streamCandidates(id), quality.toStreamingTier()) }
+        } catch (e: Exception) {
+            throw java.io.IOException(e.message, e)
+        } ?: throw java.io.IOException("${provider.displayName} no ofrece ninguna versión reproducible")
+        providerSelections.put(id, ProviderSelection(quality, chosen))
+        return spec.buildUpon().setUri(chosen.url.toUri()).setHttpRequestHeaders(spec.httpRequestHeaders + chosen.headers).build()
     }
 
     fun create(handleAudioFocus: Boolean): ExoPlayer {
@@ -256,6 +307,34 @@ class PlayerFactory @Inject constructor(
 }
 
 internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}"
+
+/** Prefijo de los ids de canción de servidores y extensiones (`srv.<servidor>:<id>`). */
+internal const val SERVER_PREFIX = "srv."
+
+/** Elige por petición entre la cadena con caché y una sin caché (extensiones que la prohíben). */
+@OptIn(UnstableApi::class)
+private class RoutingDataSource(
+    private val cached: DataSource,
+    private val direct: DataSource,
+    private val bypass: (DataSpec) -> Boolean,
+) : DataSource {
+    private var active: DataSource = cached
+
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+        cached.addTransferListener(transferListener)
+        direct.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        active = if (bypass(dataSpec)) direct else cached
+        return active.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active.read(buffer, offset, length)
+    override fun getUri(): Uri? = active.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
+    override fun close() = active.close()
+}
 
 /** Mide la primera lectura positiva, tanto desde disco como desde la red. */
 @OptIn(UnstableApi::class)

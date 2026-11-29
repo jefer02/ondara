@@ -86,6 +86,14 @@ enum class StreamingTier {
     LOW,
 }
 
+/** Ajuste de calidad de Ondara → nivel de proveedor. O(1). */
+fun app.ondara.core.model.AudioQuality.toStreamingTier(): StreamingTier = when (this) {
+    app.ondara.core.model.AudioQuality.LOSSLESS -> StreamingTier.LOSSLESS
+    app.ondara.core.model.AudioQuality.HIGH -> StreamingTier.HIGH
+    app.ondara.core.model.AudioQuality.ALTA, app.ondara.core.model.AudioQuality.NORMAL -> StreamingTier.MEDIUM
+    app.ondara.core.model.AudioQuality.LOW -> StreamingTier.LOW
+}
+
 /**
  * Una forma concreta de obtener el audio. [url] puede ser `http(s)` o `content://`. [headers] lleva la
  * autenticación cuando el servidor no la admite en la URL. [quality] es lo **declarado** por el servidor.

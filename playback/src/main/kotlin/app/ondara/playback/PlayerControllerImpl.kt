@@ -34,6 +34,7 @@ import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
+import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.StreamInfo
 import app.ondara.core.model.UserSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -446,7 +447,7 @@ class PlayerControllerImpl @Inject constructor(
         val item = player.currentMediaItem ?: return
         val format = player.currentAudioFormat()
         val stream = factory.streamSelection(item.mediaId)?.stream
-        val info = format?.toStreamInfo(stream)
+        val info = format?.toStreamInfo(stream)?.withProvider(factory.providerSelection(item.mediaId)?.candidate?.quality)
         _streamInfo.value = info
         if (player.isPlaying && !loggedStream && info != null) {
             loggedStream = true
@@ -582,6 +583,23 @@ private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
         itag = stream?.itag,
         lossless = lossless,
         bitDepth = if (lossless && Util.isEncodingLinearPcm(pcmEncoding)) Util.getPcmFrameSize(pcmEncoding, 1) * 8 else null,
+    )
+}
+
+/**
+ * Completa la calidad leída del `Format` real con lo que declara el servidor: nombre de la fuente y, si el códec
+ * **real** coincide con el declarado, la profundidad (el `Format` de un FLAC comprimido no siempre la trae). El códec
+ * nunca se toma del servidor, así que un MP3 servido como "lossless" no consigue insignia. O(1).
+ */
+internal fun StreamInfo.withProvider(declared: AudioQualityInfo?): StreamInfo {
+    if (declared == null) return this
+    val sameCodec = declared.codec.equals(codec, ignoreCase = true)
+    return copy(
+        sourceName = declared.sourceName ?: sourceName,
+        providerId = declared.providerId ?: providerId,
+        bitDepth = bitDepth ?: declared.bitDepth.takeIf { sameCodec && lossless },
+        channels = channels ?: declared.channels,
+        sampleRateHz = sampleRateHz ?: declared.sampleRateHz.takeIf { sameCodec },
     )
 }
 
