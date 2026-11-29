@@ -116,4 +116,3 @@ data class AudioEffectsState(
     /** Hay una app de efectos del sistema que responde a `ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`. */
     val systemPanelAvailable: Boolean = false,
 )
-
