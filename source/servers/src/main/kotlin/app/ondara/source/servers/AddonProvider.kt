@@ -1,5 +1,8 @@
 package app.ondara.source.servers
 
+import app.ondara.core.model.ServerConfig
+import app.ondara.core.model.ServerKind
+
 import app.ondara.core.domain.provider.MusicProvider
 import app.ondara.core.domain.provider.ProviderCapabilities
 import app.ondara.core.domain.provider.ProviderSearchResult

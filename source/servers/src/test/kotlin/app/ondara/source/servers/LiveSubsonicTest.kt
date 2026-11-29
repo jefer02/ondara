@@ -1,5 +1,8 @@
 package app.ondara.source.servers
 
+import app.ondara.core.model.ServerConfig
+import app.ondara.core.model.ServerKind
+
 import app.ondara.core.domain.provider.StreamingTier
 import app.ondara.core.domain.provider.pickCandidate
 import app.ondara.core.model.badgeFor

@@ -118,3 +118,26 @@ interface ProviderRegistry {
     /** El proveedor dueño de un id de canción prefijado, o `null` (YouTube Music). O(p). */
     fun forSongId(songId: String): MusicProvider? = providers.value.firstOrNull { songId.startsWith(it.id + ":") }
 }
+
+/**
+ * Servidores personales y extensiones configurados (Ajustes > Servidores y extensiones). Las credenciales se
+ * guardan cifradas (Android Keystore) y nunca salen en [servers].
+ */
+interface ServerRepository {
+    val servers: StateFlow<List<app.ondara.core.model.ServerConfig>>
+
+    /** Proveedores construidos a partir de los servidores activos. */
+    val providers: StateFlow<List<MusicProvider>>
+
+    /**
+     * Guarda [config] (y [secret] si no es `null`) **después** de probar la conexión; devuelve la descripción del
+     * servidor o el error legible. Si la prueba falla no se guarda nada.
+     */
+    suspend fun save(config: app.ondara.core.model.ServerConfig, secret: String?): Result<String>
+
+    suspend fun remove(id: String)
+
+    suspend fun setEnabled(id: String, enabled: Boolean)
+
+    suspend fun test(id: String): Result<String>
+}

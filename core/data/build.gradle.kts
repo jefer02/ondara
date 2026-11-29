@@ -14,6 +14,7 @@ dependencies {
     api(project(":source:resolver"))
     api(project(":source:lyrics"))
     api(project(":source:spotify"))
+    api(project(":source:servers"))
     implementation(libs.androidx.work.runtime)
     implementation(libs.hilt.work)
     ksp(libs.hilt.androidx.compiler)
