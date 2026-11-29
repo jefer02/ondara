@@ -80,6 +80,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object PlayerSettingsRoute
 
 @Serializable data object AudioEffectsRoute
+
 @Serializable data object ServersRoute
 
 @Serializable data class LibraryCategoryRoute(val category: String)

@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.R
+import app.ondara.core.model.PerformanceTier
 
 /** Colores extraídos de la portada en reproducción ("la portada manda"). */
 @Immutable
@@ -62,7 +63,9 @@ object OndaraTheme {
     val materials: OndaraMaterials @Composable @ReadOnlyComposable get() = LocalOndaraMaterials.current
     val spacing: OndaraSpacing get() = OndaraSpacing
 
-    /** Modo ligero (gama baja o elegido por el usuario): sin desenfoques, vidrio ni animaciones continuas. */
+    val tier: PerformanceTier @Composable @ReadOnlyComposable get() = LocalPerformanceTier.current
+
+    /** Compatibilidad con los efectos que distinguen entre completo y ligero. */
     val lite: Boolean @Composable @ReadOnlyComposable get() = LocalLiteMode.current
 
     /** `Modifier.blur` en tiempo real permitido: Android 12+ y fuera del modo ligero. */
@@ -97,18 +100,20 @@ fun OndaraTheme(
     artwork: ArtworkPalette? = null,
     reduceMotion: Boolean = rememberReduceMotion(),
     animateColors: Boolean = true,
-    lite: Boolean = false,
+    lite: Boolean = LocalLiteMode.current,
+    tier: PerformanceTier = if (lite) maxOf(PerformanceTier.LIGHT, LocalPerformanceTier.current) else PerformanceTier.FULL,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
     val target = remember(spec.colors, artwork, systemDark) { resolveColors(spec.colors, artwork, systemDark) }
-    val motion = remember(spec.motion, reduceMotion) { spec.motion.resolve(reduceMotion) }
-    val colors = if (animateColors) animated(target, if (spec.colors.dynamic) 800 else motion.mediumMs) else target
+    val reduced = reduceMotion || tier == PerformanceTier.MINIMAL
+    val motion = remember(spec.motion, reduced) { spec.motion.resolve(reduced) }
+    val colors = if (animateColors && tier != PerformanceTier.MINIMAL) animated(target, if (spec.colors.dynamic) 800 else motion.mediumMs) else target
     val typography = remember(spec.typography) { spec.typography.resolve() }
     val shapes = remember(spec.shapes) { spec.shapes.resolve() }
     // En modo ligero el vidrio pasa a mate: todos los componentes ya saben pintarse sin desenfoque (blur = 0).
-    val materials = remember(spec.materials, lite) {
-        spec.materials.resolve().let { if (lite) it.copy(blur = 0.dp, noise = 0f) else it }
+    val materials = remember(spec.materials, tier) {
+        spec.materials.resolve().let { if (tier.isLite) it.copy(blur = 0.dp, noise = 0f) else it }
     }
     CompositionLocalProvider(
         LocalThemeSpec provides spec,
@@ -118,7 +123,8 @@ fun OndaraTheme(
         LocalOndaraShapes provides shapes,
         LocalOndaraMotion provides motion,
         LocalOndaraMaterials provides materials,
-        LocalLiteMode provides lite,
+        LocalPerformanceTier provides tier,
+        LocalLiteMode provides tier.isLite,
         LocalArtworkPalette provides artwork,
         LocalIconStyle provides spec.icons,
         LocalContentColor provides colors.onBackground,

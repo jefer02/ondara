@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.ondara.core.model.PerformanceTier
 import java.io.File
 
 /**
@@ -103,6 +104,7 @@ object DevicePerformance {
  * continuas y la transición de tema, que son lo que más GPU y CPU gasta en equipos de gama baja.
  */
 val LocalLiteMode = staticCompositionLocalOf { false }
+val LocalPerformanceTier = staticCompositionLocalOf { PerformanceTier.FULL }
 
 /** Acceso inyectable a la clase del equipo (para ViewModels y servicios). */
 @javax.inject.Singleton
@@ -114,3 +116,10 @@ class DeviceClass @javax.inject.Inject constructor(
     /** ¿Va en modo ligero con este ajuste (`UserSettings.performanceMode`)? */
     fun lite(performanceMode: String): Boolean = DevicePerformance.resolveLite(PerformanceMode.from(performanceMode), lowEnd)
 }
+
+val PerformanceTier.labelEs: String
+    get() = when (this) {
+        PerformanceTier.FULL -> "Completo"
+        PerformanceTier.LIGHT -> "Ligero"
+        PerformanceTier.MINIMAL -> "Mínimo"
+    }

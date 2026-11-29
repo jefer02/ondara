@@ -1,6 +1,8 @@
 package app.ondara.feature.settings
 
 import androidx.lifecycle.viewModelScope
+import app.ondara.core.model.PerformanceStatus
+import app.ondara.core.domain.PerformanceGovernor
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.ImportRepository
@@ -17,6 +19,7 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
+    val performance: PerformanceStatus = PerformanceStatus(),
     val accounts: AccountsState = AccountsState(),
     /** Texto de progreso de una operación larga (importación, backup) o null. */
     val busy: String? = null,
@@ -41,9 +44,11 @@ class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
     private val imports: ImportRepository,
     private val backup: BackupRepository,
+    governor: PerformanceGovernor,
     private val accounts: AccountRepository,
 ) : MviViewModel<SettingsUiState, SettingsEvent, SettingsEffect>(SettingsUiState()) {
     init {
+        viewModelScope.launch { governor.status.collect { setState { copy(performance = it) } } }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(accounts = it) } } }
         viewModelScope.launch { repository.settings.collect { setState { copy(settings = it) } } }
     }

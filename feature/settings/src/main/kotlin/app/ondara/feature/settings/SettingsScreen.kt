@@ -33,7 +33,10 @@ import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Skeleton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.DevicePerformance
+import app.ondara.core.designsystem.theme.labelEs
+import app.ondara.core.model.PerformanceReason
+import app.ondara.core.model.PerformanceStatus
+import java.util.Locale
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PerformanceMode
 import app.ondara.core.model.AudioQuality
@@ -121,26 +124,19 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
         item(key = "performance", contentType = "setting") {
-            val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
-            val lite = DevicePerformance.resolveLite(PerformanceMode.from(settings.performanceMode), lowEnd)
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
-                SettingRow(
-                    "Modo ligero",
-                    subtitle = (if (lowEnd) "Este equipo es de gama baja. " else "") +
-                        (if (lite) "Activo: sin desenfoques, vidrio, vídeo de fondo ni animaciones continuas; vídeo hasta 480p"
-                        else "Inactivo: todos los efectos visuales"),
-                    icon = OndaraIcons.Bolt,
-                )
+                SettingRow("Modo ligero", icon = OndaraIcons.Bolt)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
                 ) {
                     listOf(
-                        PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre", PerformanceMode.FULL to "Nunca",
+                        PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre activo", PerformanceMode.FULL to "Desactivado",
                     ).forEach { (mode, label) ->
                         OndaraChip(label, PerformanceMode.from(settings.performanceMode) == mode, { update { it.copy(performanceMode = mode.name) } })
                     }
                 }
+                PerformanceDetails(state.performance)
             }
         }
         item(key = "setting-2", contentType = "setting") {
@@ -286,6 +282,12 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 Modifier.padding(OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 8,
             )
         }
+        section("Depuración")
+        item(key = "perf-overlay", contentType = "setting") {
+            SettingRow("Superposición de FPS y tirones", icon = OndaraIcons.Wave) {
+                OndaraSwitch(settings.perfOverlay, { value -> update { it.copy(perfOverlay = value) } })
+            }
+        }
     }
 
     when (dialog) {
@@ -357,4 +359,26 @@ private fun LazyListScope.section(title: String) {
         Spacer(Modifier.height(OndaraTheme.spacing.lg))
         Label(title, Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm), color = OndaraTheme.colors.accent)
     }
+}
+
+@Composable
+private fun PerformanceDetails(status: PerformanceStatus) {
+    val reason = when (status.reason) {
+        PerformanceReason.USER_DISABLED -> "Desactivado por el usuario"
+        PerformanceReason.USER_ALWAYS -> "Siempre activo por elección del usuario"
+        PerformanceReason.HARDWARE -> "Características del equipo"
+        PerformanceReason.PREVIOUS_SESSION -> "Resultado de la sesión anterior"
+        PerformanceReason.JANK -> "Tirones sostenidos"
+        PerformanceReason.THERMAL -> "Temperatura elevada"
+        PerformanceReason.POWER_SAVER -> "Ahorro de batería"
+    }
+    val automatic = if (status.mode == "AUTO") "Automático activo" else "Automático desactivado"
+    val metrics = status.jankPercent?.let {
+        String.format(Locale.getDefault(), "%.0f %% de fotogramas lentos · p95 %.1f ms", it, status.p95FrameMs)
+    } ?: "Esperando fotogramas con interacción"
+    val budget = String.format(Locale.getDefault(), "%.1f ms", status.frameBudgetMs)
+    Text(
+        "${status.tier.labelEs} · $reason · $automatic\nRendimiento: $metrics (presupuesto $budget)",
+        Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, maxLines = 5,
+    )
 }

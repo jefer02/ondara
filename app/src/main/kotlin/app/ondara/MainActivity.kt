@@ -1,5 +1,6 @@
 package app.ondara
 
+import android.hardware.display.DisplayManager
 import android.Manifest
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -38,7 +39,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -74,9 +74,9 @@ import app.ondara.core.designsystem.component.ThemeTransitionHost
 import app.ondara.core.designsystem.component.rememberChromeState
 import app.ondara.core.designsystem.component.rememberThemeTransitionState
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.DevicePerformance
+import androidx.metrics.performance.JankStats
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
-import app.ondara.core.designsystem.theme.PerformanceMode
+import androidx.metrics.performance.PerformanceMetricsState
 import app.ondara.core.designsystem.theme.NavStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.withAppearance
@@ -89,7 +89,7 @@ import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
 import app.ondara.core.domain.SyncRepository
 import app.ondara.core.model.Song
-import app.ondara.core.model.UserSettings
+import android.view.MotionEvent
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.LocalDitherArtwork
 import app.ondara.core.ui.LocalNowPlaying
@@ -133,7 +133,7 @@ data class AppUiState(
     val ditherArtwork: Boolean = true,
     /** `null` mientras DataStore no ha entregado el primer valor: evita mostrar el onboarding por error. */
     val onboardingDone: Boolean? = null,
-    val performanceMode: String = UserSettings.PERFORMANCE_AUTO,
+    val perfOverlay: Boolean = false,
 )
 
 @HiltViewModel
@@ -158,7 +158,7 @@ class AppViewModel @Inject constructor(
             profile = ProfileBadge(prefs, linked.anyConnected),
             ditherArtwork = prefs.ditherArtwork,
             onboardingDone = prefs.onboardingDone,
-            performanceMode = prefs.performanceMode,
+            perfOverlay = prefs.perfOverlay,
         )
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState(themes.default))
 
@@ -206,6 +206,48 @@ class AppViewModel @Inject constructor(
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject lateinit var governor: AppPerformanceGovernor
+    private var tracker: JankStats? = null
+
+    private val displays by lazy { getSystemService(DisplayManager::class.java) }
+    private val refreshListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            val display = window.decorView.display ?: return
+            if (display.displayId == displayId) governor.refreshRate(display.refreshRate)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onResume() {
+        super.onResume()
+        displays?.registerDisplayListener(refreshListener, null)
+        governor.resume(window.decorView.display?.refreshRate ?: windowManager.defaultDisplay.refreshRate)
+        runCatching {
+            val existing = tracker
+            if (existing == null) tracker = JankStats.createAndTrack(window, governor::frame)
+            else existing.isTrackingEnabled = true
+        }
+    }
+
+    override fun onPause() {
+        displays?.unregisterDisplayListener(refreshListener)
+        runCatching { tracker?.isTrackingEnabled = false }
+        governor.pause()
+        super.onPause()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        governor.interaction()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_SCROLL) governor.interaction()
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val appViewModel: AppViewModel by viewModels()
 
@@ -220,7 +262,7 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (savedInstanceState == null) handleDeepLink(intent)
-        setContent { OndaraRoot(appViewModel) }
+        setContent { OndaraRoot(appViewModel, governor) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -271,11 +313,10 @@ private val FULLSCREEN_ROUTES = listOf(
 )
 
 @Composable
-private fun OndaraRoot(viewModel: AppViewModel) {
+private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
-    val lite = DevicePerformance.resolveLite(PerformanceMode.from(state.performanceMode), lowEnd)
+    val tier by governor.tier.collectAsStateWithLifecycle()
+    val lite = tier.isLite
     // En modo ligero el cambio de tema es un fundido corto en vez del círculo a pantalla completa.
     val systemReduceMotion = rememberReduceMotion()
     val reduceMotion = systemReduceMotion || lite
@@ -284,7 +325,7 @@ private fun OndaraRoot(viewModel: AppViewModel) {
     val theme = state.theme
 
     ThemeTransitionHost(transition, reduceMotion, themeKey = { viewModel.state.value.theme.id }) {
-        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite) {
+        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite, tier = tier) {
             val dark = OndaraTheme.colors.isDark
             val view = LocalView.current
             SideEffect {
@@ -312,7 +353,7 @@ private fun OndaraRoot(viewModel: AppViewModel) {
                 LocalProfileBadge provides state.profile,
                 LocalDitherArtwork provides state.ditherArtwork,
             ) {
-                AppScaffold(theme, state, viewModel)
+                AppScaffold(theme, state, viewModel, governor)
                 AppUpdatePrompt()
             }
         }
@@ -320,7 +361,7 @@ private fun OndaraRoot(viewModel: AppViewModel) {
 }
 
 @Composable
-private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel) {
+private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor) {
     val navController = rememberNavController()
     val haze = rememberHazeState()
     val chrome = rememberChromeState()
@@ -333,6 +374,23 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
     val pill = theme.navigation == NavStyle.FLOATING_GLASS_PILL
     val entry by navController.currentBackStackEntryAsState()
     val destination = entry?.destination
+    val view = LocalView.current
+    LaunchedEffect(entry) {
+        destination?.route?.let { route ->
+            PerformanceMetricsState.getHolderForHierarchy(view).state?.putState(AppPerformanceGovernor.SCREEN, route)
+            governor.navigated(route)
+        }
+    }
+    val snackbar = LocalSnackbar.current
+    val showNotice by governor.showLiteNotice.collectAsStateWithLifecycle()
+    LaunchedEffect(showNotice) {
+        if (showNotice && snackbar != null) {
+            snackbar.show("Activamos el modo ligero para que todo vaya fluido", "Ajustes") {
+                navController.navigate(SettingsRoute) { launchSingleTop = true }
+            }
+            governor.dismissLiteNotice()
+        }
+    }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
     val selected = when {
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
@@ -477,6 +535,7 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
                 LocalSnackbar.current ?: remember { OndaraSnackbarState() },
                 Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + OndaraTheme.spacing.sm),
             )
+            if (state.perfOverlay) PerformanceOverlay(governor)
             notice?.let { text ->
                 GlassSurface(
                     Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(OndaraTheme.spacing.md),

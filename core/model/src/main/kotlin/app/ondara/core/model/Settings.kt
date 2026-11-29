@@ -65,11 +65,12 @@ data class UserSettings(
     val videoQuality: Int = 0,
     /** Apariencia: "THEME" (lo que diga el tema), "SYSTEM", "LIGHT" o "DARK". Solo cambia los temas con paleta clara. */
     val appearance: String = APPEARANCE_THEME,
-    /**
-     * Rendimiento: "AUTO" (modo ligero solo en equipos de gama baja), "LITE" (siempre ligero) o "FULL" (todos los
-     * efectos). El modo ligero quita desenfoques, vidrio, vídeo de fondo y animaciones continuas.
-     */
+    /** Modo visual: AUTO adapta el nivel al hardware y los tirones, LITE lo limita y FULL desactiva el ajuste. */
     val performanceMode: String = PERFORMANCE_AUTO,
+    val perfLastTier: String = "",
+    val perfLastJankPercent: Float = -1f,
+    val liteNoticeShown: Boolean = false,
+    val perfOverlay: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"
