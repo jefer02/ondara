@@ -69,6 +69,8 @@ sealed interface Nav {
     /** v6: servidores personales y extensiones (streaming Lossless). */
     data object Servers : Nav
 
+    data object UsbOutput : Nav
+
     /** Lista de una categoría de la Biblioteca. */
     data class LibraryCategory(val category: String) : Nav
 }

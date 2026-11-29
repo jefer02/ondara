@@ -25,7 +25,8 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 | 1 | local-biblioteca | Codex (parcial, sin cuota) + Claude | hecha (ver commit feat(local)) |
 | 3* | insignia-calidad | Claude (adelantada: solo dependía de `badgeFor`) | hecha (bf09853) |
 | 3* | servidor-lossless (núcleo) | Claude | proveedores 6ad6754, verificación en vivo 4a8fb6e, repositorio 323d813, reproducción 8e0180b, ajustes 5c0dab4 |
-| 2 | ligero-video, usb-dac | Codex | briefs listos; tras integrar la ola 1 |
+| 2 | ligero-video | Claude (Codex sin cuota) | hecha; tests JVM + capturas FULL/LIGHT/MINIMAL |
+| 2 | usb-dac | Claude (Codex sin cuota) | implementada; lógica probada en JVM, **sin verificar en dispositivo** |
 | 4 | usb-driver-propio | — | pendiente |
 
 ## Hecho
@@ -42,6 +43,14 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 - `ProviderRegistryImpl` une local + servidores; la búsqueda consulta todos en paralelo (4 s, 8 resultados).
 - Toda la base pasa `detekt` (corregidos avisos previos en servidores, insignia y parser UAC).
 
+- Vídeo en LIGHT: una ranura, solo hardware, ≤ 540/720p y 30 fps, precarga solo con Wi‑Fi; MINIMAL libera el vídeo
+  (AGENT.md 77). Capturas en `docs/verificacion/v6/tier_*.png`.
+- DAC USB: monitor único de salidas, aviso al conectar, Ajustes › Salida USB y mezclador bit a bit de Android 14 con
+  confirmación del sistema y cadena limpia (AGENT.md 78).
+
+## Pendiente de verificación en dispositivo (no hay teléfono conectado)
+- Fluidez real del vídeo en LIGHT (`Log.d("OndaraPerf", "canvas …")`), DAC USB real, confirmación bit-perfect.
+
 ## Pendiente de servidor-lossless
 - Navegación por álbumes/artistas/playlists remotos en Biblioteca.
 - Qobuz/Deezer: **no integrados**. Requieren APIs/credenciales de socio que el proyecto no tiene; no se usan
@@ -52,4 +61,4 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 - Medidor del tema Neón ciego en la ruta de alta resolución.
 
 ## Siguiente paso exacto
-Ola 2: ligero-video y usb-dac (briefs en `.codex-tasks/`).
+Ola 4: usb-driver-propio (parte nativa bloqueada sin NDK) y verificación final (sección 6 del prompt).

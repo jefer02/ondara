@@ -207,6 +207,8 @@ class AppViewModel @Inject constructor(
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var governor: AppPerformanceGovernor
+
+    @Inject lateinit var routes: app.ondara.core.domain.AudioRouteMonitor
     private var tracker: JankStats? = null
 
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
@@ -262,7 +264,7 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (savedInstanceState == null) handleDeepLink(intent)
-        setContent { OndaraRoot(appViewModel, governor) }
+        setContent { OndaraRoot(appViewModel, governor, routes) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -309,11 +311,11 @@ private val SEARCH_TAB = NavItem(OndaraIcons.Search, "Buscar")
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
-    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, ProfileRoute::class, AboutRoute::class,
+    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, UsbOutputRoute::class, ProfileRoute::class, AboutRoute::class,
 )
 
 @Composable
-private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor) {
+private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: app.ondara.core.domain.AudioRouteMonitor) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tier by governor.tier.collectAsStateWithLifecycle()
     val lite = tier.isLite
@@ -353,7 +355,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
                 LocalProfileBadge provides state.profile,
                 LocalDitherArtwork provides state.ditherArtwork,
             ) {
-                AppScaffold(theme, state, viewModel, governor)
+                AppScaffold(theme, state, viewModel, governor, routes)
                 AppUpdatePrompt()
             }
         }
@@ -361,7 +363,10 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
 }
 
 @Composable
-private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor) {
+private fun AppScaffold(
+    theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor,
+    routes: app.ondara.core.domain.AudioRouteMonitor,
+) {
     val navController = rememberNavController()
     val haze = rememberHazeState()
     val chrome = rememberChromeState()
@@ -389,6 +394,14 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
                 navController.navigate(SettingsRoute) { launchSingleTop = true }
             }
             governor.dismissLiteNotice()
+        }
+    }
+    LaunchedEffect(snackbar) {
+        // Aviso propio al conectar un DAC USB (v6); "Ajustes" abre Salida USB.
+        routes.connected.collect { dac ->
+            snackbar?.show("DAC USB conectado: ${dac.name}", "Ajustes") {
+                navController.navigate(UsbOutputRoute) { launchSingleTop = true }
+            }
         }
     }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
@@ -578,5 +591,6 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.PlayerSettings -> PlayerSettingsRoute
     Nav.AudioEffects -> AudioEffectsRoute
     Nav.Servers -> ServersRoute
+    Nav.UsbOutput -> UsbOutputRoute
     else -> null
 }

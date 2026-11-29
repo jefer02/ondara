@@ -71,6 +71,8 @@ data class UserSettings(
     val perfLastJankPercent: Float = -1f,
     val liteNoticeShown: Boolean = false,
     val perfOverlay: Boolean = false,
+    /** v6: ruta bit a bit con DAC USB (Android 14+, `setPreferredMixerAttributes`). Apaga EQ, normalización, etc. */
+    val usbBitPerfect: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

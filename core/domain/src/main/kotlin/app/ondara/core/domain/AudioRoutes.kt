@@ -2,6 +2,7 @@ package app.ondara.core.domain
 
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.BitPerfectState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -17,4 +18,16 @@ interface AudioRouteMonitor {
 
     /** Estado real de la ruta para la pista actual (solo BIT_PERFECT si el sistema lo confirmó). */
     val bitPerfect: StateFlow<BitPerfectState>
+
+    /** Explicación del estado para Ajustes ("El DAC no ofrece bit-perfect para PCM 24 bits · 96 kHz"…), o `null`. */
+    val bitPerfectNote: StateFlow<String?>
+
+    /** Frecuencia del mezclador que el sistema confirmó para la pista actual, si se conoce. */
+    val outputSampleRateHz: StateFlow<Int?>
+
+    /** Android 14+: el sistema permite pedir un mezclador bit a bit. */
+    val bitPerfectSupported: Boolean
+
+    /** Un DAC USB acaba de conectarse (para el aviso "DAC USB conectado: …"). */
+    val connected: Flow<AudioOutputRoute>
 }

@@ -493,3 +493,39 @@ Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, wo
     ajuste alternativo sin truncar bits nunca, empaquetador isócrono con acumulador racional exacto (44 100
     fotogramas exactos por segundo), realimentación asíncrona (±1 %) y DoP v1.1. La transferencia isócrona en sí
     necesita código nativo (usbfs/libusb) y el NDK, que no está instalado en este entorno.
+77. **Vídeo de fondo en el modo ligero** (`videoPlan`, `HardwareVideo`, `CanvasControllerImpl`). LIGHT **conserva**
+    el canvas: una sola ranura (un decodificador; el bucle lo hace `REPEAT_MODE_ONE` sobre el recorte, sin el cruce de
+    350 ms), `MediaCodecSelector` que solo deja decodificadores de vídeo por hardware (API 29+ `isHardwareAccelerated`
+    y no `isSoftwareOnly`; antes, por prefijo `OMX.google.`/`c2.android.`), clips de YouTube ≤ 540p (720p si el
+    decodificador AVC admite 1280×720 a 30 fps y el equipo no es de gama baja), ≤ 30 fps en la selección de pistas,
+    precarga solo con Wi‑Fi y nunca a la vez que el modo vídeo (el canvas se libera). Sin hardware → portada
+    estática. MINIMAL libera los reproductores (ningún decodificador reservado). La cola o la letra a pantalla
+    completa detienen el canvas en todos los niveles. En LIGHT el vídeo no anima su alfa: una capa de portada
+    encima se desvanece al primer fotograma. **Se mantiene `TextureView`**: el bloque nítido del fondo se compone
+    *offscreen* con una máscara en degradado (`DstIn`) sobre la portada desenfocada; un `SurfaceView` perfora la
+    ventana y no participa en esa composición (el vídeo quedaría tapado o con un corte duro). A ≤ 540p el coste de
+    la copia extra de `TextureView` es pequeño frente a lo que ya se ahorra (un decodificador menos, resolución y
+    fps topados). Límites: un canvas ya guardado en Room conserva su URL hasta caducar; Apple Music/Tidal sirven un
+    único MP4 (el tope de altura no los cambia); un clip de 60 fps con una sola pista no se puede topar desde la
+    selección de pistas. Cada cambio de plan se registra con `Log.d("OndaraPerf", "canvas …")`.
+78. **DAC USB y bit-perfect oficial** (`AudioRouteMonitorImpl`, `UsbAudioLogic`, Ajustes › Salida USB). Hay un
+    único `AudioDeviceCallback` en la app (los perfiles de EQ por salida se suscriben a él). Un DAC
+    (`TYPE_USB_DEVICE`/`TYPE_USB_HEADSET`) se publica con sus frecuencias, profundidades (float = −32) y canales.
+    El fabricante se lee de `UsbManager.deviceList` emparejando por nombre: listar no pide permiso;
+    `manufacturerName` puede lanzar `SecurityException` sin permiso en algunas versiones y entonces se omite.
+    **No se pide permiso USB**: solo lo necesitaría el driver propio (decisión 76), que aún no transmite. El
+    manifiesto declara `android.hardware.usb.host` opcional y `USB_DEVICE_ATTACHED` con `<usb-device class="1"/>`.
+    Ese filtro casa con la clase del dispositivo **o** con la de cualquiera de sus interfaces
+    (`UsbDeviceFilter.matches`), así que vale para los DAC compuestos de clase 0. Al conectar se muestra un aviso
+    propio («DAC USB conectado: …»).
+    Bit a bit (API 34+): con el formato **real** de cada `AudioTrack` (`AnalyticsListener.onAudioTrackInitialized`)
+    se busca en `getSupportedMixerAttributes` un mezclador `MIXER_BEHAVIOR_BIT_PERFECT` con exactamente esa
+    codificación, frecuencia y máscara. Si existe, se pide con `setPreferredMixerAttributes(USAGE_MEDIA)` y se
+    recrea el `AudioTrack` (≈100 ms de silencio cada vez que cambia el formato, p. ej. 44,1 → 96 kHz).
+    `BIT_PERFECT` solo aparece cuando `OnPreferredMixerAttributesChangedListener` confirma ese mezclador; un
+    mezclador a otra frecuencia da `RESAMPLED` y el resto, `UNVERIFIABLE`. Con el interruptor encendido y un DAC
+    conectado la cadena es limpia: sink de alta resolución sin el procesador de EQ (solo el `TeeAudioProcessor`
+    pasivo del medidor), sin saltar silencios, volumen digital 1,0 (sin normalización), velocidad 1, sin
+    crossfade, sin offload y espacialización `NEVER`. El mezclador se libera al apagar el interruptor, al
+    desconectar el DAC y al destruirse el servicio. **Sin verificar en un teléfono**: no había dispositivo ni DAC en
+    este entorno. Solo están probados en JVM el mapeo, la elección del mezclador y la máquina de estados.

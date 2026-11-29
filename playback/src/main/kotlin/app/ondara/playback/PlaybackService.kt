@@ -36,6 +36,8 @@ class PlaybackService : MediaLibraryService() {
 
     @Inject lateinit var library: LibraryRepository
 
+    @Inject lateinit var routes: app.ondara.playback.audio.AudioRouteMonitorImpl
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: MediaLibrarySession? = null
 
@@ -58,6 +60,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         // El reproductor es del proceso (lo comparte la UI): solo se libera la sesión.
         session?.release()
+        // Sin servicio no hay reproducción: el mezclador bit a bit no debe quedarse reservado.
+        routes.release()
         session = null
         scope.cancel()
         super.onDestroy()

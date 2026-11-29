@@ -15,6 +15,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import kotlinx.coroutines.flow.combine
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
@@ -73,6 +77,7 @@ class PlayerControllerImpl @Inject constructor(
     private val buildFlow: BuildFlowQueueUseCase,
     meter: AmplitudeMeter,
     private val effects: AudioEffectsControllerImpl,
+    private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
 ) : PlayerController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
@@ -106,7 +111,28 @@ class PlayerControllerImpl @Inject constructor(
             scope.launch { crossfadeLoop() }
             scope.launch { effects.chainEnabled.drop(1).collect { rebuildAudioChain() } }
             scope.launch { effects.state.map { it.spatial.systemSpatializer }.distinctUntilChanged().collect { applyAudioAttributes(p) } }
+            observeBitPerfect(p)
         }
+    }
+
+    /** Ruta bit a bit (v6): formato real de cada AudioTrack, reconfiguración al cambiar de mezclador y cadena limpia. */
+    private fun observeBitPerfect(p: ExoPlayer) {
+        p.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+                routes.onTrackFormat(audioTrackConfig.encoding, audioTrackConfig.sampleRate, audioTrackConfig.channelConfig)
+            }
+        })
+        routes.onMixerChanged = { rebuildAudioChain() }
+        scope.launch {
+            // Entrar o salir de la ruta limpia exige recrear la cadena (otro sink, sin EQ ni saltar silencios).
+            combine(settings.state.map { it.usbBitPerfect }, routes.usbDac.map { it != null }) { _, _ -> routes.bitPerfectRequested }
+                .distinctUntilChanged().drop(1).collect {
+                    applySettings(settings.value)
+                    applyAudioAttributes(p)
+                    rebuildAudioChain()
+                }
+        }
+        scope.launch { combine(routes.bitPerfect, routes.route, routes.outputSampleRateHz) { _, _, _ -> }.collect { updateStreamInfo() } }
     }
 
     /** Segundo reproductor: solo suena la cola de la canción saliente durante un crossfade. */
@@ -453,6 +479,7 @@ class PlayerControllerImpl @Inject constructor(
         val stream = factory.streamSelection(item.mediaId)?.stream
         val local = item.mediaId.startsWith(Song.LOCAL_PREFIX)
         val info = format?.toStreamInfo(stream, local)?.withProvider(factory.providerSelection(item.mediaId)?.candidate?.quality)
+            ?.copy(output = routes.route.value, outputSampleRateHz = routes.outputSampleRateHz.value, bitPerfect = routes.bitPerfect.value)
         _streamInfo.value = info
         if (local && info != null) qualityJob = scope.launch {
             val row = localTracks.get(item.mediaId) ?: return@launch
@@ -469,12 +496,16 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     private fun applyVolume() {
-        player.volume = normalizationGain * fadeGain
+        // Bit a bit: volumen digital 1,0 (sin normalización); el volumen lo lleva el DAC o el sistema.
+        player.volume = if (routes.bitPerfectRequested) 1f else normalizationGain * fadeGain
     }
 
     private fun applySettings(s: UserSettings) {
-        val changed = player.skipSilenceEnabled != s.skipSilence
-        player.skipSilenceEnabled = s.skipSilence
+        val clean = routes.bitPerfectRequested
+        val skip = s.skipSilence && !clean
+        val changed = player.skipSilenceEnabled != skip
+        player.skipSilenceEnabled = skip
+        if (clean && player.playbackParameters.speed != 1f) player.playbackParameters = PlaybackParameters.DEFAULT
         if (changed) rebuildAudioChain()
         prefetchNext()
         player.currentMediaItem?.mediaId?.let(::updateNormalization)
@@ -498,7 +529,8 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
     private fun applyOffload(s: UserSettings) {
-        val mode = if (!effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
+        // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
+        val mode = if (!routes.bitPerfectRequested && !effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -511,7 +543,8 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Pide al sistema que espacialice (Android 12L+) salvo que el usuario lo desactive. */
     private fun applyAudioAttributes(p: ExoPlayer) {
-        val behavior = if (effects.state.value.spatial.systemSpatializer) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
+        val spatial = effects.state.value.spatial.systemSpatializer && !routes.bitPerfectRequested
+        val behavior = if (spatial) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
         if (p.audioAttributes.spatializationBehavior == behavior) return
         p.setAudioAttributes(p.audioAttributes.buildUpon().setSpatializationBehavior(behavior).build(), true)
     }
@@ -521,10 +554,13 @@ class PlayerControllerImpl @Inject constructor(
      * pasa al reproductor secundario (fade-out `cos`) y el principal salta a la siguiente (fade-in `sin`):
      * curva de igual potencia. Sin crossfade, ExoPlayer ya encadena las pistas sin huecos (gapless).
      */
+    /** Bit a bit: un solo AudioTrack; el crossfade mezclaría dos pistas. */
+    private fun crossfadeSeconds() = if (routes.bitPerfectRequested) 0 else settings.value.crossfadeSeconds
+
     private suspend fun crossfadeLoop() {
         while (scope.isActive) {
             delay(200)
-            val seconds = settings.value.crossfadeSeconds
+            val seconds = crossfadeSeconds()
             if (seconds <= 0 || !player.isPlaying || player.repeatMode == Player.REPEAT_MODE_ONE || !player.hasNextMediaItem()) continue
             val duration = player.duration
             val item = player.currentMediaItem ?: continue

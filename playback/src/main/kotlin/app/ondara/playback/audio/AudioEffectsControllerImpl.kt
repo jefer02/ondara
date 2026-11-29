@@ -4,14 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.Spatializer
 import android.media.audiofx.AudioEffect
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import androidx.core.content.ContextCompat
 import app.ondara.core.domain.AudioEffectsController
 import app.ondara.core.domain.audio.AutoEq
@@ -69,6 +66,7 @@ class AudioEffectsControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val hub: EffectsHub,
     private val okHttp: OkHttpClient,
+    routes: AudioRouteMonitorImpl,
 ) : AudioEffectsController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -94,10 +92,8 @@ class AudioEffectsControllerImpl @Inject constructor(
             systemPanelAvailable = systemPanelAvailable(),
         )
         push()
-        audio?.registerAudioDeviceCallback(object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = onRouteChanged()
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = onRouteChanged()
-        }, Handler(Looper.getMainLooper()))
+        // Un único AudioDeviceCallback en la app: el del monitor de salidas (v6).
+        routes.addListener(::onRouteChanged)
         registerSpatializerListener()
         ContextCompat.registerReceiver(
             context,

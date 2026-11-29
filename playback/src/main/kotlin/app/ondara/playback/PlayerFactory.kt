@@ -162,6 +162,7 @@ class PlayerFactory @Inject constructor(
     private val meter: AmplitudeMeter,
     private val effects: EffectsHub,
     private val servers: ServerRepository,
+    private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
 ) {
     internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream)
 
@@ -286,12 +287,18 @@ class PlayerFactory @Inject constructor(
     fun create(handleAudioFocus: Boolean): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+                // La ruta de alta resolución solo se usa cuando el EQ no procesa (o con bit a bit): sin su
+                // procesador. TeeAudioProcessor es pasivo (copia las muestras al medidor sin alterarlas).
                 fun sink(highResolution: Boolean) = DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(TeeAudioProcessor(meter), OndaraEffectsProcessor(effects)))
+                    .setAudioProcessors(
+                        if (highResolution) arrayOf(TeeAudioProcessor(meter)) else arrayOf(TeeAudioProcessor(meter), OndaraEffectsProcessor(effects)),
+                    )
                     .setEnableFloatOutput(highResolution)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
-                return DeviceAudioSink(sink(true), sink(false)) { effects.wantsProcessor || settings.value.skipSilence }
+                return DeviceAudioSink(sink(true), sink(false)) {
+                    !routes.bitPerfectRequested && (effects.wantsProcessor || settings.value.skipSilence)
+                }
             }
         }
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)

@@ -26,6 +26,7 @@ import app.ondara.feature.news.NewsScreen
 import app.ondara.feature.player.PlayerSettingsScreen
 import app.ondara.feature.settings.AudioEffectsScreen
 import app.ondara.feature.settings.ServersScreen
+import app.ondara.feature.settings.UsbOutputScreen
 import app.ondara.feature.radio.RadioScreen
 import app.ondara.feature.artist.ArtistScreen
 import app.ondara.feature.home.HomeScreen
@@ -83,6 +84,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object ServersRoute
 
+@Serializable data object UsbOutputRoute
+
 @Serializable data class LibraryCategoryRoute(val category: String)
 
 /**
@@ -121,6 +124,7 @@ fun OndaraNavHost(
         composable<PlayerSettingsRoute> { PlayerSettingsScreen(onNavigate) }
         composable<AudioEffectsRoute> { AudioEffectsScreen(onNavigate) }
         composable<ServersRoute> { ServersScreen(onNavigate) }
+        composable<UsbOutputRoute> { UsbOutputScreen(onNavigate) }
         composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onNavigate) }
         composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, onNavigate) }
         composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onNavigate) }
