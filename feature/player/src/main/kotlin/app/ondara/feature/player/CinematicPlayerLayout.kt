@@ -50,6 +50,8 @@ internal fun CinematicPlayerLayout(
     val gestures = rememberUpdatedState(onEvent)
     val compact = LocalConfiguration.current.screenHeightDp.dp < spacing.touch * 10
     BackHandler(panel.isNotEmpty()) { panel = "" }
+    val covered = panel == "Cola" || panel == "Letra"
+    LaunchedEffect(covered) { onEvent(PlayerEvent.CanvasCovered(covered)) }
     Box(Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) {
         detectTapGestures(onDoubleTap = {
             val delta = doubleTapDelta(it.x, size.width.toFloat())

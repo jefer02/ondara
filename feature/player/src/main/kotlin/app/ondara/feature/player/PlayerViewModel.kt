@@ -1,7 +1,9 @@
 package app.ondara.feature.player
 
 import androidx.lifecycle.viewModelScope
-import app.ondara.core.designsystem.theme.DeviceClass
+import app.ondara.core.domain.PerformanceGovernor
+import app.ondara.core.domain.perf.LIGHT_VIDEO_HEIGHT
+import app.ondara.core.model.PerformanceTier
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.VideoModeController
 import app.ondara.core.domain.VideoModeState
@@ -17,6 +19,7 @@ import app.ondara.core.model.StreamInfo
 import app.ondara.core.ui.MviViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -45,6 +48,9 @@ sealed interface PlayerEvent {
     data object TogglePlayerLyrics : PlayerEvent
     data class VideoQuality(val maxHeight: Int) : PlayerEvent
     data class CanvasActive(val active: Boolean) : PlayerEvent
+
+    /** La cola o la letra a pantalla completa tapan el fondo: el clip se libera mientras tanto. */
+    data class CanvasCovered(val covered: Boolean) : PlayerEvent
     data class CanvasSurface(val slot: Int, val surface: Any?) : PlayerEvent
     data object TogglePlay : PlayerEvent
     data object Next : PlayerEvent
@@ -71,7 +77,7 @@ class PlayerViewModel @Inject constructor(
     private val canvas: CanvasController,
     private val settings: SettingsRepository,
     private val video: VideoModeController,
-    private val device: DeviceClass,
+    private val governor: PerformanceGovernor,
 ) : MviViewModel<PlayerUiState, PlayerEvent, Nothing>(PlayerUiState()) {
     init {
         viewModelScope.launch { canvas.surfaces.collect { setState { copy(canvasSurfaces = it) } } }
@@ -85,9 +91,15 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { video.videoSize.collect { setState { copy(videoSize = it) } } }
         viewModelScope.launch { video.qualities.collect { setState { copy(videoQualities = it) } } }
         viewModelScope.launch {
-            // En modo ligero la calidad automática se queda en 480p: decodificar 1080p satura los equipos de gama baja.
-            settings.settings.map { if (it.videoQuality == 0 && device.lite(it.performanceMode)) LITE_VIDEO_HEIGHT else it.videoQuality }
-                .distinctUntilChanged().collect(video::setQuality)
+            // Calidad automática según el nivel: 540p en LIGHT y 480p en MINIMAL (decodificar 1080p satura la gama baja).
+            combine(settings.settings, governor.tier) { prefs, tier ->
+                when {
+                    prefs.videoQuality != 0 -> prefs.videoQuality
+                    tier == PerformanceTier.MINIMAL -> MINIMAL_VIDEO_HEIGHT
+                    tier == PerformanceTier.LIGHT -> LIGHT_VIDEO_HEIGHT
+                    else -> 0
+                }
+            }.distinctUntilChanged().collect(video::setQuality)
         }
         viewModelScope.launch {
             player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
@@ -104,8 +116,12 @@ class PlayerViewModel @Inject constructor(
         state.value.player.current?.takeUnless(Song::isLocal)?.let { song -> viewModelScope.launch { library.toggleFavorite(song) } }
     }
 
-    private fun setCanvasActive(active: Boolean) {
-        if (active) canvas.start() else canvas.stop()
+    private var canvasWanted = false
+    private var canvasCovered = false
+
+    private fun setCanvasActive(active: Boolean = canvasWanted) {
+        canvasWanted = active
+        if (active && !canvasCovered) canvas.start() else canvas.stop()
     }
 
     override fun onCleared() {
@@ -129,6 +145,7 @@ class PlayerViewModel @Inject constructor(
             PlayerEvent.TogglePlayerLyrics -> viewModelScope.launch { settings.update { it.copy(playerLyrics = !it.playerLyrics) } }
             is PlayerEvent.VideoQuality -> viewModelScope.launch { settings.update { it.copy(videoQuality = event.maxHeight) } }
             is PlayerEvent.CanvasActive -> setCanvasActive(event.active)
+            is PlayerEvent.CanvasCovered -> { canvasCovered = event.covered; setCanvasActive() }
             is PlayerEvent.CanvasSurface -> canvas.setSurface(event.slot, event.surface)
             PlayerEvent.TogglePlay -> player.togglePlayPause()
             PlayerEvent.Next -> player.next()
@@ -155,4 +172,4 @@ class PlayerViewModel @Inject constructor(
     }
 }
 
-private const val LITE_VIDEO_HEIGHT = 480
+private const val MINIMAL_VIDEO_HEIGHT = 480

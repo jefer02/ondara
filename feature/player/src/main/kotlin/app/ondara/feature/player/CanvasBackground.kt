@@ -28,6 +28,7 @@ import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.twoToneDither
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.CanvasState
+import app.ondara.core.model.PerformanceTier
 import app.ondara.core.model.CanvasSurfaces
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.SoftBlurArtwork
@@ -50,10 +51,23 @@ internal fun CanvasBackground(
     val colors = OndaraTheme.colors
     val duration = motion.slowMs.coerceIn(300, 400)
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
-        if (!motion.reduced && !OndaraTheme.lite) repeat(2) { slot ->
-            val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
-            val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
-            CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
+        when {
+            motion.reduced || OndaraTheme.tier == PerformanceTier.MINIMAL -> Unit
+            OndaraTheme.tier == PerformanceTier.LIGHT -> {
+                // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
+                val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame
+                val cover = animateFloatAsState(if (visible) 0f else 1f, motion.fade(duration), label = "canvas portada")
+                CanvasTexture(0, surfaces, onSurface, Modifier.fillMaxSize())
+                Artwork(
+                    artworkUrl, Modifier.fillMaxSize().graphicsLayer { alpha = cover.value },
+                    shape = RectangleShape, playing = true, sizePx = 1080,
+                )
+            }
+            else -> repeat(2) { slot ->
+                val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
+                val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
+                CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
+            }
         }
     }
 }
