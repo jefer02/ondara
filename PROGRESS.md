@@ -51,8 +51,11 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 ## Pendiente de verificación en dispositivo (no hay teléfono conectado)
 - Fluidez real del vídeo en LIGHT (`Log.d("OndaraPerf", "canvas …")`), DAC USB real, confirmación bit-perfect.
 
+- Servidores en la app: álbumes, artistas y playlists `srv.*` se abren en vivo (CatalogRepositoryImpl) y
+  Biblioteca › Servidores lista las playlists de cada servidor (con tope de 8 s y error por servidor).
+
 ## Pendiente de servidor-lossless
-- Navegación por álbumes/artistas/playlists remotos en Biblioteca.
+- Listado completo de álbumes de un servidor (MusicProvider no tiene "todos los álbumes"; se llega por búsqueda).
 - Qobuz/Deezer: **no integrados**. Requieren APIs/credenciales de socio que el proyecto no tiene; no se usan
   endpoints no autorizados. Ver la sección de limitaciones en AGENT.md (decisión 73).
 
