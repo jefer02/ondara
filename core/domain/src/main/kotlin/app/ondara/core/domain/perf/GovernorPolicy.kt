@@ -40,6 +40,7 @@ class GovernorPolicy(
     private val clock: () -> Long = System::nanoTime,
 ) {
     private var autoTier = initialTier(specs, previous)
+    private val reactFast = specs.lowEnd || specs.lowRam
     private var autoReason = if (previous == null) PerformanceReason.HARDWARE else PerformanceReason.PREVIOUS_SESSION
     private var alwaysTier = PerformanceTier.LIGHT
     private var mode = mode
@@ -156,7 +157,10 @@ class GovernorPolicy(
         }
         // p95 real por encima del umbral, incluso cuando ambos caen en la misma cubeta de 1 ms.
         strikes = if (rate > 15f && overBudget > count / 20) strikes + 1 else 0
-        if (strikes == 2) {
+        // Gama baja con tirones graves (> 30 % y el 10 % por encima del umbral): basta una ventana. En equipos
+        // capaces un pico aislado (abrir una pantalla pesada) no baja el nivel.
+        val severeJank = reactFast && rate > SEVERE_RATE && overBudget > count / 10
+        if (strikes == 2 || (strikes == 1 && severeJank)) {
             if (mode == "AUTO" && autoTier != PerformanceTier.MINIMAL) {
                 autoTier = autoTier.lower()
                 autoReason = PerformanceReason.JANK
@@ -178,3 +182,5 @@ class GovernorPolicy(
 
     private companion object { const val WINDOW = 5_000_000_000L }
 }
+
+private const val SEVERE_RATE = 30f

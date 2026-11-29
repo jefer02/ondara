@@ -31,6 +31,13 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.media.MediaFormat
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Format
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.Renderer
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.provider.MusicProvider
@@ -300,6 +307,21 @@ class PlayerFactory @Inject constructor(
                     !routes.bitPerfectRequested && (effects.wantsProcessor || settings.value.skipSilence)
                 }
             }
+
+            /** Sustituye el renderer de MediaCodec por [LosslessFloatAudioRenderer] (misma configuración). */
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: android.os.Handler,
+                eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
+            ) {
+                super.buildAudioRenderers(
+                    context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out,
+                )
+                val index = out.indexOfFirst { it is MediaCodecAudioRenderer }
+                if (index >= 0) out[index] = LosslessFloatAudioRenderer(
+                    context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink,
+                )
+            }
         }
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         return ExoPlayer.Builder(context, renderers)
@@ -316,6 +338,29 @@ class PlayerFactory @Inject constructor(
 }
 
 internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}"
+
+/**
+ * Solo los códecs sin pérdida (FLAC, ALAC, PCM) se decodifican en float, para conservar 24 bits. Opus, AAC, MP3 y
+ * Vorbis vuelven a 16 bits como en v5: pedir float a sus decodificadores no aporta nada y en muchos equipos de
+ * gama baja falla (`ERROR_CODE_DECODING_FAILED`), lo que hacía saltar la canción. O(1).
+ */
+@OptIn(UnstableApi::class)
+private class LosslessFloatAudioRenderer(
+    context: Context, factory: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory, selector: MediaCodecSelector,
+    fallback: Boolean, handler: android.os.Handler, listener: AudioRendererEventListener, sink: AudioSink,
+) : MediaCodecAudioRenderer(context, factory, selector, fallback, handler, listener, sink) {
+    override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float): MediaFormat {
+        val media = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
+        if (format.sampleMimeType !in LOSSLESS_MIMES && media.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+            media.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+        }
+        return media
+    }
+
+    private companion object {
+        val LOSSLESS_MIMES = setOf(MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC, MimeTypes.AUDIO_RAW, "audio/x-flac")
+    }
+}
 
 /** Prefijo de los ids de canción de servidores y extensiones (`srv.<servidor>:<id>`). */
 internal const val SERVER_PREFIX = "srv."

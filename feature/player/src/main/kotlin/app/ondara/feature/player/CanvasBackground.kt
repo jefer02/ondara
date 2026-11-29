@@ -23,9 +23,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.twoToneDither
+import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.CanvasState
 import app.ondara.core.model.PerformanceTier
@@ -52,7 +54,7 @@ internal fun CanvasBackground(
     val duration = motion.slowMs.coerceIn(300, 400)
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
         when {
-            motion.reduced || OndaraTheme.tier == PerformanceTier.MINIMAL -> Unit
+            !canvasAllowed() -> Unit
             OndaraTheme.tier == PerformanceTier.LIGHT -> {
                 // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
                 val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame
@@ -69,6 +71,21 @@ internal fun CanvasBackground(
                 CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
             }
         }
+    }
+}
+
+/**
+ * ¿Se reproduce el clip de fondo? FULL siempre; LIGHT solo en equipos capaces (en gama baja es el modo ligero de
+ * v5: portada fija); MINIMAL y "reducir movimiento" nunca.
+ */
+@Composable
+internal fun canvasAllowed(): Boolean {
+    val context = LocalContext.current
+    val lowEnd = remember { DevicePerformance.isLowEnd(context) }
+    return !OndaraTheme.motion.reduced && when (OndaraTheme.tier) {
+        PerformanceTier.FULL -> true
+        PerformanceTier.LIGHT -> !lowEnd
+        PerformanceTier.MINIMAL -> false
     }
 }
 

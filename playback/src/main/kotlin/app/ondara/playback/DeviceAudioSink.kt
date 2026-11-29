@@ -12,21 +12,25 @@ import androidx.media3.exoplayer.audio.AudioSink
 import java.nio.ByteBuffer
 
 /**
- * Media3 fija la ruta float al construir el sink. Conserva los ajustes de sesión en las dos rutas
- * y conmuta al reconfigurar el códec tras un cambio de EQ o de salto de silencios. O(1).
+ * Media3 fija la ruta float al construir el sink. Conserva los ajustes de sesión en las dos rutas y elige al
+ * configurar cada pista: la de alta resolución **solo** para PCM de más de 16 bits (FLAC/ALAC/WAV de 24 bits,
+ * float) sin EQ ni saltar silencios; todo lo demás (YouTube, MP3, AAC, Opus a 16 bits) va por la ruta procesada,
+ * idéntica a la de v5. O(1).
  */
 @UnstableApi
 internal class DeviceAudioSink(
     private val highResolution: AudioSink, private val processed: AudioSink, private val needsProcessing: () -> Boolean,
 ) : AudioSink {
-    private val selected get() = if (needsProcessing()) processed else highResolution
-    private var active = selected
+    private var active = processed
+
+    private fun sinkFor(format: Format): AudioSink =
+        if (!needsProcessing() && format.pcmEncoding in HIGH_RESOLUTION) highResolution else processed
     private var playing = false
 
     private inline fun both(set: AudioSink.() -> Unit) { highResolution.set(); processed.set() }
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
-        val next = selected
+        val next = sinkFor(config.format)
         if (next !== active) {
             active.pause()
             active.flush()
@@ -42,10 +46,10 @@ internal class DeviceAudioSink(
         configure(config.build())
     }
 
-    override fun supportsFormat(format: Format) = selected.supportsFormat(format)
-    override fun getFormatSupport(format: Format) = selected.getFormatSupport(format)
-    override fun getFormatOffloadSupport(format: Format) = selected.getFormatOffloadSupport(format)
-    override fun getAudioCapabilities() = selected.audioCapabilities
+    override fun supportsFormat(format: Format) = sinkFor(format).supportsFormat(format)
+    override fun getFormatSupport(format: Format) = sinkFor(format).getFormatSupport(format)
+    override fun getFormatOffloadSupport(format: Format) = processed.getFormatOffloadSupport(format)
+    override fun getAudioCapabilities() = active.audioCapabilities
     override fun getCurrentPositionUs(sourceEnded: Boolean) = active.getCurrentPositionUs(sourceEnded)
     override fun handleDiscontinuity() = active.handleDiscontinuity()
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int) =
@@ -79,3 +83,8 @@ internal class DeviceAudioSink(
     override fun setOffloadDelayPadding(delay: Int, padding: Int) = both { setOffloadDelayPadding(delay, padding) }
     override fun setVolume(volume: Float) = both { setVolume(volume) }
 }
+
+/** PCM de alta resolución: lo único que justifica la ruta float sin procesadores. */
+private val HIGH_RESOLUTION = setOf(
+    androidx.media3.common.C.ENCODING_PCM_24BIT, androidx.media3.common.C.ENCODING_PCM_32BIT, androidx.media3.common.C.ENCODING_PCM_FLOAT,
+)

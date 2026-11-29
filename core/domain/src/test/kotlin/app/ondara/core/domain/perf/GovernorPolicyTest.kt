@@ -109,6 +109,18 @@ class GovernorPolicyTest {
         assertEquals(PerformanceTier.LIGHT, p.status.tier)
     }
 
+    @Test fun enGamaBajaUnaVentanaGraveBastaYUnaLeveNo() {
+        val low = GovernorPolicy(device.copy(lowEnd = true), null, "AUTO") { now }
+        assertEquals(PerformanceTier.LIGHT, low.status.tier)
+        window(low, 5, 20) // leve: una sola ventana no basta
+        window(low, 10, 0)
+        finish(low, 15)
+        assertEquals(PerformanceTier.LIGHT, low.status.tier)
+        window(low, 15, 50) // grave: baja al cerrar esta ventana
+        finish(low, 20)
+        assertEquals(PerformanceTier.MINIMAL, low.status.tier)
+    }
+
     @Test fun exigeAmbosUmbralesEstrictos() {
         val p = policy()
         window(p, 5, 15)

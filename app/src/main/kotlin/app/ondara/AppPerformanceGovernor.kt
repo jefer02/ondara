@@ -45,7 +45,13 @@ class AppPerformanceGovernor @Inject constructor(
     private val repository: SettingsRepository,
     @ApplicationScope private val scope: CoroutineScope,
 ) : PerformanceGovernor {
-    override val tier = MutableStateFlow(PerformanceTier.FULL)
+    private val hardware = DevicePerformance.specs(context)
+
+    /**
+     * Antes de leer los ajustes y el refresco de la pantalla ya se aplica el nivel del hardware: un equipo de gama
+     * baja no pasa por FULL durante el arranque (era el peor momento: todo se compone y anima a la vez).
+     */
+    override val tier = MutableStateFlow(if (DevicePerformance.isLowEnd(hardware)) PerformanceTier.LIGHT else PerformanceTier.FULL)
     override val status = MutableStateFlow(PerformanceStatus())
     override val showLiteNotice = MutableStateFlow(false)
     val fps = mutableIntStateOf(0)
@@ -61,7 +67,6 @@ class AppPerformanceGovernor @Inject constructor(
     private var shown = false
     private var saving = false
     private var severe = false
-    private val hardware = DevicePerformance.specs(context)
 
     private val saves = Channel<SessionPerformance>(Channel.CONFLATED)
 

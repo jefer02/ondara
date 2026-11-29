@@ -6,9 +6,11 @@ import app.ondara.core.model.PerformanceTier
  * Cómo se reproduce el vídeo de fondo (canvas) en cada nivel de rendimiento (v6 `ligero-video`). Pura, O(1).
  *
  * - FULL: comportamiento de siempre: dos ranuras con cruce de 350 ms en el bucle, sin topes.
- * - LIGHT: **se conserva el vídeo**, optimizado: un único decodificador (una ranura, bucle con `REPEAT_MODE_ONE`),
- *   solo decodificadores por hardware, ≤ 540p (720p si el decodificador lo admite a 30 fps y el equipo no es de
- *   gama baja), ≤ 30 fps, precarga solo con Wi‑Fi y nunca a la vez que el modo vídeo.
+ * - LIGHT en un equipo capaz (bajó de nivel por tirones o por elección): **se conserva el vídeo**, optimizado: un
+ *   único decodificador (una ranura, bucle con `REPEAT_MODE_ONE`), solo decodificadores por hardware, ≤ 540p (720p
+ *   si el decodificador lo admite a 30 fps), ≤ 30 fps, precarga solo con Wi‑Fi y nunca a la vez que el modo vídeo.
+ * - LIGHT en gama baja: sin vídeo, como el modo ligero de v5 (probado en un teléfono real: decodificar el clip
+ *   competía con la resolución del audio y daba tirones).
  * - MINIMAL: sin vídeo, portada estática.
  */
 data class VideoPlan(
@@ -41,11 +43,12 @@ fun videoPlan(
     PerformanceTier.FULL -> VideoPlan(enabled = true, reason = "completo")
     PerformanceTier.MINIMAL -> VideoPlan(enabled = false, slots = 0, preload = false, reason = "nivel mínimo")
     PerformanceTier.LIGHT -> when {
+        lowEnd -> VideoPlan(enabled = false, slots = 0, preload = false, reason = "ligero: equipo de gama baja")
         videoModeOn -> VideoPlan(enabled = false, slots = 0, preload = false, reason = "ligero: modo vídeo activo")
         !hasHardwareDecoder -> VideoPlan(enabled = false, slots = 0, preload = false, reason = "ligero: sin decodificador por hardware")
         else -> VideoPlan(
             enabled = true,
-            maxHeight = if (canDo720 && !lowEnd) LIGHT_VIDEO_HEIGHT_HD else LIGHT_VIDEO_HEIGHT,
+            maxHeight = if (canDo720) LIGHT_VIDEO_HEIGHT_HD else LIGHT_VIDEO_HEIGHT,
             maxFps = LIGHT_VIDEO_FPS,
             slots = 1,
             hardwareOnly = true,

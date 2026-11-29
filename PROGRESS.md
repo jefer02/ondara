@@ -48,6 +48,10 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 - DAC USB: monitor único de salidas, aviso al conectar, Ajustes › Salida USB y mezclador bit a bit de Android 14 con
   confirmación del sistema y cadena limpia (AGENT.md 78).
 
+## Prueba del usuario en gama baja (1.ª ronda)
+- Saltos de canción, modo ligero lento y automático con tirones → corregidos sin logcat (AGENT.md 79); pendiente de
+  que el usuario lo confirme con el APK nuevo.
+
 ## Pendiente de verificación en dispositivo (no hay teléfono conectado)
 - Fluidez real del vídeo en LIGHT (`Log.d("OndaraPerf", "canvas …")`), DAC USB real, confirmación bit-perfect.
 

@@ -529,3 +529,17 @@ Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, wo
     crossfade, sin offload y espacialización `NEVER`. El mezclador se libera al apagar el interruptor, al
     desconectar el DAC y al destruirse el servicio. **Sin verificar en un teléfono**: no había dispositivo ni DAC en
     este entorno. Solo están probados en JVM el mapeo, la elección del mezclador y la máquina de estados.
+79. **Correcciones tras la primera prueba en un teléfono de gama baja** (informe del usuario: canciones que
+    saltaban solas tras "Cargando", modo ligero más lento que en v5 y modo automático con tirones).
+    - *Saltos*: v6 dejaba la ruta float/alta resolución por defecto, así que Media3 pedía PCM float a **todos** los
+      decodificadores (también Opus/AAC de YouTube). En muchos equipos de gama baja eso falla con
+      `ERROR_CODE_DECODING_FAILED`, que no es un error "de tubería" y por tanto saltaba la canción.
+      `LosslessFloatAudioRenderer` fuerza 16 bits salvo en FLAC/ALAC/PCM, y `DeviceAudioSink` solo usa la ruta de alta
+      resolución con PCM de más de 16 bits. YouTube vuelve a la ruta exacta de v5. Además, APE/WavPack/DSF/TTA/MPC/WMA ya
+      no se listan (sin extractor fallaban al cargar y saltaban).
+    - *Modo ligero*: en gama baja LIGHT vuelve a ser el de v5, sin vídeo de fondo (`videoPlan` y `canvasAllowed`). El
+      vídeo optimizado de la decisión 77 queda solo para equipos capaces que bajan a LIGHT.
+    - *Automático*: el gobernador arranca ya en el nivel del hardware (antes era FULL hasta leer ajustes y refresco).
+      En gama baja una sola ventana con tirones graves (> 30 % y el 10 % de los fotogramas por encima de 1,5× el
+      presupuesto) baja de nivel; en equipos capaces se siguen exigiendo dos ventanas (un pico aislado no cuenta).
+    Causas deducidas del código y del síntoma: no hubo logcat del teléfono. Pendiente de confirmar con el usuario.

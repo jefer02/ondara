@@ -40,19 +40,19 @@ class LocalMusicProvider @Inject constructor(private val dao: LocalTrackDao) : M
     /** Filtra por título, artista y álbum. O(n) sobre el texto de las pistas. */
     override suspend fun search(query: String, limit: Int) = withContext(Dispatchers.Default) {
         val key = SearchQuery.normalize(query)
-        ProviderSearchResult(songs = dao.libraryTracks().first().asSequence().filter {
+        ProviderSearchResult(songs = dao.playableTracks().first().asSequence().filter {
             key in SearchQuery.normalize("${it.title} ${it.artist.orEmpty()} ${it.album.orEmpty()}")
         }.take(limit.coerceAtLeast(0)).map(LocalTrack::song).toList())
     }
 
     override suspend fun album(albumId: String): Pair<Album, List<Song>> {
-        val songs = dao.libraryTracks().first().filter { it.song().album?.id == albumId }
+        val songs = dao.playableTracks().first().filter { it.song().album?.id == albumId }
             .sortedWith(compareBy(LocalTrack::disc, LocalTrack::track)).map(LocalTrack::song)
         val first = songs.firstOrNull() ?: throw NoSuchElementException("Álbum desconocido")
         return Album(albumId, first.album!!.title, first.artists, thumbnailUrl = first.thumbnailUrl) to songs
     }
 
-    override suspend fun artistAlbums(artistId: String): List<Album> = dao.libraryTracks().first()
+    override suspend fun artistAlbums(artistId: String): List<Album> = dao.playableTracks().first()
         .filter { "local:artist:${it.artist}" == artistId || "local:artist:${it.albumArtist}" == artistId }.map(LocalTrack::song)
         .mapNotNull { song -> song.album?.let { Album(it.id, it.title, song.artists, thumbnailUrl = song.thumbnailUrl) } }
         .distinctBy(Album::id)

@@ -24,9 +24,13 @@ class VideoPlanTest {
         assertEquals(720, p.maxHeight)
     }
 
-    @Test fun `LIGHT baja a 540p sin 720p por hardware o en gama baja`() {
+    @Test fun `LIGHT baja a 540p sin 720p por hardware`() {
         assertEquals(540, plan(PerformanceTier.LIGHT, hd = false).maxHeight)
-        assertEquals(540, plan(PerformanceTier.LIGHT, lowEnd = true).maxHeight)
+    }
+
+    @Test fun `LIGHT en gama baja no reproduce vídeo, como el modo ligero de v5`() {
+        val p = plan(PerformanceTier.LIGHT, lowEnd = true)
+        assertFalse(p.enabled); assertEquals(0, p.slots); assertFalse(p.preload)
     }
 
     @Test fun `LIGHT precarga solo con Wi-Fi`() {

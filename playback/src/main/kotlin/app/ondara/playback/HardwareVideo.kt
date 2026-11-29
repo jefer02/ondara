@@ -17,6 +17,7 @@ internal object HardwareVideo {
     /** AVC es el códec que el resolutor prefiere (`codecRank`); es la referencia de "hay hardware". */
     private const val REFERENCE_MIME = "video/avc"
     private const val LOW_END_RAM = 4L * 1024 * 1024 * 1024
+    private const val LOW_END_CORES = 4
 
     data class Caps(val hasDecoder: Boolean, val canDo720: Boolean)
 
@@ -24,11 +25,15 @@ internal object HardwareVideo {
 
     fun caps(): Caps = cached ?: probe().also { cached = it }
 
-    /** Gama baja para el tope de 720p: el sistema la marca *low RAM* o hay ≤ 4 GB. O(1). */
+    /**
+     * Gama baja (sin vídeo en LIGHT): *low RAM*, ≤ 4 GB, ≤ 4 núcleos o Android ≤ 9, los mismos criterios básicos que
+     * `DevicePerformance` de la UI. O(1).
+     */
     fun lowEnd(context: Context): Boolean {
         val activity = context.getSystemService(ActivityManager::class.java) ?: return false
         val memory = ActivityManager.MemoryInfo().also(activity::getMemoryInfo)
-        return activity.isLowRamDevice || memory.totalMem <= LOW_END_RAM
+        return activity.isLowRamDevice || memory.totalMem <= LOW_END_RAM ||
+            Runtime.getRuntime().availableProcessors() <= LOW_END_CORES || Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
     }
 
     private fun probe(): Caps {

@@ -81,7 +81,7 @@ class LocalLibraryScanner @Inject constructor(
         override fun onChange(selfChange: Boolean) { changes.trySend(Unit) }
     }
     private var observing = false
-    override val tracks = dao.libraryTracks().map { rows -> rows.map { DeviceTrack(it.song(), it.folder) } }.flowOn(Dispatchers.IO)
+    override val tracks = dao.playableTracks().map { rows -> rows.map { DeviceTrack(it.song(), it.folder) } }.flowOn(Dispatchers.IO)
 
     init {
         scope.launch {
@@ -143,3 +143,19 @@ internal fun hasAudioPermission(context: Context): Boolean {
         else android.Manifest.permission.READ_EXTERNAL_STORAGE
     return context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 }
+
+/**
+ * Contenedores que Media3 no sabe abrir (APE, WavPack, DSF/DFF, TTA, Musepack, WMA). Siguen indexados para cuando
+ * haya extractor, pero no se listan: en la cola fallaban al cargar y la canción saltaba sola. O(1).
+ */
+private val unplayableCodecs = setOf("APE", "WavPack", "DSD")
+private val unplayableExtensions = setOf("ape", "wv", "dsf", "dff", "tta", "mpc", "wma")
+
+internal fun LocalTrack.isPlayable(): Boolean {
+    if (codec in unplayableCodecs) return false
+    val name = Uri.decode(uri).substringAfterLast('/').substringAfterLast(':')
+    return name.substringAfterLast('.', "").lowercase() !in unplayableExtensions
+}
+
+/** Pistas que se pueden reproducir, para la UI, la búsqueda y las páginas de álbum/artista. */
+internal fun LocalTrackDao.playableTracks() = libraryTracks().map { rows -> rows.filter { it.isPlayable() } }

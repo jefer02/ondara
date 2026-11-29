@@ -65,7 +65,6 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PlayerLayout
-import app.ondara.core.model.PerformanceTier
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.badgeFor
@@ -95,7 +94,7 @@ internal fun FullPlayer(
     val song = player.current ?: return
     val layout = resolvePlayerLayout(state.settings.playerLayout, OndaraTheme.spec.playerLayout)
     val canvasEnabled = active && layout == PlayerLayout.CINEMATIC &&
-        state.settings.videoBackground && !OndaraTheme.motion.reduced && OndaraTheme.tier != PerformanceTier.MINIMAL
+        state.settings.videoBackground && canvasAllowed()
     DisposableEffect(canvasEnabled) {
         onEvent(PlayerEvent.CanvasActive(canvasEnabled))
         onDispose { onEvent(PlayerEvent.CanvasActive(false)) }
