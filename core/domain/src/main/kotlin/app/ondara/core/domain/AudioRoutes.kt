@@ -44,12 +44,15 @@ data class UsbDirectState(
     /** MD5 de STREAMINFO frente al PCM decodificado (solo FLAC entero desde el principio): verifica el decodificador. */
     val flacMd5: app.ondara.core.domain.audio.engine.BitPerfectVerification =
         app.ondara.core.domain.audio.engine.BitPerfectVerification.NOT_CHECKED,
+    /** Frecuencia de la fuente si Ondara re-muestrea hacia [sampleRateHz] (el DAC no la admite o frecuencia fija). */
+    val resampledFromHz: Int? = null,
 ) {
     val formatLabel: String?
         get() {
             val rate = sampleRateHz ?: return null
             val bits = bitDepth ?: return null
-            return "Controlador propio: directo al DAC · ${QualityBadge.formatKhz(rate)} kHz / $bits bits"
+            val from = resampledFromHz ?: return "Controlador propio: directo al DAC · ${QualityBadge.formatKhz(rate)} kHz / $bits bits"
+            return "Controlador propio: re-muestreado por Ondara · ${QualityBadge.formatKhz(from)} → ${QualityBadge.formatKhz(rate)} kHz / $bits bits"
         }
 }
 

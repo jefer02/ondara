@@ -29,6 +29,11 @@ internal data class UsbDirectTarget(val device: UsbDevice, val descriptors: UsbA
 internal sealed interface UsbDirectOpenResult {
     data class Started(val session: UsbDirectSession) : UsbDirectOpenResult
 
+    /** El DAC no admite la frecuencia pedida; [rates] son las que sí declara (vacío si no se pudieron leer). */
+    data class RateUnsupported(val rates: Set<Int>) : UsbDirectOpenResult {
+        val message: String get() = Failure.UNSUPPORTED.message
+    }
+
     enum class Failure(val message: String) : UsbDirectOpenResult {
         UAC3("Solo UAC3, no compatible"),
         UNSUPPORTED("El DAC no admite el formato exacto de la pista"),
@@ -68,6 +73,13 @@ internal class UsbDirectSession(
     override fun setMute(value: Boolean): Boolean? = controls?.takeUnless { closed }?.let {
         if (it.setMute(value)) it.muted() else null
     }
+
+    /**
+     * La misma sesión con otro flujo delante (el re-muestreador de la ruta PROCESSED). El envolvente cierra el flujo
+     * real; la sesión devuelta libera el USB. Esta instancia deja de usarse. O(1).
+     */
+    fun wrap(stream: IsoStream): UsbDirectSession =
+        UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey, hashesOutput = false, highSpeed = highSpeed)
 
     @Synchronized
     override fun close() {
@@ -175,14 +187,22 @@ internal class UsbDirectOutput(
             if (quirk?.forceAltSetting != null && alt.altSetting != quirk.forceAltSetting) return@mapNotNull null
             alt.streamConfig(connection.fileDescriptor, rate, request.highSpeed)?.let { alt to it }
         }
-        if (compatible.isEmpty()) return UsbDirectOpenResult.Failure.UNSUPPORTED
+        if (compatible.isEmpty()) {
+            // UAC1: las frecuencias están en los descriptores; si el formato existe a otra frecuencia, se ofrece.
+            val usable = descriptors.alts.flatMap { it.declaredRates() }
+                .filter { descriptors.directAlts(it, request.channels, bits).isNotEmpty() }
+                .toSet()
+            return if (usable.isNotEmpty()) UsbDirectOpenResult.RateUnsupported(usable) else UsbDirectOpenResult.Failure.UNSUPPORTED
+        }
         var rejectedRate = false
         var acceptedRate = false
+        val offered = sortedSetOf<Int>()
         val session = compatible.firstNotNullOfOrNull { (alt, config) ->
             openAlt(connection, configuration, alt) { transfer, closeUsb ->
                 val clock = transfer.setRate(alt, rate)
                 if (clock == null) {
                     rejectedRate = true
+                    offered += transfer.clockRates(alt)
                     return@openAlt null
                 }
                 acceptedRate = true
@@ -199,7 +219,7 @@ internal class UsbDirectOutput(
         }
         return when {
             session != null -> UsbDirectOpenResult.Started(session)
-            rejectedRate && !acceptedRate -> UsbDirectOpenResult.Failure.UNSUPPORTED
+            rejectedRate && !acceptedRate -> UsbDirectOpenResult.RateUnsupported(offered - rate)
             else -> UsbDirectOpenResult.Failure.START
         }
     }

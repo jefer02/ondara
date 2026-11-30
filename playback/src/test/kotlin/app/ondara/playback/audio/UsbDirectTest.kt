@@ -415,6 +415,114 @@ class UsbDirectTest {
         assertEquals(900_000L, sink.getCurrentPositionUs(false))
     }
 
+    /** SRC simulado ×2 de 16 bits a 24 bits en 3 bytes (repite cada fotograma) con 3 fotogramas de cola. */
+    private class DoublingPort : DspPort {
+        var tail = 3
+        var resets = 0
+        var closed = false
+
+        override fun process(input: ByteBuffer, output: ByteBuffer): Int {
+            var frames = 0
+            while (input.remaining() >= 4) {
+                val frame = ByteArray(4).also(input::get)
+                repeat(2) {
+                    output.put(0).put(frame[0]).put(frame[1]).put(0).put(frame[2]).put(frame[3])
+                    frames++
+                }
+            }
+            return frames
+        }
+
+        override fun drain(output: ByteBuffer): Int {
+            val frames = tail
+            repeat(frames * 6) { output.put(0) }
+            tail = 0
+            return frames
+        }
+
+        override fun reset() { resets++ }
+        override fun close() { closed = true }
+    }
+
+    @Test
+    fun `sin la frecuencia en el DAC re-muestrea Ondara a la mejor de la misma familia y lo dice`() {
+        val native = FakeStream()
+        val port = DoublingPort()
+        val opened = mutableListOf<Int>()
+        val routes = mutableListOf<UsbRouteInfo?>()
+        var state = UsbDirectState()
+        val sink = UsbDirectAudioSink(
+            supports = { _, _ -> true },
+            open = { format, _ ->
+                opened += format.sampleRate
+                if (format.sampleRate == 44_100) {
+                    UsbDirectOpenResult.RateUnsupported(setOf(48_000, 88_200, 96_000))
+                } else {
+                    val alt = UacDescriptors.parse(UAC2).alts.first()
+                    val config = checkNotNull(alt.streamConfig(7, format.sampleRate, true)).copy(containerBytes = alt.subslotBytes)
+                    UsbDirectOpenResult.Started(checkNotNull(UsbDirectSession.start(IsoStreamFactory { native }, config, alt, {})))
+                }
+            },
+            publish = { _, s -> state = s },
+            connected = { true },
+            route = { routes += it },
+            dspChain = { port },
+        )
+        sink.play()
+        assertTrue(sink.start(config(rate = 44_100), 16, codec = "FLAC"))
+        assertEquals(listOf(44_100, 88_200), opened)
+        assertTrue(sink.handleBuffer(ByteBuffer.allocate(100 * 4), 1000L, 1))
+        assertEquals(200 * 6, native.samples.size)
+        native.played = 200
+        // La posición sigue en fotogramas de la fuente (44,1 kHz), uno por debajo de lo consumido hasta que suene
+        // la cola del SRC: así el sink no da la pista por terminada antes de tiempo.
+        assertEquals(1000L + 99L * 1_000_000 / 44_100, sink.getCurrentPositionUs(false))
+        assertEquals(88_200, state.sampleRateHz)
+        assertEquals(44_100, state.resampledFromHz)
+        assertFalse(state.bitPerfect)
+        assertEquals("Controlador propio: re-muestreado por Ondara · 44,1 → 88,2 kHz / 24 bits", state.formatLabel)
+        val decision = checkNotNull(routes.last()).decision
+        assertEquals(app.ondara.core.domain.audio.engine.OutputMode.PROCESSED, decision.mode)
+        assertEquals(88_200, decision.resampleToHz)
+        assertEquals(app.ondara.core.domain.audio.engine.LossReason.RATE_UNSUPPORTED, decision.loss)
+        // Fin de pista: la cola del SRC también suena antes de terminar.
+        sink.playToEndOfStream()
+        assertEquals(203 * 6, native.samples.size)
+        assertFalse(sink.isEnded)
+        native.played = 203
+        sink.playToEndOfStream()
+        assertTrue(sink.isEnded)
+        assertTrue(port.closed)
+        assertTrue(native.closed)
+    }
+
+    @Test
+    fun `sin cadena DSP una frecuencia no admitida vuelve a Android`() {
+        val sink = UsbDirectAudioSink(
+            supports = { _, _ -> true },
+            open = { _, _ -> UsbDirectOpenResult.RateUnsupported(setOf(48_000)) },
+            publish = { _, _ -> },
+            connected = { true },
+            dspChain = { null },
+        )
+        assertFalse(sink.start(config(rate = 44_100), 16))
+        assertEquals(UsbDirectOpenResult.Failure.UNSUPPORTED.message, sink.failure)
+    }
+
+    @Test
+    fun `lee las frecuencias del reloj UAC2 con GET_RANGE`() {
+        val alt = UacDescriptors.parse(UAC2).alts.first()
+        val transfer = recordingTransfer { request, data ->
+            if (request.request != 0x02) return@recordingTransfer -1
+            val reply = ByteBuffer.allocate(2 + 3 * 12).order(ByteOrder.LITTLE_ENDIAN).putShort(3)
+            listOf(Triple(44_100, 44_100, 0), Triple(96_000, 96_000, 0), Triple(176_400, 192_000, 15_600))
+                .forEach { (min, max, step) -> reply.putInt(min).putInt(max).putInt(step) }
+            reply.array().copyInto(data)
+            reply.capacity()
+        }
+        assertEquals(setOf(44_100, 96_000, 176_400, 192_000), transfer.clockRates(alt))
+    }
+
     @Test
     fun `de extremo a extremo el hash de lo que sale por USB confirma o desmiente el bit-perfect`() {
         for (corrupt in listOf(false, true)) {

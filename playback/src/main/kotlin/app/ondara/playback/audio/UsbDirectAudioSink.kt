@@ -9,6 +9,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.domain.audio.engine.BitPerfectVerification
+import app.ondara.core.domain.audio.engine.DitherMode
+import app.ondara.core.domain.audio.engine.LossReason
+import app.ondara.core.domain.audio.engine.OutputConfig
+import app.ondara.core.domain.audio.engine.OutputPolicy
+import app.ondara.core.domain.audio.engine.PcmFormat
+import app.ondara.core.domain.audio.engine.SampleEncoding
+import app.ondara.core.domain.audio.engine.SrcQuality
+import app.ondara.core.dsp.DspChainConfig
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.min
@@ -32,6 +40,10 @@ internal class UsbDirectAudioSink(
     private val nowNs: () -> Long = System::nanoTime,
     /** Base de la «Ruta de la señal» al abrir el DAC; `null` al soltarlo. */
     private val route: (UsbRouteInfo?) -> Unit = {},
+    /** Configuración del motor para el DAC conectado (calidad del SRC, dither, frecuencia fija). */
+    private val engine: () -> OutputConfig? = { null },
+    /** Cadena DSP configurada para la ruta PROCESSED, o `null` si no está disponible. */
+    private val dspChain: (DspChainConfig) -> DspPort? = DspPort::native,
 ) : AudioSink {
     private var session: UsbDirectSession? = null
     private var format: Format? = null
@@ -58,6 +70,11 @@ internal class UsbDirectAudioSink(
     private var verifier: BitPerfectVerifier? = null
     private var flacCheck: FlacMd5Check? = null
     private var trim: GaplessTrim? = null
+
+    /** Ruta PROCESSED: el flujo de la sesión es un [ResamplingIsoStream] y [resample] describe la conversión. */
+    private var resampler: ResamplingIsoStream? = null
+    private var resample: UsbResample? = null
+    private var codec: String? = null
     var failure: String? = null
         private set
 
@@ -71,28 +88,86 @@ internal class UsbDirectAudioSink(
     ): Boolean {
         configure(config)
         sourceBits = decodedSourceBits
+        this.codec = codec
         val pcm = encoding ?: return fail("Codificación PCM no admitida por el controlador propio")
         val bits = bitsRequired(pcm, decodedSourceBits)
         validate(config, pcm, decodedSourceBits)?.let { return fail(it) }
         publish(null, UsbDirectState(claimed = true))
-        val result = usbCall { open(config.format, bits) } ?: UsbDirectOpenResult.Failure.START
-        val opened = when (result) {
-            is UsbDirectOpenResult.Started -> result.session
-            is UsbDirectOpenResult.Failure -> return fail(result.message)
-        }
+        val opened = openSession(config.format, pcm, bits) ?: return false
         session = opened
         verifier = if (opened.hashesOutput) BitPerfectVerifier(pcm, bits, config.format.channelCount, config.format.sampleRate) else null
-        val source = config.format
+        beginTrack(config.format, pcm, flac, trimStart)
+        if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
+        publish(opened, UsbDirectState(claimed = true))
+        route(UsbRouteInfo.of(codec, config.format.sampleRate, config.format.channelCount, pcm, decodedSourceBits, opened, resample))
+        return true
+    }
+
+    /**
+     * Bit a bit a la frecuencia de la fuente; si el DAC no la admite (o hay frecuencia fija en los ajustes), ruta
+     * PROCESSED con el SRC de Ondara. `null` tras registrar el fallo.
+     */
+    private fun openSession(source: Format, pcm: UsbPcm, bits: Int): UsbDirectSession? {
+        val settings = engine()
+        val fixed = settings?.fixedSampleRateHz?.takeIf { it != source.sampleRate }
+        fixed?.let { openResampled(source, pcm, setOf(it), LossReason.FIXED_RATE, settings) }?.let { return it }
+        val result = usbCall { open(source, bits) } ?: UsbDirectOpenResult.Failure.START
+        val failure = when (result) {
+            is UsbDirectOpenResult.Started -> return result.session
+            is UsbDirectOpenResult.RateUnsupported ->
+                openResampled(source, pcm, result.rates, LossReason.RATE_UNSUPPORTED, settings)?.let { return it } ?: result.message
+            is UsbDirectOpenResult.Failure -> result.message
+        }
+        fail(failure)
+        return null
+    }
+
+    /** Recorte gapless y comprobación MD5 de una pista nueva (al abrir o al seguir la sesión). O(1). */
+    private fun beginTrack(source: Format, pcm: UsbPcm, flac: FlacReference?, trimStart: Boolean) {
         trim = if (source.encoderDelay > 0 || source.encoderPadding > 0) {
             GaplessTrim(source.channelCount * pcm.bytes, if (trimStart) source.encoderDelay else 0, source.encoderPadding)
         } else {
             null
         }
-        flacCheck = flac?.takeIf { it.channels == config.format.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
-        if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
-        publish(opened, UsbDirectState(claimed = true))
-        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, opened))
-        return true
+        flacCheck = flac?.takeIf { it.channels == source.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
+    }
+
+    /**
+     * Ruta PROCESSED (principio 3): el DAC no admite la frecuencia de la fuente (o hay frecuencia fija). Abre el DAC a
+     * la mejor frecuencia disponible ([OutputPolicy.bestRate]: múltiplo entero de la misma familia si existe) con la
+     * mayor profundidad que acepte (24, si no 16) y pone delante la cadena nativa. `null` si no se puede. O(r).
+     */
+    private fun openResampled(
+        source: Format, pcm: UsbPcm, rates: Set<Int>, loss: LossReason, settings: OutputConfig?,
+    ): UsbDirectSession? {
+        val target = OutputPolicy.bestRate(source.sampleRate, rates) ?: return null
+        val output = source.buildUpon().setSampleRate(target).build()
+        val session = RESAMPLED_BITS.firstNotNullOfOrNull { bits ->
+            (usbCall { open(output, bits) } as? UsbDirectOpenResult.Started)?.session
+        } ?: return null
+        val alt = session.alt
+        val outFormat = PcmFormat(target, source.channelCount, UsbRouteInfo.dacEncoding(alt), alt.bitResolution)
+        val dither = settings?.dither ?: DitherMode.AUTO
+        val chain = dspChain(
+            DspChainConfig(
+                input = PcmFormat(source.sampleRate, source.channelCount, pcm.engineEncoding, pcm.engineBits),
+                output = outFormat,
+                limiterEnabled = true,
+                ceilingDbtp = settings?.preamp?.limiterCeilingDbtp ?: DEFAULT_CEILING_DBTP,
+                dither = dither,
+                srcQuality = settings?.srcQuality ?: SrcQuality.VERY_HIGH,
+            ),
+        )
+        if (chain == null) {
+            usbCall(session::close)
+            return null
+        }
+        val stream = ResamplingIsoStream(
+            session.stream, chain, source.channelCount * pcm.bytes, outFormat.frameBytes, source.sampleRate, target,
+        )
+        resampler = stream
+        resample = UsbResample(target, alt.bitResolution.takeIf { dither != DitherMode.OFF }, loss)
+        return session.wrap(stream)
     }
 
     /**
@@ -121,13 +196,9 @@ internal class UsbDirectAudioSink(
         format = source
         sourceBits = decodedSourceBits
         floatExact = true
-        trim = if (source.encoderDelay > 0 || source.encoderPadding > 0) {
-            GaplessTrim(source.channelCount * pcm.bytes, source.encoderDelay, source.encoderPadding)
-        } else {
-            null
-        }
-        flacCheck = flac?.takeIf { it.channels == source.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
-        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, active))
+        beginTrack(source, pcm, flac, trimStart = true)
+        this.codec = codec
+        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, active, resample))
     }
 
     private fun validate(config: AudioSink.AudioSinkConfig, pcm: UsbPcm, decodedBits: Int?): String? = when {
@@ -181,7 +252,11 @@ internal class UsbDirectAudioSink(
                 return true
             }
         }
-        if (writtenFrames > playedFrames) return false
+        if (writtenFrames > playedFrames) {
+            // Discontinuidad real: con re-muestreo, la cola de la cadena tiene que salir para que todo suene.
+            resampler?.let { usbCall(it::drain) }
+            return false
+        }
         anchorUs = presentationTimeUs
         anchorFrames = writtenFrames
         if (discontinuity) listener?.onPositionDiscontinuity()
@@ -193,8 +268,10 @@ internal class UsbDirectAudioSink(
         val frameBytes = channels * pcm.bytes
         if (buffer.remaining() % frameBytes != 0) return fail("El decodificador entregó un fotograma PCM incompleto")
         val offset = buffer.position()
-        val target = prepare(buffer, active, pcm, channels, frameBytes) ?: return false
-        val targetFrameBytes = active.alt.subslotBytes * channels
+        // Con re-muestreo, el envolvente recibe el PCM de la fuente tal cual (la cadena empaqueta para el DAC).
+        val resampling = resampler != null
+        val target = if (resampling) buffer else prepare(buffer, active, pcm, channels, frameBytes) ?: return false
+        val targetFrameBytes = if (resampling) frameBytes else active.alt.subslotBytes * channels
         val bytes = usbCall { active.stream.write(target) } ?: return fail("Se interrumpió el envío isócrono")
         val frames = bytes / targetFrameBytes
         val accepted = buffer.duplicate().apply { position(offset) }
@@ -241,13 +318,9 @@ internal class UsbDirectAudioSink(
             return
         }
         val now = nowNs()
-        val firstPcm = playedFrames == 0L && progress > 0L
-        val advanced = progress > playedFrames
-        if (advanced) {
-            if (playedFrames == 0L) listener?.onPositionAdvancing(System.currentTimeMillis())
-            playedFrames = progress
-            lastProgressNs = now
-        }
+        val firstPcm = advance(progress, now)
+        // Fin de pista con re-muestreo: las colas del SRC y del limitador también tienen que sonar.
+        if (draining) resampler?.let { usbCall(it::drain) }
         verifier?.takeIf { it.hasPending }?.let { v -> usbCall(active.stream::stats)?.let { v.check(progress, it) } }
         if (playing && writtenFrames > playedFrames && now - lastProgressNs > STALL_NS) {
             fail("El DAC dejó de recibir audio")
@@ -260,19 +333,32 @@ internal class UsbDirectAudioSink(
         }
     }
 
+    /** Avanza la posición confirmada en el bus. Devuelve si es el primer PCM que suena. O(1). */
+    private fun advance(progress: Long, now: Long): Boolean {
+        val first = playedFrames == 0L && progress > 0L
+        if (progress > playedFrames) {
+            if (playedFrames == 0L) listener?.onPositionAdvancing(System.currentTimeMillis())
+            playedFrames = progress
+            lastProgressNs = now
+        }
+        return first
+    }
+
     private fun publishProgress(active: UsbDirectSession) {
         val stats = usbCall(active.stream::stats) ?: return
         val audible = playing && playedFrames > 0L
         val pcm = checkNotNull(encoding)
         val bits = sourceBits
-        val exact = bits != null && if (pcm == UsbPcm.FLOAT) floatExact && bits <= active.alt.bitResolution else bits <= pcm.bits
+        val exact = resampler == null && bits != null &&
+            if (pcm == UsbPcm.FLOAT) floatExact && bits <= active.alt.bitResolution else bits <= pcm.bits
         // Un hash distinto anula el bit-perfect deducido del formato: manda la medida.
         val verification = verifier?.state?.takeIf { exact } ?: BitPerfectVerification.NOT_CHECKED
         publish(
             active,
             UsbDirectState(
                 claimed = true,
-                sampleRateHz = format?.sampleRate?.takeIf { audible },
+                sampleRateHz = (resample?.toHz ?: format?.sampleRate)?.takeIf { audible },
+                resampledFromHz = format?.sampleRate?.takeIf { audible && resample != null },
                 bitDepth = active.alt.bitResolution.takeIf { audible },
                 bitPerfect = audible && exact && verification != BitPerfectVerification.MISMATCH,
                 underruns = stats.underruns,
@@ -298,6 +384,8 @@ internal class UsbDirectAudioSink(
         if (session != null) route(null)
         session?.let { usbCall(it::close) }
         session = null
+        resampler = null
+        resample = null
         verifier = null
         flacCheck = null
         conversionInput = null
@@ -377,6 +465,21 @@ internal class UsbDirectAudioSink(
     override fun disableTunneling() = Unit
     override fun setVolume(volume: Float) = Unit
 }
+
+/** Profundidades que se piden al DAC para la salida re-muestreada, de mayor a menor. */
+private val RESAMPLED_BITS = listOf(24, 16)
+private const val DEFAULT_CEILING_DBTP = -1.0
+
+/** Codificación de la cadena DSP para el PCM que entrega Media3 (bits útiles alineados arriba). O(1). */
+private val UsbPcm.engineEncoding: SampleEncoding
+    get() = when (this) {
+        UsbPcm.INT16 -> SampleEncoding.INT16
+        UsbPcm.INT24 -> SampleEncoding.INT24_PACKED
+        UsbPcm.INT32 -> SampleEncoding.INT32
+        UsbPcm.FLOAT -> SampleEncoding.FLOAT32
+    }
+
+private val UsbPcm.engineBits: Int get() = if (this == UsbPcm.FLOAT) Float.SIZE_BITS else bits
 
 private fun bitsRequired(pcm: UsbPcm, sourceBits: Int?): Int =
     if (pcm != UsbPcm.FLOAT && sourceBits != null) sourceBits.coerceIn(MIN_INTEGER_BITS, pcm.bits) else pcm.bits

@@ -12,7 +12,12 @@ import app.ondara.core.domain.audio.engine.SignalPathBuilder
 import app.ondara.core.domain.audio.engine.SignalPathInput
 import app.ondara.core.domain.audio.engine.SignalPathReport
 import app.ondara.core.domain.audio.engine.UsbTransport
+import app.ondara.core.domain.audio.engine.LossReason
+import app.ondara.core.usbaudio.StreamingAlt
 import app.ondara.core.usbaudio.SyncType
+
+/** Ondara re-muestrea hacia [toHz] porque el DAC no admite la fuente ([LossReason.RATE_UNSUPPORTED]) o por frecuencia fija. */
+internal data class UsbResample(val toHz: Int, val ditherBits: Int?, val loss: LossReason)
 
 /**
  * Lo que el sink USB sabe de la pista al abrir el DAC: base de la «Ruta de la señal». El volumen por hardware y la
@@ -32,7 +37,7 @@ internal data class UsbRouteInfo(
                 codec = codec,
                 source = source,
                 decision = decision,
-                gain = GainPlan(hardwareDb = hardwareDb, digitalGainDb = 0.0, softwareVolumeDb = 0.0, limiter = false),
+                gain = GainPlan(hardwareDb = hardwareDb, digitalGainDb = 0.0, softwareVolumeDb = 0.0, limiter = decision.usesOndaraChain),
                 deviceName = deviceName,
                 usbTransport = transport,
                 verification = verification,
@@ -45,11 +50,14 @@ internal data class UsbRouteInfo(
          * conocida, la ruta es BIT_PERFECT; si llega float sin saber de cuántos bits venía, se entrega sin pasar por
          * Android pero no se puede afirmar que sea bit a bit → DIRECT. O(1).
          */
-        fun of(codec: String?, sampleRate: Int, channels: Int, pcm: UsbPcm, sourceBits: Int?, session: UsbDirectSession): UsbRouteInfo {
+        fun of(
+            codec: String?, sampleRate: Int, channels: Int, pcm: UsbPcm, sourceBits: Int?, session: UsbDirectSession,
+            resample: UsbResample? = null,
+        ): UsbRouteInfo {
             val bits = sourceBits ?: pcm.bits.takeUnless { pcm == UsbPcm.FLOAT }
             val source = PcmFormat(sampleRate, channels, bits?.let(::integerEncoding) ?: SampleEncoding.FLOAT32, bits ?: Float.SIZE_BITS)
             val alt = session.alt
-            val output = PcmFormat(sampleRate, channels, containerEncoding(alt.subslotBytes, alt.bitResolution), alt.bitResolution)
+            val output = PcmFormat(resample?.toHz ?: sampleRate, channels, dacEncoding(alt), alt.bitResolution)
             val mode = if (bits != null) OutputMode.BIT_PERFECT else OutputMode.DIRECT
             val sync = when (alt.endpoint.sync) {
                 SyncType.ASYNC -> "asíncrono"
@@ -57,7 +65,10 @@ internal data class UsbRouteInfo(
                 SyncType.SYNC -> "síncrono"
                 SyncType.NONE -> "sin sincronía"
             }
-            return UsbRouteInfo(codec, source, RouteDecision(mode, output), UsbTransport(session.highSpeed, sync))
+            val decision = resample?.let {
+                RouteDecision(OutputMode.PROCESSED, output, resampleToHz = it.toHz, ditherBits = it.ditherBits, loss = it.loss)
+            } ?: RouteDecision(mode, output)
+            return UsbRouteInfo(codec, source, decision, UsbTransport(session.highSpeed, sync))
         }
 
         private fun integerEncoding(bits: Int) = when {
@@ -66,10 +77,11 @@ internal data class UsbRouteInfo(
             else -> SampleEncoding.INT32
         }
 
-        private fun containerEncoding(bytes: Int, bits: Int) = when {
-            bytes <= 2 -> SampleEncoding.INT16
-            bytes == 3 -> SampleEncoding.INT24_PACKED
-            bits <= 24 -> SampleEncoding.INT24_IN_32
+        /** Contenedor del ajuste alternativo del DAC (24 en 32 alineado arriba, como USB Audio). O(1). */
+        fun dacEncoding(alt: StreamingAlt) = when {
+            alt.subslotBytes <= 2 -> SampleEncoding.INT16
+            alt.subslotBytes == 3 -> SampleEncoding.INT24_PACKED
+            alt.bitResolution <= 24 -> SampleEncoding.INT24_IN_32
             else -> SampleEncoding.INT32
         }
 

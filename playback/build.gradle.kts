@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:domain"))
     implementation(project(":core:usbaudio"))
+    implementation(project(":core:dsp"))
     implementation(project(":core:data"))
     implementation(project(":core:database"))
     api(libs.media3.exoplayer)

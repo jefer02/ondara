@@ -6,6 +6,7 @@ import app.ondara.core.domain.audio.engine.toUacUnits
 import app.ondara.core.usbaudio.ControlAccess
 import app.ondara.core.usbaudio.StreamingAlt
 import app.ondara.core.usbaudio.UacPlaybackControl
+import app.ondara.core.usbaudio.UacDescriptors
 import app.ondara.core.usbaudio.UacVersion
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -178,6 +179,35 @@ private fun UsbControlTransfer.volumeRange(request: UacRequest, uac2: Boolean): 
 }
 
 /** Valores UAC en bruto (1/256 dB para volumen, Hz para reloj). */
+/**
+ * Frecuencias que declara el reloj del DAC (UAC2 `GET_RANGE`), siguiendo los selectores desde el reloj del
+ * terminal. Un rango continuo se reduce a las frecuencias estándar que contiene. O(e·r).
+ */
+internal fun UsbControlTransfer.clockRates(alt: StreamingAlt): Set<Int> {
+    val control = alt.control ?: return emptySet()
+    val rates = sortedSetOf<Int>()
+    val seen = mutableSetOf<Int>()
+    fun visit(id: Int) {
+        if (!seen.add(id)) return
+        val flags = control.clockSources[id]
+        if (flags == null) {
+            control.clockSelectors[id]?.forEach(::visit)
+            return
+        }
+        if (flags and READABLE == 0) return
+        ranges(entity(control, id, FREQUENCY), Int.SIZE_BYTES)?.forEach { range ->
+            if (range.min == range.max) rates += range.min
+            UacDescriptors.STANDARD_RATES.filterTo(rates) { range.accepts(it) }
+        }
+    }
+    visit(control.terminalClockId)
+    return rates.filter { it > 0 }.toSet()
+}
+
+/** Frecuencias de un ajuste UAC1 según sus descriptores (discretas o rango continuo). O(r). */
+internal fun StreamingAlt.declaredRates(): Set<Int> =
+    sampleRates.toSet() + UacDescriptors.STANDARD_RATES.filter { sampleRateRangeHz?.contains(it) == true }
+
 private data class UacRange(val min: Int, val max: Int, val step: Int) {
     fun accepts(value: Int): Boolean = value in min..max && (step <= 0 || (value - min) % step == 0)
 }

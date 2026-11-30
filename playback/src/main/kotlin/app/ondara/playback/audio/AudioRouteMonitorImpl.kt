@@ -20,6 +20,8 @@ import androidx.core.content.ContextCompat
 import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.domain.audio.engine.AudioEngineSettings
+import app.ondara.core.domain.audio.engine.OutputConfig
+import app.ondara.core.domain.audio.engine.OutputKey
 import app.ondara.core.domain.audio.engine.RouteDecision
 import app.ondara.core.domain.audio.engine.SignalPathReport
 import app.ondara.core.model.AudioOutputRoute
@@ -115,6 +117,12 @@ class AudioRouteMonitorImpl @Inject constructor(
 
     @Volatile
     private var usbRoute: UsbRouteInfo? = null
+
+    /** Configuración del motor del DAC que tiene el controlador propio (por VID:PID y número de serie). O(1). */
+    internal fun directEngineConfig(): OutputConfig? = directTarget?.device?.let { device ->
+        val serial = runCatching { device.serialNumber }.getOrNull()
+        engineSettings.configFor(OutputKey.usb(device.vendorId, device.productId, serial))
+    }
 
     /** El sink USB abrió (o soltó) el DAC para una pista. */
     internal fun publishUsbRoute(info: UsbRouteInfo?) {

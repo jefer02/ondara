@@ -371,6 +371,7 @@ class PlayerFactory @Inject constructor(
             publish = routes::publishDirect,
             connected = { routes.directTarget?.device == opened?.device && opened != null },
             route = routes::publishUsbRoute,
+            engine = routes::directEngineConfig,
         )
     }
 }
