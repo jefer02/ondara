@@ -16,6 +16,9 @@ internal object NativeUsb {
         feedbackEndpoint: Int,
         feedbackInterval: Int,
         bufferMs: Int,
+        feedbackBytes: Int,
+        containerBytes: Int,
+        hashValidBits: Int,
     ): Long
 
     external fun start(handle: Long, urbCount: Int, urbDurationMs: Int): Int

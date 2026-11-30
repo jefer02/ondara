@@ -9,16 +9,24 @@ namespace {
 
 IsoStream* stream(jlong handle) { return reinterpret_cast<IsoStream*>(static_cast<uintptr_t>(handle)); }
 
+jlong doubleBits(double value) {
+    jlong bits;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 }  // namespace
 
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_app_ondara_core_usbdriver_NativeUsb_create(
     JNIEnv*, jobject, jint fd, jint endpoint, jint maxPacketBytes, jboolean highSpeed, jint interval,
-    jint sampleRate, jint frameBytes, jint feedbackEndpoint, jint feedbackInterval, jint bufferMs) {
+    jint sampleRate, jint frameBytes, jint feedbackEndpoint, jint feedbackInterval, jint bufferMs,
+    jint feedbackBytes, jint containerBytes, jint hashValidBits) {
     auto* value = new (std::nothrow) IsoStream({
         fd, endpoint, maxPacketBytes, highSpeed == JNI_TRUE, interval, sampleRate,
-        frameBytes, feedbackEndpoint, feedbackInterval, bufferMs,
+        frameBytes, feedbackEndpoint, feedbackInterval, bufferMs, feedbackBytes, containerBytes, hashValidBits,
     });
     return static_cast<jlong>(reinterpret_cast<uintptr_t>(value));
 }
@@ -58,9 +66,12 @@ JNIEXPORT jlongArray JNICALL Java_app_ondara_core_usbdriver_NativeUsb_stats(JNIE
     const auto stats = stream(handle)->stats();
     const jlong values[] = {
         static_cast<jlong>(stats.underruns), stats.feedbackRate16, static_cast<jlong>(stats.urbErrors),
+        static_cast<jlong>(stats.bufferedBytes), static_cast<jlong>(stats.capacityBytes),
+        doubleBits(stats.clockDriftPpm), doubleBits(stats.audioThreadLoad), static_cast<jlong>(stats.feedbackRejected),
+        static_cast<jlong>(stats.hashValue), static_cast<jlong>(stats.hashedFrames),
     };
-    jlongArray result = env->NewLongArray(3);
-    if (result != nullptr) env->SetLongArrayRegion(result, 0, 3, values);
+    jlongArray result = env->NewLongArray(std::size(values));
+    if (result != nullptr) env->SetLongArrayRegion(result, 0, std::size(values), values);
     return result;
 }
 

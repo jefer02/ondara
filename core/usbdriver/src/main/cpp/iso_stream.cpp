@@ -26,6 +26,17 @@ int usbIoctl(int fd, unsigned long request, void* argument) {
     return result < 0 ? errno : 0;
 }
 
+void signalFd(int fd) {
+    const uint64_t one = 1;
+    while (::write(fd, &one, sizeof(one)) < 0 && errno == EINTR) {}
+}
+
+int64_t monotonicNs() {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
 bool disconnected(int error) { return error == ENODEV || error == ESHUTDOWN; }
 
 void raisePriority() {
@@ -57,14 +68,17 @@ bool IsoStream::Transfer::allocate(int endpoint, int packets, int bytesPerPacket
 bool IsoStream::Transfer::isFeedback() const { return (urb->endpoint & 0x80) != 0; }
 
 IsoStream::IsoStream(Config config)
-    : config_(config), packetizer_(config.sampleRate, config.highSpeed, config.interval) {}
+    : config_(config), packetizer_(config.sampleRate, config.highSpeed, config.interval),
+      hash_(config.containerBytes, config.hashValidBits,
+            config.containerBytes > 0 ? config.frameBytes / config.containerBytes : 1) {}
 
 IsoStream::~IsoStream() {
     if (startedThread_) {
         stopping_.store(true, std::memory_order_release);
-        wake();
+        signalFd(wakeFd_);
         pthread_join(thread_, nullptr);
     }
+    if (ackFd_ >= 0) ::close(ackFd_);
     if (wakeFd_ >= 0) ::close(wakeFd_);
     if (fd_ >= 0) ::close(fd_);
 }
@@ -75,6 +89,15 @@ int IsoStream::prepare(int urbCount, int urbDurationMs) {
         config_.interval < 1 || config_.interval > (config_.highSpeed ? 4 : 1) ||
         urbCount < 2 || urbCount > kMaxUrbsPerEndpoint || urbDurationMs < 1 || urbDurationMs > 16) {
         return EINVAL;
+    }
+    if (config_.hashValidBits != 0 &&
+        (config_.containerBytes < 1 || config_.containerBytes > 4 ||
+         config_.frameBytes % config_.containerBytes != 0 || config_.hashValidBits < 1 ||
+         config_.hashValidBits > config_.containerBytes * 8)) return EINVAL;
+    if (config_.hashValidBits) hashValue_.store(hash_.hashValue());
+    if (config_.feedbackBytes != 0) {
+        if (config_.feedbackBytes != 3 && config_.feedbackBytes != 4) return EINVAL;
+        feedbackBytes_ = config_.feedbackBytes;
     }
     const bool feedback = config_.feedbackEndpoint != 0;
     if (feedback && (config_.feedbackEndpoint < 0x81 || config_.feedbackEndpoint > 0x8f ||
@@ -95,6 +118,8 @@ int IsoStream::prepare(int urbCount, int urbDurationMs) {
     if (fd_ < 0) return errno;
     wakeFd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (wakeFd_ < 0) return errno;
+    ackFd_ = eventfd(0, EFD_CLOEXEC);
+    if (ackFd_ < 0) return errno;
 
     const int outPackets = std::max(1, urbDurationMs * packetizer_.packetsPerSecond() / 1000);
     const int ticksPerMs = config_.highSpeed ? 8 : 1;
@@ -125,9 +150,9 @@ int IsoStream::start(int urbCount, int urbDurationMs) {
     startedThread_ = true;
 
     // start solo confirma tras comprobar que el kernel acepta las URB iniciales.
-    std::unique_lock lock(controlMutex_);
-    controlDone_.wait(lock, [this] { return startupResult_ >= 0; });
-    return startupResult_;
+    while (startupResult_.load(std::memory_order_acquire) < 0) waitForAck();
+    if (startupResult_.load() == 0) hint_.start(tid_, urbDurationMs * 1000000LL);
+    return startupResult_.load();
 }
 
 void* IsoStream::entry(void* stream) {
@@ -137,20 +162,22 @@ void* IsoStream::entry(void* stream) {
 
 void IsoStream::run() {
     raisePriority();
+    tid_ = gettid();
     const int result = prime();
-    {
-        std::lock_guard lock(controlMutex_);
-        startupResult_ = result;
-        controlDone_.notify_all();
-    }
+    startupResult_.store(result, std::memory_order_release);
+    signalFd(ackFd_);
     if (result != 0) fail(result);
+    int64_t window = monotonicNs(), busy = 0;
 
     while (!stopping_.load(std::memory_order_acquire) && error() == 0) {
+        const auto begin = monotonicNs();
         applyControl();
         // En usbfs POLLOUT indica URB completadas; eventfd despierta para un control o cierre.
         pollfd fds[] = {{fd_, POLLOUT, 0}, {wakeFd_, POLLIN, 0}};
+        const auto beforePoll = monotonicNs();
         const int ready = poll(fds, 2, kCompletionTimeoutMs);
         if (ready < 0 && errno == EINTR) continue;
+        const auto afterPoll = monotonicNs();
         if (ready <= 0) {
             fail(ready == 0 ? ETIMEDOUT : errno);
             break;
@@ -165,13 +192,19 @@ void IsoStream::run() {
             break;
         }
         if (fds[0].revents & POLLOUT) reapReady();
+        const auto end = monotonicNs();
+        const auto work = (beforePoll - begin) + (end - afterPoll);
+        hint_.record(std::max<int64_t>(1, work));
+        busy += work;
+        if (end - window >= 1000000000LL) {
+            audioThreadLoad_.store(static_cast<double>(busy) / (end - window), std::memory_order_relaxed);
+            window = end;
+            busy = 0;
+        }
     }
     cancelAndDrain();
-    {
-        std::lock_guard lock(controlMutex_);
-        finished_ = true;
-        controlDone_.notify_all();
-    }
+    finished_.store(true, std::memory_order_release);
+    signalFd(ackFd_);
 }
 
 int IsoStream::prime() {
@@ -188,7 +221,7 @@ int IsoStream::prime() {
         int result = submit(transfer);
         // Algunos DAC FS anuncian un máximo de 3 bytes. Se intenta 4 primero para
         // aceptar también los FS que envían 16.16. usbcore devuelve EMSGSIZE si no cabe.
-        if (i == 0 && transfer.isFeedback() && !config_.highSpeed && result == EMSGSIZE) {
+        if (i == 0 && transfer.isFeedback() && !config_.highSpeed && config_.feedbackBytes == 0 && result == EMSGSIZE) {
             feedbackBytes_ = 3;
             result = submit(transfer);
         }
@@ -252,7 +285,7 @@ IsoStream::Transfer* IsoStream::findTransfer(const usbdevfs_urb* urb) {
 }
 
 void IsoStream::reapReady() {
-    while (!stopping_.load(std::memory_order_acquire) && error() == 0) {
+    for (size_t i = 0; i < transferCount_ && !stopping_.load(std::memory_order_acquire) && error() == 0; ++i) {
         applyControl();
         // REAPURBNDELAY escribe el puntero a la URB completada y devuelve EAGAIN
         // si la cola está vacía. Así queda libre el hilo para atender el eventfd.
@@ -292,12 +325,18 @@ void IsoStream::complete(Transfer& transfer) {
                 applyFeedback(transfer.data.get() + offset, desc.actual_length);
             }
         } else {
-            if (transfer.generation == generation_) {
-                played += std::min(transfer.realBytes[i], desc.actual_length) / config_.frameBytes;
+            if (transfer.generation == generation_ && urb.status == 0) {
+                const auto real = std::min(transfer.realBytes[i], desc.actual_length);
+                played += real / config_.frameBytes;
+                if (config_.hashValidBits && real) hash_.update(transfer.data.get() + offset, real);
             }
             if (desc.actual_length != desc.length && status == 0) status = EIO;
         }
         offset += desc.length;
+    }
+    if (!feedback && config_.hashValidBits && transfer.generation == generation_) {
+        hashValue_.store(hash_.hashValue(), std::memory_order_relaxed);
+        hashedFrames_.store(hash_.hashedFrames(), std::memory_order_relaxed);
     }
     playedFrames_.fetch_add(played, std::memory_order_relaxed);
     auto& streak = feedback ? feedbackErrorStreak_ : outputErrorStreak_;
@@ -318,6 +357,9 @@ void IsoStream::applyFeedback(const uint8_t* data, size_t size) {
     const int64_t perPacket = rate16 * (config_.highSpeed ? 1 << (config_.interval - 1) : 1);
     if (perPacket != 0 && packetizer_.applyFeedback(perPacket, config_.maxPacketBytes / config_.frameBytes)) {
         feedbackRate16_.store(perPacket, std::memory_order_relaxed);
+        clockDriftPpm_.store(packetizer_.clockDriftPpm(), std::memory_order_relaxed);
+    } else {
+        feedbackRejected_.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -357,41 +399,39 @@ void IsoStream::fail(int error) {
     error_.compare_exchange_strong(noError, error, std::memory_order_release, std::memory_order_relaxed);
 }
 
-void IsoStream::wake() {
-    const uint64_t signal = 1;
-    while (::write(wakeFd_, &signal, sizeof(signal)) < 0 && errno == EINTR) {}
+void IsoStream::waitForAck() {
+    uint64_t signals;
+    while (::read(ackFd_, &signals, sizeof(signals)) < 0 && errno == EINTR) {}
 }
 
 void IsoStream::request(Control command) {
-    std::unique_lock lock(controlMutex_);
-    if (!finished_) {
-        control_.store(command, std::memory_order_release);
-        wake();
-        controlDone_.wait(lock, [this] {
-            return finished_ || control_.load(std::memory_order_acquire) == Control::None;
-        });
-    }
-    if (finished_ && command == Control::Flush) {
-        ring_.discard();
-        playedFrames_.store(0, std::memory_order_relaxed);
+    control_.store(command, std::memory_order_relaxed);
+    const auto sequence = requested_.fetch_add(1, std::memory_order_release) + 1;
+    signalFd(wakeFd_);
+    while (!finished_.load(std::memory_order_acquire) && acknowledged_.load(std::memory_order_acquire) != sequence)
+        waitForAck();
+    if (finished_.load(std::memory_order_acquire) && command == Control::Flush) resetPosition();
+}
+
+void IsoStream::resetPosition() {
+    ring_.discard();
+    ++generation_;
+    playedFrames_.store(0, std::memory_order_relaxed);
+    if (config_.hashValidBits) {
+        hash_ = CanonicalPcmHash(config_.containerBytes, config_.hashValidBits, config_.frameBytes / config_.containerBytes);
+        hashValue_.store(hash_.hashValue(), std::memory_order_relaxed);
+        hashedFrames_.store(0, std::memory_order_relaxed);
     }
 }
 
 void IsoStream::applyControl() {
-    if (control_.load(std::memory_order_acquire) == Control::None) return;
-    std::lock_guard lock(controlMutex_);
+    const auto sequence = requested_.load(std::memory_order_acquire);
+    if (sequence == acknowledged_.load(std::memory_order_relaxed)) return;
     const auto command = control_.load(std::memory_order_relaxed);
-    if (command == Control::Flush) {
-        // JNI mantiene parado al productor hasta confirmar. Las URB antiguas
-        // siguen en el bus, pero ya no cuentan para la posición nueva.
-        ring_.discard();
-        ++generation_;
-        playedFrames_.store(0, std::memory_order_relaxed);
-    } else {
-        paused_ = command == Control::Pause;
-    }
-    control_.store(Control::None, std::memory_order_release);
-    controlDone_.notify_all();
+    if (command == Control::Flush) resetPosition();
+    else paused_ = command == Control::Pause;
+    acknowledged_.store(sequence, std::memory_order_release);
+    signalFd(ackFd_);
 }
 
 size_t IsoStream::write(const uint8_t* data, size_t size) {
@@ -405,7 +445,8 @@ void IsoStream::flush() { request(Control::Flush); }
 
 Stats IsoStream::stats() const {
     return {underruns_.load(std::memory_order_relaxed), feedbackRate16_.load(std::memory_order_relaxed),
-            urbErrors_.load(std::memory_order_relaxed)};
+            urbErrors_.load(std::memory_order_relaxed), bufferedBytes(), ring_.capacity(),
+            clockDriftPpm_.load(), audioThreadLoad_.load(), feedbackRejected_.load(), hashValue_.load(), hashedFrames_.load()};
 }
 
 }  // namespace ondara::usb

@@ -49,6 +49,8 @@ public:
     // Desde el consumidor, con el productor detenido durante flush.
     void discard() { read_.store(write_.load(std::memory_order_acquire), std::memory_order_release); }
 
+    size_t capacity() const { return capacity_; }
+
     // Desde el productor, cuyo cursor de escritura permanece estable en esta consulta.
     size_t bufferedBytes() const {
         return distance(write_.load(std::memory_order_relaxed), read_.load(std::memory_order_acquire));
