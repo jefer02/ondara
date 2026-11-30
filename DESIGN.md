@@ -246,3 +246,17 @@ shimmer, el stagger y el blur de las líneas de letra. El layout Cine usa la por
 - **Interacción**: tocarla abre "Información de audio" (`OndaraSheet`): fuente, proveedor, códec, bits, frecuencia,
   bitrate, canales, salida, DAC USB, bit-perfect y re-muestreo, con una nota de que la insignia no garantiza la ruta.
 - Mide ~22 dp para no mover los tiempos; la prueba de toque se amplía a 48 dp (`minimumTouchTargetSize`).
+
+## Motor de audio y Ruta de la señal (v7)
+
+- **Motor de audio** (Ajustes → Motor de audio, pantalla completa): arriba el panel **Ruta de la señal**; debajo,
+  «Salida» con píldoras por salida (la activa primero, «· conectado, activo») y su configuración en filas de
+  elección, deslizadores con valor («Ganancia · 0,0 dB») e interruptores. Las opciones no disponibles se muestran
+  con su motivo («Requiere un DAC con unidad de volumen…», «DSD nativo aún no disponible; se usa DoP»), nunca se
+  esconden en silencio. Los ajustes que aún no actúan llevan una nota bajo el control.
+- **Ruta de la señal** (panel con borde, `surface` elevada): titular de estado («Bit-perfect verificado»,
+  «Bit-perfect (sin verificar todavía)», «No bit-perfect: <motivo>»), minutos verificados y MD5 del decodificador
+  en texto secundario, etapas en orden (fuente → procesos → salida) y la etapa que altera las muestras en el color
+  de acento con «Se pierde aquí · <motivo>». Con el DAC reclamado, «Diagnóstico del motor USB»: llenado del búfer,
+  deriva en ppm, carga del hilo, vaciados y errores de URB.
+- También se abre sola desde la fila «Ruta de la señal» de «Información de audio» en el reproductor.

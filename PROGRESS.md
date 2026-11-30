@@ -29,7 +29,7 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | driver-bitperfect | Codex | gpt-6.2-astra / xhigh | ≈ 3 M | ≈ 50 k | |
 | driver-volumen-hw | Codex | gpt-6.2-sol / high | ≈ 2 M | ≈ 35 k | |
 | salidas-internas | Codex | gpt-6.2-sol / high | ≈ 2 M | ≈ 30 k | |
-| ajustes-motor | Codex | gpt-6.2-sol / medium | ≈ 2,5 M | ≈ 40 k | |
+| ajustes-motor | Codex | gpt-6.2-sol / medium | ≈ 2,5 M | ≈ 40 k | hecha por Codex (2.º intento) |
 | verificacion-audio | Claude | — | — | — | |
 | Claude (auditoría, interfaces, revisión, integración) | Claude | Opus 5.5 | ≈ 1,5 M | ≈ 120 k | |
 
@@ -42,8 +42,8 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | 2 | driver-bitperfect | Claude | hecha: hash, MD5 FLAC, gapless, SRC propio (ff342ad), mezclador de Android 14 como opción (ce699c1), cambio de frecuencia y seek sin soltar el DAC (d184d7d), DSD/DoP y DSD→PCM (ead922a) — Codex llegó al límite en `driver-bitperfect` (sin escribir nada); la terminó Claude Code |
 | 2 | driver-volumen-hw | Claude (Codex sin cupo hasta las 14:21) | hecha (9114736) |
 | 3 | salidas-internas | Claude | hecha (7b93469) — Codex llegó al límite en `salidas-internas` (sin escribir nada); la terminó Claude Code |
-| 3 | ajustes-motor | Codex (gpt-6.2-sol / medium) | en curso (lanzada 12:25 al volver a probar Codex) |
-| 4 | verificacion-audio | Claude | MEDICIONES_v7.md (host) escrito; falta lo de la ola 3 |
+| 3 | ajustes-motor | Codex (gpt-6.2-sol / medium) + Claude | hecha (merge cff5d65, cc86674) — falló una vez por el límite, se reanudó y Codex la terminó; Claude añadió avisos honestos y cableado |
+| 4 | verificacion-audio | Claude | hecha en host (MEDICIONES_v7.md §1–7); sin teléfono ni DAC |
 
 ## Hecho por Claude mientras corre la ola 1
 - 5f5ba3c: `OutputPolicy` (bit-perfect/directo/procesado/sistema, SRC al múltiplo entero, DSD), `planGain`
@@ -97,8 +97,15 @@ por DAC), `DacVolumePlayer` (sesión remota → `VolumeProviderCompat` absoluto,
   24 kHz, silencio −335 dBFS, DSD128), protección DoP en el controlador propio.
 - APK debug compila; `libondara_dsp.so` arm64 con los 5 símbolos JNI de DSD y alineación de 16 KiB.
 
-## Siguiente paso exacto
-1. Al llegar la notificación de `ajustes-motor`: revisar, compilar (Gradle uno a la vez), Roborazzi, integrar. Si
-   falla por el límite: reanudar una vez y, si no, terminarla Claude.
-2. Final: AGENT.md 91–, DESIGN.md (pantalla Motor de audio), INFORME_v7 (secciones 2, 5, 6), borrar worktrees,
-   APK final.
+## ajustes-motor: integración (Claude, 15:00–15:15)
+- Revisión de la pantalla de Codex: la ruta solo muestra datos publicados; correcto. Faltaba que la reproducción
+  leyera varios ajustes. Cableado: búfer USB → `IsoStreamConfig.bufferMs`, modo «Sistema» del DAC → sin
+  controlador propio, preamp por hardware → `DacVolumeController.setOffset`. Avisos en pantalla para ReplayGain,
+  URB, volumen Software HQ/Fijo y preamp digital en el DAC.
+- detekt (complejidad de `signalPathUi` y `engineOutputs`, espaciado en `Navigation.kt`) corregido.
+- Tests: playback 84, domain 93, settings 30 (incluye 6 capturas Roborazzi verificadas), todos en verde.
+
+## Checkpoint final (30-11-2026)
+- v7 completa en `feat/v7-motor-audio`, commits locales, sin `git push`. Informe: `docs/INFORME_v7.md`.
+- Worktrees de v7 borrados. Quedan dos de v6 con cambios sin commit (`t3-03c329ba`, `t3-82aff815`), sin tocar.
+- APK: `app/build/outputs/apk/debug/app-debug.apk`.

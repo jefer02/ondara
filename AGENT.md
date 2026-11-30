@@ -656,3 +656,14 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
     de Ondara si el mezclador va a otra frecuencia. El 0 dB SACD sale a −6 dBFS (sin recorte posible). DSD nativo
     (formato RAW de UAC2) no está implementado: se usa DoP. Un DAC sin decodificador DoP reproduciría ruido:
     por eso existe el modo «Convertir a PCM» por DAC.
+94. **Pantalla «Motor de audio» y panel «Ruta de la señal»** (`AudioEngineScreen`, `AudioEnginePresentation`;
+    Ajustes → Motor de audio, y desde «Información de audio» del reproductor). Configuración por salida (cada DAC
+    por VID:PID y serie, altavoz, cable, cada Bluetooth): modo, volumen, preamp (−20…+12 dB, techo del limitador
+    −3…−0,1 dBTP), ReplayGain, SRC, frecuencia fija, dither, DSD y el avanzado del DAC. La ruta solo muestra lo que
+    publican la ruta y el controlador: «Bit-perfect verificado» exige el hash VERIFIED; la etapa donde se pierde
+    el bit a bit lleva su motivo. **UI honesta**: lo que se guarda pero esta versión no aplica lo dice en la propia
+    pantalla (`PendingNotes`): ReplayGain, URB en vuelo/duración, volumen Software HQ/Fijo y preamp digital con el
+    controlador propio, y que en el DAC «Directo automático»/«Procesado HQ» no procesan salvo SRC. Sí se aplican:
+    el búfer USB (acotado por el quirk), el modo «Sistema» del DAC (no se abre el controlador propio) y el preamp
+    por hardware del DAC (`DacVolumeController.setOffset`, recortado a su máximo: conserva el bit a bit). Pantalla
+    hecha por Codex (gpt-6.2-sol); avisos, cableado y simplificación por Claude. 6 capturas Roborazzi (claro/oscuro).

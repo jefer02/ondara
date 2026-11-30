@@ -38,9 +38,9 @@ y un hilo de eventos más.
 | driver-nucleo | Codex (6 commits) + Claude | Hecha. **Codex llegó al límite en `driver-nucleo`; la terminó Claude Code** |
 | dsp-limpio | Codex (5 commits) + Claude | Hecha. **Codex llegó al límite en `dsp-limpio`; la terminó Claude Code** |
 | driver-volumen-hw | Claude (Codex sin cupo) | Hecha |
-| driver-bitperfect | Claude (verificación, gapless, SRC, ruta) + Codex (DSD/DoP, cambio de frecuencia) | _(se completa al integrar)_ |
-| salidas-internas | Codex | _(se completa al integrar)_ |
-| ajustes-motor | Codex | _(se completa al integrar)_ |
+| driver-bitperfect | Claude | Hecha: hash, MD5, gapless, SRC propio, cambio de frecuencia sin soltar el DAC, DSD/DoP y DSD→PCM. **Codex llegó al límite en `driver-bitperfect`; la terminó Claude Code** |
+| salidas-internas | Claude | Hecha. **Codex llegó al límite en `salidas-internas`; la terminó Claude Code** |
+| ajustes-motor | Codex (gpt-6.2-sol) + Claude | Hecha. Codex escribió la pantalla, la navegación y los tests (3 commits; al primer intento falló por el límite y se reanudó una vez). Claude añadió los avisos de lo que aún no se aplica, cableó búfer/modo Sistema/preamp por hardware del DAC y simplificó para detekt |
 | verificacion-audio | Claude | Hecha en host (`MEDICIONES_v7.md`); sin teléfono |
 
 Claude revisó línea por línea todo lo de Codex y lo corrigió. Lo más relevante:
@@ -48,6 +48,8 @@ Claude revisó línea por línea todo lo de Codex y lo corrigió. Lo más releva
 - El SRC no activaba el limitador.
 - El SRC terminaba la pista antes de que sonaran sus colas.
 - Un punto de control final con el anillo vacío daba un falso MISMATCH.
+- La pantalla de ajustes guardaba opciones que la reproducción no leía (ReplayGain, búfer, URB, modo y preamp del
+  DAC). Ahora las que se aplican están cableadas y las demás lo dicen en la pantalla.
 
 ## 3. Mediciones
 
@@ -97,7 +99,21 @@ código (decisión 91):
 
 ## 6. Presupuesto de tokens
 
-_(se completa al final)_
+Estimado antes de empezar (método de v5) frente a lo real. Las herramientas no exponen el recuento exacto de
+tokens por tarea, así que la columna «real» es cualitativa.
+
+| Tarea | Estimado (entrada / salida) | Real |
+|---|---|---|
+| driver-nucleo (Codex) | ≈ 3,5 M / 60 k | Codex hizo 6 commits y llegó al límite; Claude terminó |
+| dsp-limpio (Codex) | ≈ 3 M / 70 k | Codex hizo 5 commits y llegó al límite; Claude terminó |
+| driver-bitperfect (Codex) | ≈ 3 M / 50 k | Codex sin cupo (sin escribir nada); lo hizo Claude entero |
+| driver-volumen-hw (Codex) | ≈ 2 M / 35 k | Codex sin cupo; lo hizo Claude |
+| salidas-internas (Codex) | ≈ 2 M / 30 k | Codex sin cupo (sin escribir nada); lo hizo Claude |
+| ajustes-motor (Codex) | ≈ 2,5 M / 40 k | Hecha por Codex en el segundo intento, cerca de lo estimado |
+| Claude (auditoría, revisión, integración) | ≈ 1,5 M / 120 k | Bastante más: asumió 4 de las 6 tareas de código y la medición; la conversación se resumió dos veces por contexto |
+
+Conclusión: el límite de uso de Codex, no la estimación, fue lo que marcó el reparto. Para v8 conviene lanzar las
+tareas pesadas de Codex al principio de la ventana de uso y dejar a Claude la integración.
 
 ## 7. Riesgos y lo que no se pudo verificar
 
@@ -106,6 +122,13 @@ _(se completa al final)_
 - usbfs depende del kernel y de SELinux del fabricante; algunos teléfonos pueden negar URB isócronas.
 - El controlador propio es la ruta por defecto. Si falla al abrir, vuelve a `AudioTrack` y la ruta lo indica.
 - La carga del hilo USB y del DSP en gama baja ARM no está medida (solo en un Ryzen 3 de portátil).
+- Sin probar en teléfono: la salida directa de altavoz/cable (`getDirectPlaybackSupport` depende del fabricante),
+  la frecuencia real del mezclador, DSD por DoP en un DAC real y el hueco al cambiar de frecuencia.
+- Aún no se aplican (la pantalla lo avisa): ReplayGain, URB en vuelo/duración, volumen Software HQ/Fijo y preamp
+  digital con el controlador propio, AAudio exclusivo y DSD nativo (se usa DoP).
+- Con EQ o efectos activos, altavoz/cable/Bluetooth siguen la ruta de v5 (el EQ en Kotlin, sin el SRC único).
+- Quedan dos worktrees de v6 con cambios sin commit (`t3-03c329ba`, `t3-82aff815`) que no son de esta tarea: no se
+  han tocado ni borrado.
 
 ## 8. Pruebas manuales en el teléfono
 
@@ -125,6 +148,12 @@ _(se completa al final)_
 7. Reproducir un FLAC de 44,1 kHz en un DAC que no admita 44,1. La ruta debe decir «re-muestreado por Ondara ·
    44,1 → 88,2 kHz / 24 bits» y la pista debe terminar completa.
 8. Reproducir un álbum gapless (MP3 o AAC con retardo y relleno). No debe haber huecos ni clics entre pistas.
+9. Ajustes → Motor de audio con el DAC conectado: el panel «Ruta de la señal» coincide con el del reproductor.
+   Cambiar el modo del DAC a «Sistema»: la siguiente pista va por Android y la ruta lo dice. Volver a «Bit-perfect».
+10. Reproducir un DSF o DFF: por el DAC, la ruta dice «DoP» y el DAC muestra DSD; por el altavoz, «DSD → PCM
+    88,2 kHz» y suena sin ruido. Hacer seek dentro de la pista.
+11. En «Avanzado del DAC USB», subir el búfer a 400 ms: la siguiente pista arranca igual y el llenado del búfer
+    del diagnóstico sigue estable.
 
 ## 9. APK
 
