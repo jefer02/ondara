@@ -41,7 +41,10 @@ internal class DeviceAudioSink(
     /** STREAMINFO de la pista FLAC que acaba de configurar el decodificador (para comprobar su MD5). */
     var decodedFlac: FlacReference? = null
 
-    private data class Configuration(val sink: AudioSink.AudioSinkConfig, val sourceBits: Int?, val flac: FlacReference? = null)
+    /** [resumed]: se reabre tras un `flush` (seek), no tras configurar una pista: sin recorte del retardo inicial. */
+    private data class Configuration(
+        val sink: AudioSink.AudioSinkConfig, val sourceBits: Int?, val flac: FlacReference? = null, val resumed: Boolean = false,
+    )
 
     private fun sinkFor(format: Format): AudioSink =
         if (!needsProcessing() && format.pcmEncoding in HIGH_RESOLUTION) highResolution else processed
@@ -66,7 +69,7 @@ internal class DeviceAudioSink(
         if (direct != null && directRequested()) {
             previous.flush()
             if (playing) direct.play() else direct.pause()
-            if (direct.start(next.sink, next.sourceBits, next.flac)) {
+            if (direct.start(next.sink, next.sourceBits, next.flac, trimStart = !next.resumed)) {
                 active = direct
                 return
             }
@@ -161,7 +164,7 @@ internal class DeviceAudioSink(
         val reselect = active === direct || pending != null || directRequested()
         active.flush()
         if (reselect) {
-            pending = pending ?: configuration
+            pending = pending ?: configuration?.copy(resumed = true)
             configuration = null
         }
         bufferInFlight = null

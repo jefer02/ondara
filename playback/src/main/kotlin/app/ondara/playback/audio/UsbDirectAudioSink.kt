@@ -51,10 +51,17 @@ internal class UsbDirectAudioSink(
     private var floatExact = true
     private var verifier: BitPerfectVerifier? = null
     private var flacCheck: FlacMd5Check? = null
+    private var trim: GaplessTrim? = null
     var failure: String? = null
         private set
 
-    fun start(config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?, flac: FlacReference? = null): Boolean {
+    /**
+     * Abre el DAC para la pista. [trimStart]: descartar el `encoderDelay` (solo tras configurar, no al reanudar tras
+     * un seek, como Media3).
+     */
+    fun start(
+        config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?, flac: FlacReference? = null, trimStart: Boolean = true,
+    ): Boolean {
         configure(config)
         sourceBits = decodedSourceBits
         val pcm = encoding ?: return fail("Codificación PCM no admitida por el controlador propio")
@@ -68,6 +75,12 @@ internal class UsbDirectAudioSink(
         }
         session = opened
         verifier = if (opened.hashesOutput) BitPerfectVerifier(pcm, bits, config.format.channelCount, config.format.sampleRate) else null
+        val source = config.format
+        trim = if (source.encoderDelay > 0 || source.encoderPadding > 0) {
+            GaplessTrim(source.channelCount * pcm.bytes, if (trimStart) source.encoderDelay else 0, source.encoderPadding)
+        } else {
+            null
+        }
         flacCheck = flac?.takeIf { it.channels == config.format.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
         if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
         publish(opened, UsbDirectState(claimed = true))
@@ -76,16 +89,16 @@ internal class UsbDirectAudioSink(
 
     private fun validate(config: AudioSink.AudioSinkConfig, pcm: UsbPcm, decodedBits: Int?): String? = when {
         pcm != UsbPcm.FLOAT && decodedBits != null && decodedBits > pcm.bits -> "El decodificador redujo la resolución PCM de la pista"
-        !canUse(config) -> "La pista requiere recorte gapless o reordenar los canales"
+        !canUse(config) -> "La pista requiere reordenar los canales"
         else -> null
     }
 
     private fun canUse(config: AudioSink.AudioSinkConfig): Boolean {
         val mapping = config.outputChannelMapping
-        val pcm = config.format
-        // Deja a Media3 las pistas con recorte gapless o reordenamiento de canales requerido por el decodificador.
-        return pcm.encoderDelay == 0 && pcm.encoderPadding == 0 &&
-            (mapping == null || (mapping.length() == pcm.channelCount && (0 until mapping.length()).all { mapping[it] == it }))
+        val channels = config.format.channelCount
+        // Deja a Media3 las pistas que exigen reordenar canales (multicanal de algunos decodificadores). El recorte
+        // gapless lo hace este sink ([GaplessTrim]).
+        return mapping == null || (mapping.length() == channels && (0 until mapping.length()).all { mapping[it] == it })
     }
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
@@ -110,7 +123,8 @@ internal class UsbDirectAudioSink(
         val channels = checkNotNull(format).channelCount
         if (!preparePosition(presentationTimeUs)) return false
         if (!buffer.hasRemaining()) return true
-        return writeBuffer(buffer, active, pcm, channels)
+        val trimmer = trim ?: return writeBuffer(buffer, active, pcm, channels)
+        return trimmer.process(buffer) { writeBuffer(it, active, pcm, channels) }
     }
 
     private fun preparePosition(presentationTimeUs: Long): Boolean {
@@ -250,6 +264,8 @@ internal class UsbDirectAudioSink(
     }
 
     override fun playToEndOfStream() {
+        // Lo retenido al final de la pista es el relleno del codificador.
+        trim?.discardTail()
         if (!draining) session?.let { active -> verifier?.let { v -> usbCall { v.requestFinal(active.stream) } } }
         draining = true
         poll()
@@ -274,6 +290,7 @@ internal class UsbDirectAudioSink(
 
     override fun flush() {
         if (session != null) close()
+        trim = null
         failure = null
         ended = false
         draining = false

@@ -321,6 +321,27 @@ class UsbDirectTest {
     }
 
     @Test
+    fun `recorta el retardo y el relleno gapless y tras un seek solo el relleno`() {
+        val format = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48_000).setChannelCount(2)
+            .setPcmEncoding(C.ENCODING_PCM_16BIT).setEncoderDelay(3).setEncoderPadding(2).build()
+        for ((trimStart, expected) in listOf(true to (3..7).toList(), false to (0..7).toList())) {
+            val native = FakeStream()
+            val sink = directSink({ native }) {}
+            sink.play()
+            assertTrue(sink.start(AudioSink.AudioSinkConfig.Builder(format).build(), 16, trimStart = trimStart))
+            val pcm = ByteBuffer.allocate(10 * 4).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(10) { pcm.putShort(it.toShort()).putShort(it.toShort()) }
+            pcm.flip()
+            assertTrue(sink.handleBuffer(pcm, 1000L, 1))
+            sink.playToEndOfStream()
+            // DAC de 24 bits en 3 bytes: el valor de 16 bits va en los dos bytes altos.
+            val sent = native.samples.toByteArray()
+            val frames = (0 until sent.size / 6).map { (sent[it * 6 + 1].toInt() and 0xff) or (sent[it * 6 + 2].toInt() shl 8) }
+            assertEquals(expected, frames, "trimStart=$trimStart")
+        }
+    }
+
+    @Test
     fun `de extremo a extremo el hash de lo que sale por USB confirma o desmiente el bit-perfect`() {
         for (corrupt in listOf(false, true)) {
             val native = HashingIsoStream()
