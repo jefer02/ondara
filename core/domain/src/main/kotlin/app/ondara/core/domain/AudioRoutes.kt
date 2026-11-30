@@ -2,8 +2,18 @@ package app.ondara.core.domain
 
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.BitPerfectState
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+
+enum class UsbAccessStatus { UNAVAILABLE, CAN_REQUEST, REQUESTING, DENIED, GRANTED }
+
+/** Límites de salida PCM declarados por el dispositivo USB, independientemente de la ruta de Android. */
+data class UsbPcmCapabilities(val maxBitResolution: Int, val maxSampleRateHz: Int?)
+
+data class UsbDacAccessState(
+    val routeId: Int? = null,
+    val status: UsbAccessStatus = UsbAccessStatus.UNAVAILABLE,
+    val capabilities: UsbPcmCapabilities? = null,
+)
 
 /**
  * Salidas de audio y DAC USB (v6). Lo implementa `:playback` con `AudioDeviceCallback` + `UsbManager`, y en
@@ -28,6 +38,11 @@ interface AudioRouteMonitor {
     /** Android 14+: el sistema permite pedir un mezclador bit a bit. */
     val bitPerfectSupported: Boolean
 
-    /** Un DAC USB acaba de conectarse (para el aviso "DAC USB conectado: …"). */
-    val connected: Flow<AudioOutputRoute>
+    val usbAccess: StateFlow<UsbDacAccessState>
+
+    /** Revalida un permiso que Android pudo conceder al abrir la app desde el selector USB. */
+    fun refreshUsbAccess()
+
+    /** Se llama tras la confirmación en la interfaz de Ondara. */
+    fun requestUsbAccess(routeId: Int)
 }

@@ -49,7 +49,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
-                android:resource="@xml/usb_audio_filter" />
+                android:resource="@xml/usb_audio_device_filter" />
         </activity>
 
         <!-- Compartir el perfil como imagen (solo la carpeta cache/share). -->

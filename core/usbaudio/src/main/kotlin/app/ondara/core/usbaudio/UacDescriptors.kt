@@ -18,11 +18,22 @@ object UacDescriptors {
     private const val CLASS_AUDIO = 0x01
     private const val SUBCLASS_CONTROL = 0x01
     private const val SUBCLASS_STREAMING = 0x02
+    private const val PROTOCOL_UAC1 = 0x00
     private const val PROTOCOL_UAC2 = 0x20
     private const val AS_GENERAL = 0x01
     private const val FORMAT_TYPE = 0x02
     private const val AC_CLOCK_SOURCE = 0x0A
     private const val FORMAT_TYPE_I = 0x01
+    private const val INTERFACE_LENGTH = 9
+    private const val ENDPOINT_LENGTH = 7
+    private const val CLASS_HEADER_LENGTH = 3
+    private const val CLOCK_SOURCE_LENGTH = 8
+    private const val UAC1_GENERAL_LENGTH = 7
+    private const val UAC2_GENERAL_LENGTH = 16
+    private const val UAC1_FORMAT_HEADER_LENGTH = 8
+    private const val UAC2_FORMAT_LENGTH = 6
+    private const val UAC1_RATE_LENGTH = 3
+    private const val BITS_PER_BYTE = 8
 
     fun parse(raw: ByteArray): UsbAudioDevice {
         val state = ParseState()
@@ -31,9 +42,9 @@ object UacDescriptors {
             val length = raw.u8(i)
             if (length < 2 || i + length > raw.size) break
             when (raw.u8(i + 1)) {
-                DT_INTERFACE -> state.interfaceDescriptor(raw, i)
-                DT_CS_INTERFACE -> state.classSpecific(raw, i, length)
-                DT_ENDPOINT -> state.current?.endpoint(raw, i)
+                DT_INTERFACE -> state.interfaceDescriptor(raw, i, length)
+                DT_CS_INTERFACE -> if (length >= CLASS_HEADER_LENGTH) state.classSpecific(raw, i, length)
+                DT_ENDPOINT -> if (length >= ENDPOINT_LENGTH) state.current?.endpoint(raw, i)
             }
             i += length
         }
@@ -46,23 +57,31 @@ object UacDescriptors {
         val clocks = mutableListOf<Int>()
         var version = UacVersion.UNKNOWN
         var current: AltBuilder? = null
-        var inStreaming = false
         var inControl = false
 
-        fun interfaceDescriptor(raw: ByteArray, i: Int) {
+        fun interfaceDescriptor(raw: ByteArray, i: Int, length: Int) {
             current?.build()?.let(alts::add)
             current = null
-            val audio = raw.u8(i + 5) == CLASS_AUDIO
-            inControl = audio && raw.u8(i + 6) == SUBCLASS_CONTROL
-            inStreaming = audio && raw.u8(i + 6) == SUBCLASS_STREAMING
-            if (audio) version = if (raw.u8(i + 7) == PROTOCOL_UAC2) UacVersion.UAC2 else UacVersion.UAC1
-            if (inStreaming && raw.u8(i + 4) > 0) current = AltBuilder(raw.u8(i + 2), raw.u8(i + 3), version)
+            inControl = false
+            if (length < INTERFACE_LENGTH || raw.u8(i + 5) != CLASS_AUDIO) return
+            val subclass = raw.u8(i + 6)
+            if (subclass != SUBCLASS_CONTROL && subclass != SUBCLASS_STREAMING) return
+            version = when (raw.u8(i + 7)) {
+                PROTOCOL_UAC1 -> UacVersion.UAC1
+                PROTOCOL_UAC2 -> UacVersion.UAC2
+                else -> return
+            }
+            when (subclass) {
+                SUBCLASS_CONTROL -> inControl = true
+                SUBCLASS_STREAMING -> if (raw.u8(i + 4) > 0) current = AltBuilder(raw.u8(i + 2), raw.u8(i + 3), version)
+            }
         }
 
         fun classSpecific(raw: ByteArray, i: Int, length: Int) {
-            when {
-                inControl && version == UacVersion.UAC2 && raw.u8(i + 2) == AC_CLOCK_SOURCE -> clocks += raw.u8(i + 3)
-                inStreaming -> current?.classSpecific(raw, i, length)
+            if (inControl && version == UacVersion.UAC2 && length >= CLOCK_SOURCE_LENGTH && raw.u8(i + 2) == AC_CLOCK_SOURCE) {
+                clocks += raw.u8(i + 3)
+            } else {
+                current?.classSpecific(raw, i, length)
             }
         }
 
@@ -103,6 +122,7 @@ object UacDescriptors {
         var subslotBytes = 0
         var bitResolution = 0
         var rates = emptyList<Int>()
+        var rateRange: IntRange? = null
         var pcm = false
         var raw = false
         var endpoint: IsoEndpoint? = null
@@ -110,32 +130,48 @@ object UacDescriptors {
 
         fun classSpecific(b: ByteArray, i: Int, length: Int) {
             when (b.u8(i + 2)) {
-                AS_GENERAL -> if (version == UacVersion.UAC2) {
-                    val formats = b.u32(i + 6)
-                    pcm = formats and 1 != 0
-                    raw = formats ushr 31 and 1 != 0
-                    channels = b.u8(i + 10)
-                } else {
-                    pcm = b.u16(i + 5) == 1
-                }
-                FORMAT_TYPE -> if (b.u8(i + 3) == FORMAT_TYPE_I) {
-                    if (version == UacVersion.UAC2) {
-                        subslotBytes = b.u8(i + 4); bitResolution = b.u8(i + 5)
-                    } else {
-                        channels = b.u8(i + 4); subslotBytes = b.u8(i + 5); bitResolution = b.u8(i + 6)
-                        rates = uac1Rates(b, i, length)
-                    }
-                }
+                AS_GENERAL -> general(b, i, length)
+                FORMAT_TYPE -> format(b, i, length)
             }
         }
 
-        private fun uac1Rates(b: ByteArray, i: Int, length: Int): List<Int> {
-            val type = b.u8(i + 7)
-            return if (type == 0) {
-                val min = b.u24(i + 8); val max = b.u24(i + 11)
-                STANDARD_RATES.filter { it in min..max }
+        private fun general(b: ByteArray, i: Int, length: Int) {
+            if (version == UacVersion.UAC2 && length >= UAC2_GENERAL_LENGTH) {
+                val formats = b.u32(i + 6)
+                pcm = formats and 1 != 0
+                raw = formats ushr 31 and 1 != 0
+                channels = b.u8(i + 10)
+            } else if (version == UacVersion.UAC1 && length >= UAC1_GENERAL_LENGTH) {
+                pcm = b.u16(i + 5) == 1
+            }
+        }
+
+        private fun format(b: ByteArray, i: Int, length: Int) {
+            val uac2 = version == UacVersion.UAC2
+            val minimum = if (uac2) UAC2_FORMAT_LENGTH else UAC1_FORMAT_HEADER_LENGTH
+            if (length < minimum || b.u8(i + 3) != FORMAT_TYPE_I) return
+            if (uac2) {
+                subslotBytes = b.u8(i + 4)
+                bitResolution = b.u8(i + 5)
             } else {
-                (0 until type).mapNotNull { k -> (i + 8 + k * 3).takeIf { it + 3 <= i + length }?.let(b::u24) }
+                channels = b.u8(i + 4)
+                subslotBytes = b.u8(i + 5)
+                bitResolution = b.u8(i + 6)
+                uac1Rates(b, i, length)
+            }
+        }
+
+        private fun uac1Rates(b: ByteArray, i: Int, length: Int) {
+            val count = b.u8(i + 7)
+            val first = i + UAC1_FORMAT_HEADER_LENGTH
+            val required = UAC1_FORMAT_HEADER_LENGTH + (if (count == 0) 2 else count) * UAC1_RATE_LENGTH
+            if (length < required) return
+            if (count == 0) {
+                val min = b.u24(first)
+                val max = b.u24(first + UAC1_RATE_LENGTH)
+                rateRange = (min..max).takeIf { min > 0 && !it.isEmpty() }
+            } else {
+                rates = List(count) { b.u24(first + it * UAC1_RATE_LENGTH) }.filter { it > 0 }
             }
         }
 
@@ -155,7 +191,8 @@ object UacDescriptors {
 
         fun build(): StreamingAlt? {
             val ep = endpoint ?: return null
-            return StreamingAlt(iface, alt, channels, subslotBytes, bitResolution, rates, pcm, raw, ep, feedback)
+            if (bitResolution !in 1..(subslotBytes * BITS_PER_BYTE)) return null
+            return StreamingAlt(iface, alt, channels, subslotBytes, bitResolution, rates, pcm, raw, ep, feedback, rateRange)
         }
     }
 }
@@ -186,14 +223,18 @@ data class StreamingAlt(
     val subslotBytes: Int,
     /** Bits útiles (16, 24, 32). */
     val bitResolution: Int,
-    /** Frecuencias declaradas (UAC1). Vacío en UAC2: se piden a la fuente de reloj. */
+    /** Frecuencias discretas declaradas (UAC1). Vacío si se declara un rango o si es UAC2. */
     val sampleRates: List<Int>,
     val pcm: Boolean,
     /** UAC2 "RAW data" (p. ej. DSD nativo); no se usa: Ondara solo envía PCM o DoP. */
     val rawData: Boolean,
     val endpoint: IsoEndpoint,
     val feedback: IsoEndpoint?,
-)
+    /** Rango continuo declarado por UAC1. En UAC2 las frecuencias se piden al reloj. */
+    val sampleRateRangeHz: IntRange? = null,
+) {
+    val maxSampleRateHz: Int? get() = sampleRateRangeHz?.last ?: sampleRates.maxOrNull()
+}
 
 data class UsbAudioDevice(val version: UacVersion, val alts: List<StreamingAlt>, val clockSourceIds: List<Int>) {
     /**
@@ -203,7 +244,7 @@ data class UsbAudioDevice(val version: UacVersion, val alts: List<StreamingAlt>,
      */
     fun bestAlt(sampleRateHz: Int, bits: Int, channels: Int): StreamingAlt? = alts
         .filter { it.pcm && it.channels == channels && it.bitResolution >= bits }
-        .filter { version != UacVersion.UAC1 || sampleRateHz in it.sampleRates }
+        .filter { version != UacVersion.UAC1 || sampleRateHz in it.sampleRates || it.sampleRateRangeHz?.contains(sampleRateHz) == true }
         .minWithOrNull(compareBy({ it.bitResolution }, { it.subslotBytes }))
 }
 

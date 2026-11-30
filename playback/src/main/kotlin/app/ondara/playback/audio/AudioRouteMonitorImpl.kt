@@ -30,9 +30,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -64,8 +62,12 @@ class AudioRouteMonitorImpl @Inject constructor(
     override val bitPerfectNote = MutableStateFlow<String?>(null)
     override val outputSampleRateHz = MutableStateFlow<Int?>(null)
     override val bitPerfectSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-    private val connectedEvents = MutableSharedFlow<AudioOutputRoute>(extraBufferCapacity = 1)
-    override val connected = connectedEvents.asSharedFlow()
+    private val dacAccess = UsbDacAccess(context, scope)
+    override val usbAccess = dacAccess.state
+
+    override fun refreshUsbAccess() = dacAccess.refresh(usbDac.value)
+
+    override fun requestUsbAccess(routeId: Int) = dacAccess.request(usbDac.value, routeId)
 
     private var usbDevice: AudioDeviceInfo? = null
     private var track: PcmFormat? = null
@@ -120,18 +122,19 @@ class AudioRouteMonitorImpl @Inject constructor(
         val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
         val routes = devices.mapNotNull(::toRoute)
         val previousDac = usbDac.value
-        usbDevice = devices.firstOrNull { UsbAudioLogic.kindOf(it.type) == AudioRouteKind.USB_DAC }
         val dac = routes.firstOrNull { it.kind == AudioRouteKind.USB_DAC }
-        route.value = UsbAudioLogic.activeRoute(routes)
-        usbDac.value = dac
-        if (announce && dac != null && previousDac?.id != dac.id) {
-            Log.d("OndaraAudio", "DAC USB conectado: ${dac.name} ${dac.sampleRatesHz} ${dac.bitDepths}")
-            connectedEvents.tryEmit(dac)
-        }
-        if (dac == null && previousDac != null) {
-            // Al desconectar, el sistema olvida el dispositivo: también se olvida lo pedido.
+        if (previousDac?.id != dac?.id) {
+            // La confirmación pertenece al DAC anterior, incluso si el nuevo admite el mismo formato.
+            if (devices.any { it.id == previousDac?.id }) clearMixer()
             requested = null
             confirmed = null
+        }
+        usbDevice = devices.firstOrNull { UsbAudioLogic.kindOf(it.type) == AudioRouteKind.USB_DAC }
+        route.value = UsbAudioLogic.activeRoute(routes)
+        usbDac.value = dac
+        refreshUsbAccess()
+        if (announce && dac != null && previousDac?.id != dac.id) {
+            Log.d("OndaraAudio", "DAC USB conectado: ${dac.name} ${dac.sampleRatesHz} ${dac.bitDepths}")
         }
         listeners.forEach { it() }
         reconcileMixer()

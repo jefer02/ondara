@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -85,6 +86,7 @@ import app.ondara.core.designsystem.theme.ThemeSpec
 import app.ondara.core.designsystem.theme.ThemeStore
 import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.domain.AccountRepository
+import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
@@ -108,6 +110,7 @@ import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
 import app.ondara.feature.player.LyricsSlots
 import app.ondara.feature.player.PlayerHost
+import app.ondara.feature.settings.UsbDacNotice
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.chrisbanes.haze.hazeSource
@@ -135,6 +138,7 @@ data class AppUiState(
     /** `null` mientras DataStore no ha entregado el primer valor: evita mostrar el onboarding por error. */
     val onboardingDone: Boolean? = null,
     val perfOverlay: Boolean = false,
+    val usbBitPerfect: Boolean = false,
 )
 
 @HiltViewModel
@@ -160,6 +164,7 @@ class AppViewModel @Inject constructor(
             ditherArtwork = prefs.ditherArtwork,
             onboardingDone = prefs.onboardingDone,
             perfOverlay = prefs.perfOverlay,
+            usbBitPerfect = prefs.usbBitPerfect,
         )
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState(themes.default))
 
@@ -192,6 +197,10 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch { settings.update { it.copy(onboardingDone = true) } }
     }
 
+    fun enableUsbBitPerfect() {
+        viewModelScope.launch { settings.update { it.copy(usbBitPerfect = true) } }
+    }
+
     /** Redirect de OAuth de Spotify (`ondara://spotify-callback?...`). */
     fun onSpotifyCallback(uri: String) {
         viewModelScope.launch {
@@ -209,7 +218,7 @@ class AppViewModel @Inject constructor(
 class MainActivity : ComponentActivity() {
     @Inject lateinit var governor: AppPerformanceGovernor
 
-    @Inject lateinit var routes: app.ondara.core.domain.AudioRouteMonitor
+    @Inject lateinit var routes: AudioRouteMonitor
     private var tracker: JankStats? = null
 
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
@@ -225,6 +234,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onResume() {
         super.onResume()
+        routes.refreshUsbAccess()
         displays?.registerDisplayListener(refreshListener, null)
         governor.resume(window.decorView.display?.refreshRate ?: windowManager.defaultDisplay.refreshRate)
         runCatching {
@@ -292,6 +302,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) routes.refreshUsbAccess()
         handleDeepLink(intent)
     }
 
@@ -316,7 +327,7 @@ private val FULLSCREEN_ROUTES = listOf(
 )
 
 @Composable
-private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: app.ondara.core.domain.AudioRouteMonitor) {
+private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: AudioRouteMonitor) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val tier by governor.tier.collectAsStateWithLifecycle()
     val lite = tier.isLite
@@ -366,7 +377,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
 @Composable
 private fun AppScaffold(
     theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor,
-    routes: app.ondara.core.domain.AudioRouteMonitor,
+    routes: AudioRouteMonitor,
 ) {
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
@@ -398,12 +409,9 @@ private fun AppScaffold(
             governor.dismissLiteNotice()
         }
     }
-    LaunchedEffect(snackbar) {
-        // Aviso propio al conectar un DAC USB (v6); "Ajustes" abre Salida USB.
-        routes.connected.collect { dac ->
-            snackbar?.show("DAC USB conectado: ${dac.name}", "Ajustes") {
-                navController.navigate(UsbOutputRoute) { launchSingleTop = true }
-            }
+    if (state.onboardingDone == true) {
+        UsbDacNotice(routes, state.usbBitPerfect, viewModel::enableUsbBitPerfect) {
+            navController.navigate(UsbOutputRoute) { launchSingleTop = true }
         }
     }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }

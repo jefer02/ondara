@@ -41,6 +41,7 @@ class UsbAudioTest {
         assertEquals(1, alt.interfaceNumber); assertEquals(1, alt.altSetting)
         assertEquals(2, alt.channels); assertEquals(2, alt.subslotBytes); assertEquals(16, alt.bitResolution)
         assertEquals(listOf(44_100, 48_000), alt.sampleRates)
+        assertEquals(48_000, alt.maxSampleRateHz)
         assertEquals(192, alt.endpoint.maxPacketBytes)
         assertEquals(SyncType.ADAPTIVE, alt.endpoint.sync)
         assertTrue(alt.endpoint.isOut)
@@ -54,6 +55,21 @@ class UsbAudioTest {
         assertEquals(1, device.bestAlt(48_000, 16, 2)?.altSetting)
     }
 
+    @Test fun `UAC1 conserva los límites exactos de un rango continuo`() {
+        val descriptors = iface(1, 1, 1, 2, 0) +
+            bytes(7, 0x24, 0x01, 1, 1, 0x01, 0) +
+            bytes(14, 0x24, 0x02, 1, 2, 4, 24, 0, *le24(44_100), *le24(95_999)) +
+            bytes(7, 0x05, 0x01, 0x09, 0x00, 0x04, 1)
+        val device = UacDescriptors.parse(descriptors)
+        val alt = device.alts.single()
+        assertEquals(44_100..95_999, alt.sampleRateRangeHz)
+        assertEquals(95_999, alt.maxSampleRateHz)
+        assertEquals(4, alt.subslotBytes)
+        assertEquals(24, alt.bitResolution)
+        assertEquals(alt, device.bestAlt(64_000, 24, 2))
+        assertNull(device.bestAlt(96_000, 24, 2))
+    }
+
     @Test fun `UAC2 con dos formatos, realimentación y reloj`() {
         val device = UacDescriptors.parse(uac2)
         assertEquals(UacVersion.UAC2, device.version)
@@ -61,6 +77,7 @@ class UsbAudioTest {
         assertEquals(2, device.alts.size)
         val a24 = device.alts[0]
         assertEquals(3, a24.subslotBytes); assertEquals(24, a24.bitResolution); assertEquals(2, a24.channels)
+        assertNull(a24.maxSampleRateHz)
         assertEquals(SyncType.ASYNC, a24.endpoint.sync)
         assertEquals(544, a24.endpoint.maxPacketBytes)
         assertEquals(0x81, a24.feedback?.address)
@@ -73,6 +90,17 @@ class UsbAudioTest {
     @Test fun `descriptor truncado no rompe`() {
         assertEquals(0, UacDescriptors.parse(uac2.copyOf(40)).alts.size)
         assertEquals(0, UacDescriptors.parse(ByteArray(0)).alts.size)
+    }
+
+    @Test fun `descriptores cortos no leen campos de la siguiente interfaz`() {
+        val short = bytes(2, 0x04) + iface(1, 1, 1, 2, 0x20) + bytes(2, 0x24) +
+            bytes(4, 0x24, 0x02, 1) + bytes(2, 0x05)
+        assertEquals(emptyList<StreamingAlt>(), UacDescriptors.parse(short).alts)
+    }
+
+    @Test fun `un endpoint de captura no aporta capacidades de salida`() {
+        val capture = uac1.copyOf().apply { this[size - 7] = 0x81.toByte() }
+        assertEquals(emptyList<StreamingAlt>(), UacDescriptors.parse(capture).alts)
     }
 
     @Test fun `rangos de reloj UAC2`() {
