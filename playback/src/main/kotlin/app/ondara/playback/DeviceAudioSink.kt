@@ -10,6 +10,7 @@ import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
+import app.ondara.playback.audio.FlacReference
 import app.ondara.playback.audio.UsbDirectAudioSink
 import app.ondara.playback.audio.UsbPcm
 import java.nio.ByteBuffer
@@ -37,7 +38,10 @@ internal class DeviceAudioSink(
     private var listener: AudioSink.Listener? = null
     var decodedSourceBits: Int? = null
 
-    private data class Configuration(val sink: AudioSink.AudioSinkConfig, val sourceBits: Int?)
+    /** STREAMINFO de la pista FLAC que acaba de configurar el decodificador (para comprobar su MD5). */
+    var decodedFlac: FlacReference? = null
+
+    private data class Configuration(val sink: AudioSink.AudioSinkConfig, val sourceBits: Int?, val flac: FlacReference? = null)
 
     private fun sinkFor(format: Format): AudioSink =
         if (!needsProcessing() && format.pcmEncoding in HIGH_RESOLUTION) highResolution else processed
@@ -46,8 +50,9 @@ internal class DeviceAudioSink(
     private inline fun both(set: AudioSink.() -> Unit) { highResolution.set(); processed.set() }
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
-        val next = Configuration(config, decodedSourceBits)
+        val next = Configuration(config, decodedSourceBits, decodedFlac)
         decodedSourceBits = null
+        decodedFlac = null
         if (active === direct || directRequested()) {
             pending = next
         } else {
@@ -61,7 +66,7 @@ internal class DeviceAudioSink(
         if (direct != null && directRequested()) {
             previous.flush()
             if (playing) direct.play() else direct.pause()
-            if (direct.start(next.sink, next.sourceBits)) {
+            if (direct.start(next.sink, next.sourceBits, next.flac)) {
                 active = direct
                 return
             }

@@ -54,6 +54,7 @@ import app.ondara.core.domain.provider.toStreamingTier
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
 import app.ondara.playback.audio.EffectsHub
+import app.ondara.playback.audio.FlacReference
 import app.ondara.playback.audio.OndaraEffectsProcessor
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
@@ -410,7 +411,10 @@ private class LosslessFloatAudioRenderer(
     }
 
     override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
-        (sink as? DeviceAudioSink)?.decodedSourceBits = format.integerSourceBits()
+        (sink as? DeviceAudioSink)?.let {
+            it.decodedSourceBits = format.integerSourceBits()
+            it.decodedFlac = if (format.sampleMimeType in FLAC_MIMES) FlacReference.parse(format.initializationData.firstOrNull()) else null
+        }
         super.onOutputFormatChanged(format, mediaFormat)
     }
 
@@ -453,6 +457,7 @@ private fun Format.integerSourceBits(): Int? {
     return FlacStreamMetadata(header, FLAC_STREAMINFO_OFFSET).bitsPerSample
 }
 
+private val FLAC_MIMES = setOf(MimeTypes.AUDIO_FLAC, "audio/x-flac")
 private const val FLAC_STREAMINFO_OFFSET = 8
 private const val FLAC_HEADER_LENGTH = FLAC_STREAMINFO_OFFSET + 34
 

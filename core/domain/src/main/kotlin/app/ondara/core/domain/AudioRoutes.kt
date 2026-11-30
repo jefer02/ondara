@@ -41,6 +41,9 @@ data class UsbDirectState(
     val verification: app.ondara.core.domain.audio.engine.BitPerfectVerification =
         app.ondara.core.domain.audio.engine.BitPerfectVerification.NOT_CHECKED,
     val verifiedFrames: Long = 0,
+    /** MD5 de STREAMINFO frente al PCM decodificado (solo FLAC entero desde el principio): verifica el decodificador. */
+    val flacMd5: app.ondara.core.domain.audio.engine.BitPerfectVerification =
+        app.ondara.core.domain.audio.engine.BitPerfectVerification.NOT_CHECKED,
 ) {
     val formatLabel: String?
         get() {

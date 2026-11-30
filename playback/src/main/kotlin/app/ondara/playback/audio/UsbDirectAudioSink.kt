@@ -50,10 +50,11 @@ internal class UsbDirectAudioSink(
     /** Todo el float de la pista actual cupo exacto en la resolución del DAC (sin dither): cuenta como bit a bit. */
     private var floatExact = true
     private var verifier: BitPerfectVerifier? = null
+    private var flacCheck: FlacMd5Check? = null
     var failure: String? = null
         private set
 
-    fun start(config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?): Boolean {
+    fun start(config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?, flac: FlacReference? = null): Boolean {
         configure(config)
         sourceBits = decodedSourceBits
         val pcm = encoding ?: return fail("Codificación PCM no admitida por el controlador propio")
@@ -67,6 +68,7 @@ internal class UsbDirectAudioSink(
         }
         session = opened
         verifier = if (opened.hashesOutput) BitPerfectVerifier(pcm, bits, config.format.channelCount, config.format.sampleRate) else null
+        flacCheck = flac?.takeIf { it.channels == config.format.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
         if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
         publish(opened, UsbDirectState(claimed = true))
         return true
@@ -129,8 +131,10 @@ internal class UsbDirectAudioSink(
         val targetFrameBytes = active.alt.subslotBytes * channels
         val bytes = usbCall { active.stream.write(target) } ?: return fail("Se interrumpió el envío isócrono")
         val frames = bytes / targetFrameBytes
+        val accepted = buffer.duplicate().apply { position(offset) }
+        flacCheck?.onAccepted(accepted, frames)
         verifier?.let { v ->
-            v.onAccepted(buffer.duplicate().apply { position(offset) }, frames)
+            v.onAccepted(accepted, frames)
             usbCall { v.maybeRequest(active.stream) }
         }
         buffer.position(offset + frames * frameBytes)
@@ -212,6 +216,7 @@ internal class UsbDirectAudioSink(
                 audioThreadLoad = stats.audioThreadLoad.toFloat(),
                 verification = verification,
                 verifiedFrames = verifier?.verifiedFrames ?: 0,
+                flacMd5 = flacCheck?.state ?: BitPerfectVerification.NOT_CHECKED,
             ),
         )
     }
@@ -227,6 +232,7 @@ internal class UsbDirectAudioSink(
         session?.let { usbCall(it::close) }
         session = null
         verifier = null
+        flacCheck = null
         conversionInput = null
         publish(null, state)
     }
