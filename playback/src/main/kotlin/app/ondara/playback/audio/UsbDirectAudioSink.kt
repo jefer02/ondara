@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.domain.audio.engine.BitPerfectVerification
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.min
 
 private const val MIN_INTEGER_BITS = 16
@@ -17,6 +18,9 @@ private const val MIN_INTEGER_BITS = 16
 private const val MAX_CONVERSION_FRAMES = 1024
 private const val STALL_NS = 750_000_000L
 private const val STATS_INTERVAL_NS = 500_000_000L
+
+/** Como `DefaultAudioSink`: una marca de tiempo dentro de esta tolerancia no es una discontinuidad real. */
+private const val DISCONTINUITY_TOLERANCE_US = 200_000L
 
 /** Sink PCM para un solo DAC. Se usa desde el hilo de reproducción de Media3. */
 @UnstableApi
@@ -91,6 +95,41 @@ internal class UsbDirectAudioSink(
         return true
     }
 
+    /**
+     * La pista siguiente llega al DAC con el mismo formato (frecuencia, canales, codificación y bits): puede seguir la
+     * misma sesión sin vaciar ni cerrar el flujo, como hace Media3 al reutilizar el `AudioTrack`. O(1).
+     */
+    fun canContinue(config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?): Boolean {
+        val current = format ?: return false
+        val pcm = encoding ?: return false
+        val next = config.format
+        return session != null && failure == null && !draining && UsbPcm.from(next) == pcm &&
+            next.sampleRate == current.sampleRate && next.channelCount == current.channelCount &&
+            bitsRequired(pcm, decodedSourceBits) == bitsRequired(pcm, sourceBits) && validate(config, pcm, decodedSourceBits) == null
+    }
+
+    /**
+     * Gapless real: cambia a la pista siguiente sin tocar el flujo USB. El relleno retenido de la pista anterior se
+     * descarta (como Media3 al reconfigurar) y empieza el recorte y la comprobación MD5 de la nueva. La verificación
+     * por hash sigue: cubre el flujo continuo. Requiere [canContinue]. O(1).
+     */
+    fun continueWith(config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?, flac: FlacReference? = null, codec: String? = null) {
+        val active = checkNotNull(session)
+        val pcm = checkNotNull(encoding)
+        val source = config.format
+        trim?.discardTail()
+        format = source
+        sourceBits = decodedSourceBits
+        floatExact = true
+        trim = if (source.encoderDelay > 0 || source.encoderPadding > 0) {
+            GaplessTrim(source.channelCount * pcm.bytes, source.encoderDelay, source.encoderPadding)
+        } else {
+            null
+        }
+        flacCheck = flac?.takeIf { it.channels == source.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
+        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, active))
+    }
+
     private fun validate(config: AudioSink.AudioSinkConfig, pcm: UsbPcm, decodedBits: Int?): String? = when {
         pcm != UsbPcm.FLOAT && decodedBits != null && decodedBits > pcm.bits -> "El decodificador redujo la resolución PCM de la pista"
         !canUse(config) -> "La pista requiere reordenar los canales"
@@ -133,6 +172,15 @@ internal class UsbDirectAudioSink(
 
     private fun preparePosition(presentationTimeUs: Long): Boolean {
         if (anchorUs != AudioSink.CURRENT_POSITION_NOT_SET && !discontinuity) return true
+        val rate = format?.sampleRate
+        if (anchorUs != AudioSink.CURRENT_POSITION_NOT_SET && rate != null) {
+            // Cambio de pista o salto pequeño: si la marca encaja con lo escrito, se sigue sin vaciar (gapless).
+            val expectedUs = anchorUs + (writtenFrames - anchorFrames) * C.MICROS_PER_SECOND / rate
+            if (abs(presentationTimeUs - expectedUs) <= DISCONTINUITY_TOLERANCE_US) {
+                discontinuity = false
+                return true
+            }
+        }
         if (writtenFrames > playedFrames) return false
         anchorUs = presentationTimeUs
         anchorFrames = writtenFrames

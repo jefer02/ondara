@@ -374,6 +374,48 @@ class UsbDirectTest {
     }
 
     @Test
+    fun `la pista siguiente con el mismo formato sigue la sesion sin vaciar y otra frecuencia la reabre`() {
+        val first = FakeStream()
+        val second = FakeStream()
+        val streams = ArrayDeque(listOf(first, second))
+        val android = RecordingSink()
+        val sink = DeviceAudioSink(android.sink, android.sink, directSink(streams::removeFirst) {}, { true }) { false }
+        sink.play()
+        sink.configure(config())
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(8)), 1000L, 1))
+        // Siguiente pista, mismo formato: Media3 reconfigura y marca discontinuidad con una marca contigua.
+        sink.configure(config())
+        sink.handleDiscontinuity()
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(8)), 1041L, 1))
+        assertFalse(first.closed)
+        // 4 fotogramas estéreo de 16 bits en ranuras de 3 bytes.
+        assertEquals(4 * 2 * 3, first.samples.size)
+        assertEquals(listOf(second), streams)
+        // Otra frecuencia: espera a que suene lo escrito y reabre.
+        sink.configure(config(rate = 96_000))
+        val next = ByteBuffer.wrap(ByteArray(4))
+        assertFalse(sink.handleBuffer(next, 2000L, 1))
+        first.played = 4
+        assertTrue(sink.handleBuffer(next, 2000L, 1))
+        assertTrue(first.closed)
+        assertEquals(96_000, second.config?.sampleRateHz)
+    }
+
+    @Test
+    fun `una discontinuidad real vacia y reancla la posicion`() {
+        val native = FakeStream()
+        val sink = directSink({ native }) {}
+        sink.play()
+        assertTrue(sink.start(config(), 16))
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(8)), 1000L, 1))
+        sink.handleDiscontinuity()
+        assertFalse(sink.handleBuffer(ByteBuffer.wrap(ByteArray(8)), 900_000L, 1))
+        native.played = 2
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(8)), 900_000L, 1))
+        assertEquals(900_000L, sink.getCurrentPositionUs(false))
+    }
+
+    @Test
     fun `de extremo a extremo el hash de lo que sale por USB confirma o desmiente el bit-perfect`() {
         for (corrupt in listOf(false, true)) {
             val native = HashingIsoStream()

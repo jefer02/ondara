@@ -111,6 +111,7 @@ internal class DeviceAudioSink(
     override fun handleDiscontinuity() = active.handleDiscontinuity()
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int): Boolean {
         pending?.let { next ->
+            if (continueDirect(next)) return@let
             if (configuration != null && active.hasPendingData()) {
                 active.playToEndOfStream()
                 if (active.hasPendingData()) return false
@@ -129,6 +130,17 @@ internal class DeviceAudioSink(
             fallBack(buffer, presentationTimeUs)
         }
         return finishBuffer(active.handleBuffer(buffer, androidPresentationTimeUs, count))
+    }
+
+    /** Pista siguiente con el mismo formato en el DAC: sin vaciar ni reabrir (gapless real). O(1). */
+    private fun continueDirect(next: Configuration): Boolean {
+        val usb = direct ?: return false
+        if (active !== usb || configuration == null || next.resumed || !directRequested()) return false
+        if (!usb.canContinue(next.sink, next.sourceBits)) return false
+        pending = null
+        configuration = next
+        usb.continueWith(next.sink, next.sourceBits, next.flac, next.codec)
+        return true
     }
 
     private fun fallBack(buffer: ByteBuffer, presentationTimeUs: Long) {
