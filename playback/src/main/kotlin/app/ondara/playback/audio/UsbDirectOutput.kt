@@ -162,13 +162,14 @@ internal class UsbDirectOutput(
 ) {
     private val manager = context.getSystemService(UsbManager::class.java)
 
-    fun open(target: UsbDirectTarget, rate: Int, channels: Int, bits: Int): UsbDirectOpenResult {
+    /** [bufferMs]: búfer elegido en «Motor de audio» para este DAC (`null` = el del motor); un quirk puede bajarlo. */
+    fun open(target: UsbDirectTarget, rate: Int, channels: Int, bits: Int, bufferMs: Int? = null): UsbDirectOpenResult {
         val device = target.device
         val usb = manager?.takeIf { it.hasPermission(device) } ?: return UsbDirectOpenResult.Failure.START
         val connection = usb.openDevice(device) ?: return UsbDirectOpenResult.Failure.START
         var result: UsbDirectOpenResult? = null
         try {
-            result = openCompatibleAlt(connection, device, rate, channels, bits)
+            result = openCompatibleAlt(connection, device, rate, channels, bits, bufferMs)
             return result
         } finally {
             if (result !is UsbDirectOpenResult.Started) connection.close()
@@ -176,7 +177,7 @@ internal class UsbDirectOutput(
     }
 
     private fun openCompatibleAlt(
-        connection: UsbDeviceConnection, device: UsbDevice, rate: Int, channels: Int, bits: Int,
+        connection: UsbDeviceConnection, device: UsbDevice, rate: Int, channels: Int, bits: Int, bufferMs: Int?,
     ): UsbDirectOpenResult {
         val raw = connection.rawDescriptors ?: return UsbDirectOpenResult.Failure.START
         val configuration = when (val choice = compatibleConfiguration(connection, device, raw)) {
@@ -189,10 +190,12 @@ internal class UsbDirectOutput(
         if (quirk?.ignoreRates?.contains(rate) == true) return UsbDirectOpenResult.Failure.UNSUPPORTED
         // El número de serie exige permiso (lo hay: se abrió el dispositivo); si el sistema lo niega se omite.
         val key = OutputKey.usb(device.vendorId, device.productId, runCatching { device.serialNumber }.getOrNull())
-        return startCompatibleAlt(connection, configuration, descriptors, StreamRequest(rate, channels, bits, speed, key), quirk)
+        return startCompatibleAlt(connection, configuration, descriptors, StreamRequest(rate, channels, bits, speed, key, bufferMs), quirk)
     }
 
-    private data class StreamRequest(val rate: Int, val channels: Int, val bits: Int, val highSpeed: Boolean, val key: OutputKey)
+    private data class StreamRequest(
+        val rate: Int, val channels: Int, val bits: Int, val highSpeed: Boolean, val key: OutputKey, val bufferMs: Int?,
+    )
 
     private sealed interface ConfigurationChoice {
         data class Selected(val configuration: UsbConfiguration) : ConfigurationChoice
@@ -276,7 +279,7 @@ internal class UsbDirectOutput(
     ) : UsbRetuner {
         fun startStream(alt: StreamingAlt, config: IsoStreamConfig, format: UsbStreamFormat, verified: Boolean): UsbDirectSession? {
             val settings = config.copy(
-                bufferMs = minOf(config.bufferMs, quirk?.maxBufferMs ?: config.bufferMs),
+                bufferMs = (request.bufferMs ?: config.bufferMs).let { minOf(it, quirk?.maxBufferMs ?: it) },
                 feedbackBytes = quirk?.feedbackBytes ?: 0,
                 containerBytes = alt.subslotBytes,
                 hashValidBits = if (verifyHash) format.bits else 0,

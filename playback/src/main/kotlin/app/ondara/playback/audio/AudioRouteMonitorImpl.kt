@@ -22,8 +22,11 @@ import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.domain.audio.engine.AudioEngineSettings
 import app.ondara.core.domain.audio.engine.OutputConfig
 import app.ondara.core.domain.audio.engine.OutputKey
+import app.ondara.core.domain.audio.engine.PreampTarget
+import app.ondara.core.domain.audio.engine.RequestedMode
 import app.ondara.core.domain.audio.engine.RouteDecision
 import app.ondara.core.domain.audio.engine.SignalPathReport
+import app.ondara.core.domain.audio.engine.VolumePreference
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.AudioRouteKind
 import app.ondara.core.model.BitPerfectState
@@ -103,6 +106,7 @@ class AudioRouteMonitorImpl @Inject constructor(
         get() {
             directTarget ?: return false
             val config = directEngineConfig() ?: return settings.value.usbDirect
+            if (config.mode == RequestedMode.SYSTEM) return false
             return !config.useAndroidBitPerfectMixer && (settings.value.usbDirect || config.autoUseDriver)
         }
     val cleanAudioRequested: Boolean get() = bitPerfectRequested || directRequested
@@ -113,10 +117,25 @@ class AudioRouteMonitorImpl @Inject constructor(
      */
     internal fun publishDirect(session: UsbDirectSession?, state: UsbDirectState) {
         val previous = directSession.getAndSet(session)
-        if (session != null && session !== previous) dacVolume.attach(session)
+        if (session != null && session !== previous) {
+            dacVolume.attach(session)
+            dacVolume.setOffset(hardwarePreampDb())
+        }
         if (session == null && previous != null) dacVolume.detach(previous)
         usbDirect.value = state.withVolume(dacVolume.state.value.takeIf { session != null })
         refreshUsbPath()
+    }
+
+    /**
+     * Preamp del DAC con el controlador propio: solo por hardware (Feature Unit), sumado al nivel del usuario y
+     * recortado al máximo del DAC; así se conserva el bit a bit. Sin volumen por hardware, o con destino digital, no
+     * se aplica (la pantalla lo avisa). O(1).
+     */
+    private fun hardwarePreampDb(): Double {
+        val config = directEngineConfig() ?: return 0.0
+        val preamp = config.preamp.normalized()
+        val hardware = dacVolume.state.value.control != null && config.volume == VolumePreference.HARDWARE
+        return if (hardware && preamp.target != PreampTarget.DIGITAL) preamp.gainDb else 0.0
     }
 
     /** Lo llama la ruta activa (sink USB o salida interna) al decidir cada pista; `null, null` al soltarla. */
@@ -236,6 +255,9 @@ class AudioRouteMonitorImpl @Inject constructor(
         refresh(announce = false)
         audio?.registerAudioDeviceCallback(callback, handler)
         if (bitPerfectSupported) registerMixerListener()
+        scope.launch {
+            engineSettings.configs.collect { if (directSession.get() != null) dacVolume.setOffset(hardwarePreampDb()) }
+        }
         scope.launch {
             dacVolume.state.collect { volume ->
                 if (directSession.get() != null) {

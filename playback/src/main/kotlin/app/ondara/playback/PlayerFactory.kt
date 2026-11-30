@@ -372,7 +372,8 @@ class PlayerFactory @Inject constructor(
             open = { format, bits ->
                 val target = routes.directTarget
                 opened = target
-                target?.let { output?.open(it, format.sampleRate, format.channelCount, bits) } ?: UsbDirectOpenResult.Failure.START
+                val bufferMs = routes.directEngineConfig()?.bufferMs
+                target?.let { output?.open(it, format.sampleRate, format.channelCount, bits, bufferMs) } ?: UsbDirectOpenResult.Failure.START
             },
             publish = routes::publishDirect,
             connected = { routes.directTarget?.device == opened?.device && opened != null },
