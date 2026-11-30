@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -431,7 +432,10 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: String? = 
         modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.weight(1f), style = OndaraTheme.type.title, maxLines = 1)
+        Text(
+            text, Modifier.weight(1f).semantics { heading() },
+            style = OndaraTheme.type.title, maxLines = if (OndaraTheme.brandBackground) 2 else 1,
+        )
         if (action != null && onAction != null) {
             Text(
                 action,

@@ -75,12 +75,15 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -184,14 +187,15 @@ fun ScreenScaffold(
         derivedStateOf { if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE else listState.firstVisibleItemScrollOffset.toFloat() }
     }
     val chrome = LocalChromeState.current
-    val haze = remember { HazeState() }
-    val blur = materials.blur > 0.dp
+    val brandBackground = OndaraTheme.brandBackground
+    val haze = if (!brandBackground && materials.blur > 0.dp) remember { HazeState() } else null
+    val headerBackground = if (brandBackground) OndaraTheme.targetColors.surface else colors.background
     Box(modifier.fillMaxSize().padding(start = LocalStartInset.current)) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (blur) Modifier.hazeSource(haze) else Modifier)
+                .then(if (haze != null) Modifier.hazeSource(haze) else Modifier)
                 .then(if (chrome != null) Modifier.nestedScroll(chrome.connection) else Modifier),
             contentPadding = PaddingValues(top = status + TopBarHeight, bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
         ) {
@@ -224,7 +228,7 @@ fun ScreenScaffold(
                     )
                     if (subtitle != null) {
                         Spacer(Modifier.height(OndaraTheme.spacing.xxs))
-                        Text(subtitle, style = type.caption, color = colors.onMuted, maxLines = 2)
+                        Text(subtitle, style = if (brandBackground && large) type.body else type.caption, color = colors.onMuted, maxLines = 2)
                     }
                 }
             }
@@ -237,7 +241,7 @@ fun ScreenScaffold(
                     .fillMaxSize()
                     .graphicsLayer { alpha = (offset / scrimRange).coerceIn(0f, 1f) }
                     .then(
-                        if (blur) {
+                        if (haze != null) {
                             Modifier.hazeEffect(
                                 haze,
                                 HazeStyle(
@@ -249,11 +253,11 @@ fun ScreenScaffold(
                                 ),
                             ) { progressive = HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0.85f) }
                         } else {
-                            Modifier.background(colors.background)
+                            Modifier.background(headerBackground)
                         },
                     ),
             )
-            if (!blur && materials.hairline) {
+            if (haze == null && materials.hairline) {
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp)
                         .graphicsLayer { alpha = (offset / scrimRange).coerceIn(0f, 1f) }.background(colors.outline.copy(alpha = 0.6f)),
@@ -267,7 +271,8 @@ fun ScreenScaffold(
                 maxLines = 1,
             )
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().height(TopBarHeight).padding(horizontal = OndaraTheme.spacing.sm),
+                Modifier.fillMaxWidth().statusBarsPadding().height(TopBarHeight)
+                    .padding(horizontal = if (brandBackground) OndaraTheme.spacing.md else OndaraTheme.spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) OndaraIconButton(OndaraIcons.Back, "Atrás", onBack)
@@ -285,6 +290,8 @@ val NavPillHeight = 58.dp
 
 /** Separación de la barra inferior respecto a los bordes de la pantalla. */
 val NavPillMargin = 12.dp
+
+private const val BRAND_NAV_HIGHLIGHT_ALPHA = 0.06f
 
 /**
  * Navegación principal; su forma depende de `ThemeSpec.navigation`.
@@ -327,6 +334,8 @@ private fun GlassPillNav(
 ) {
     val colors = OndaraTheme.colors
     val motion = OndaraTheme.motion
+    val opaque = OndaraTheme.brandBackground
+    val surface = if (opaque) OndaraTheme.targetColors.surface else colors.surface
     val navSpring: FiniteAnimationSpec<Float> = if (motion.reduced) tween(OndaraMotion.REDUCED_MS) else spring(0.8f, motion.stiffness)
     val searchSelected = selected == items.size
     // Con la búsqueda activa (o en una pantalla de detalle) la píldora recuerda la última pestaña.
@@ -356,7 +365,9 @@ private fun GlassPillNav(
         val slots = widths.map { minimum + extra * (it / totalWidth) }
         val starts = slots.runningFold(0.dp) { sum, width -> sum + width }
         val slot = slots[lastTab]
-        val highlight = colors.onBackground.copy(alpha = if (colors.isDark) 0.14f else 0.1f)
+        val highlight = if (opaque) {
+            colors.accent.copy(alpha = BRAND_NAV_HIGHLIGHT_ALPHA).compositeOver(surface)
+        } else colors.onBackground.copy(alpha = if (colors.isDark) 0.14f else 0.1f)
         GlassSurface(
             Modifier
                 .align(Alignment.CenterStart)
@@ -369,6 +380,9 @@ private fun GlassPillNav(
                 .height(NavPillHeight)
                 .then(if (collapsed) Modifier.pressable(haptic = true, onClickLabel = "Mostrar pestañas", onClick = onExpand) else Modifier),
             shape = CircleShape,
+            tint = surface,
+            opaque = opaque,
+            elevation = BrandElevation.RESIZABLE,
         ) {
             Box(
                 Modifier.fillMaxSize().wrapContentWidth(Alignment.Start, unbounded = true).graphicsLayer {
@@ -431,7 +445,9 @@ private fun GlassPillNav(
                         contentDescription = search.label
                     },
                 shape = CircleShape,
+                tint = surface,
                 contentAlignment = Alignment.Center,
+                opaque = opaque,
             ) {
                 Icon(search.icon, null, tint = if (searchSelected) colors.accent else colors.onBackground, size = 22.dp)
             }
@@ -717,17 +733,20 @@ fun OndaraDialog(
     }
 }
 
-/**
- * Fondo de la app según `ThemeSpec.background`:
- * sólido, mesh gradient animado, o la portada desenfocada al máximo ([blurredArtwork]).
- * Añade el grano del tema por encima.
- */
+internal val BrandBackgroundBottom = Color(0xFFF1F5F6)
+
+/** Fondo fijo en Ondara claro. Los demás temas aplican su fondo y su grano. */
 @Composable
 fun OndaraBackground(
     modifier: Modifier = Modifier,
     blurredArtwork: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    if (OndaraTheme.brandBackground) {
+        Box(modifier.fillMaxSize().brandBackground(), content = content)
+        return
+    }
+
     val spec = OndaraTheme.spec
     val colors = OndaraTheme.colors
     Box(modifier.fillMaxSize().background(colors.background).grain(spec.grain)) {
@@ -741,6 +760,11 @@ fun OndaraBackground(
         }
         content()
     }
+}
+
+private fun Modifier.brandBackground(): Modifier = drawWithCache {
+    val brush = Brush.verticalGradient(listOf(Color.White, BrandBackgroundBottom))
+    onDrawBehind { drawRect(brush) }
 }
 
 /** Estado vacío / de error con acción opcional. */

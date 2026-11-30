@@ -406,6 +406,13 @@ fun GlassCard(
 
 /** Fondo del velo inferior de la app: funde el contenido con el fondo detrás de la barra y el mini-reproductor. */
 @Composable
-fun BottomFade(height: Dp, modifier: Modifier = Modifier, color: Color = OndaraTheme.colors.background) {
-    Box(modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(0f to Color.Transparent, 0.75f to color.copy(alpha = 0.9f), 1f to color)))
+fun BottomFade(
+    height: Dp,
+    modifier: Modifier = Modifier,
+    color: Color = if (OndaraTheme.brandBackground) BrandBackgroundBottom else OndaraTheme.colors.background,
+) {
+    val brush = remember(color) {
+        Brush.verticalGradient(0f to Color.Transparent, 0.75f to color.copy(alpha = 0.9f), 1f to color)
+    }
+    Box(modifier.fillMaxWidth().height(height).background(brush))
 }

@@ -18,19 +18,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,26 +33,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.ondara.core.designsystem.component.GlassSurface
-import app.ondara.core.designsystem.component.OndaraIconButton
-import app.ondara.core.designsystem.component.Text
-import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.component.rememberHaptics
-import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
-import app.ondara.core.ui.Artwork
+import app.ondara.core.ui.MiniPlayer
 import app.ondara.core.ui.Nav
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -69,9 +48,6 @@ import kotlinx.coroutines.launch
 internal const val KEY_ARTWORK = "player-artwork"
 internal const val KEY_TITLE = "player-title"
 internal const val KEY_PLAY = "player-play"
-
-/** Alto del mini-reproductor, para que `:app` calcule el inset inferior de las listas. */
-val MiniPlayerHeight = 56.dp
 
 /** Ranuras de letra que inyecta :app desde :feature:lyrics. */
 class LyricsSlots(
@@ -173,7 +149,7 @@ fun PlayerHost(
                 )
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    MiniPlayer(
+                    AnimatedMiniPlayer(
                         player = player,
                         positionMs = viewModel::positionMs,
                         onToggle = { viewModel.onEvent(PlayerEvent.TogglePlay) },
@@ -191,7 +167,7 @@ fun PlayerHost(
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun MiniPlayer(
+private fun AnimatedMiniPlayer(
     player: PlayerState,
     positionMs: () -> Long,
     onToggle: () -> Unit,
@@ -201,8 +177,7 @@ private fun MiniPlayer(
     visibilityScope: AnimatedVisibilityScope,
     modifier: Modifier = Modifier,
 ) {
-    val song = player.current ?: return
-    val colors = OndaraTheme.colors
+    if (player.current == null) return
     var progress by remember { mutableFloatStateOf(0f) }
     val lite = OndaraTheme.lite
     LaunchedEffect(player.durationMs, player.isPlaying, lite) {
@@ -218,47 +193,18 @@ private fun MiniPlayer(
             }
         }
     }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val showNext = maxWidth >= 220.dp
-        with(sharedScope) {
-            GlassSurface(
-                Modifier
-                    .fillMaxWidth()
-                    .height(MiniPlayerHeight)
-                    .clip(CircleShape)
-                    .pressable(onClickLabel = "Abrir reproductor", onClick = onExpand)
-                    .semantics { contentDescription = "Reproduciendo ${song.title} de ${song.artistLine}" }
-                    .drawWithContent {
-                        drawContent()
-                        // Progreso fino en el borde inferior, pintado sin recomponer.
-                        drawRect(colors.accent, Offset(0f, size.height - 2.dp.toPx()), Size(size.width * progress.coerceIn(0f, 1f), 2.dp.toPx()))
-                    },
-                shape = CircleShape,
-            ) {
-                Row(Modifier.fillMaxSize().padding(start = OndaraTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(
-                        song.thumbnailUrl,
-                        Modifier.size(40.dp).sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
-                        shape = CircleShape,
-                        playing = true,
-                        sizePx = 544,
-                    )
-                    Spacer(Modifier.width(OndaraTheme.spacing.md))
-                    Column(Modifier.weight(1f).sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope)) {
-                        Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
-                        Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
-                    }
-                    OndaraIconButton(
-                        if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play,
-                        if (player.isPlaying) "Pausar" else "Reproducir",
-                        onToggle,
-                        Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
-                        haptic = true,
-                    )
-                    if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
-                }
-            }
-        }
+    with(sharedScope) {
+        MiniPlayer(
+            player = player,
+            progress = { progress },
+            onToggle = onToggle,
+            onNext = onNext,
+            onExpand = onExpand,
+            modifier = modifier,
+            artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+            titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
+            playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
+        )
     }
 }
 

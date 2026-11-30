@@ -95,6 +95,7 @@ import app.ondara.core.ui.LocalDitherArtwork
 import app.ondara.core.ui.LocalNowPlaying
 import app.ondara.core.ui.LocalProfileBadge
 import app.ondara.core.ui.LocalSongSwipe
+import app.ondara.core.ui.MiniPlayerHeight
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.NowPlaying
 import app.ondara.core.ui.ProfileBadge
@@ -105,7 +106,6 @@ import app.ondara.feature.lyrics.CurrentLyricLine
 import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
 import app.ondara.feature.player.LyricsSlots
-import app.ondara.feature.player.MiniPlayerHeight
 import app.ondara.feature.player.PlayerHost
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -368,7 +368,7 @@ private fun AppScaffold(
     routes: app.ondara.core.domain.AudioRouteMonitor,
 ) {
     val navController = rememberNavController()
-    val haze = rememberHazeState()
+    val haze = if (OndaraTheme.brandBackground) null else rememberHazeState()
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -458,9 +458,9 @@ private fun AppScaffold(
     BackHandler(enabled = accountOpen) { accountOpen = false }
 
     Box(Modifier.fillMaxSize()) {
-        // Todo lo que queda detrás del vidrio (fondo + pantallas + velo inferior) es la fuente del desenfoque.
+        // Los temas con vidrio capturan el fondo, las pantallas y el velo inferior.
         OndaraBackground(
-            Modifier.hazeSource(haze),
+            if (haze != null) Modifier.hazeSource(haze) else Modifier,
             blurredArtwork = {
                 if (state.artworkUrl != null && OndaraTheme.lite) {
                     SoftBlurArtwork(state.artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f })

@@ -143,7 +143,7 @@ fun Modifier.pressable(
         )
 }
 
-/** Superficie opaca del tema, con borde fino opcional (nunca sombras grises). */
+/** Superficie opaca del tema. [elevation] aplica blanco, borde y relieve en Ondara claro. */
 @Composable
 fun Surface(
     modifier: Modifier = Modifier,
@@ -152,17 +152,23 @@ fun Surface(
     contentColor: Color = OndaraTheme.colors.onBackground,
     hairline: Boolean = OndaraTheme.materials.hairline,
     contentAlignment: Alignment = Alignment.TopStart,
+    elevation: BrandElevation? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val outline = OndaraTheme.colors.outline
+    val brand = elevation != null && OndaraTheme.brandBackground
+    val surface = if (brand) OndaraTheme.targetColors.surface else color
+    val ink = if (brand) OndaraTheme.targetColors.onBackground else contentColor
+    val layers = if (elevation != null && brand) Modifier.brandElevation(shape, elevation) else Modifier
     Box(
         modifier
+            .then(layers)
             .clip(shape)
-            .background(color)
-            .then(if (hairline) Modifier.border(1.dp, outline.copy(alpha = 0.6f), shape) else Modifier),
+            .background(surface)
+            .then(if (hairline && !brand) Modifier.border(1.dp, outline.copy(alpha = 0.6f), shape) else Modifier),
         contentAlignment = contentAlignment,
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
+        CompositionLocalProvider(LocalContentColor provides ink) { content() }
     }
 }
 
@@ -171,7 +177,7 @@ val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /**
  * Material translúcido: desenfoca lo que hay detrás (API 31+) y lo tiñe con el color de superficie.
- * El radio, la opacidad y el ruido salen de `OndaraMaterials`; con `blur = 0` (tema Mono) es opaco.
+ * El radio, la opacidad y el ruido salen de `OndaraMaterials`. [opaque] aplica el tinte sólido.
  */
 @Composable
 fun GlassSurface(
@@ -180,12 +186,20 @@ fun GlassSurface(
     tint: Color = OndaraTheme.colors.surface,
     contentColor: Color = OndaraTheme.colors.onBackground,
     contentAlignment: Alignment = Alignment.TopStart,
+    opaque: Boolean = false,
+    elevation: BrandElevation = BrandElevation.FLOATING,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (opaque && OndaraTheme.brandBackground) {
+        Surface(modifier, shape, contentAlignment = contentAlignment, elevation = elevation, content = content)
+        return
+    }
     val materials = OndaraTheme.materials
     val colors = OndaraTheme.colors
     val haze = LocalHazeState.current
-    val glass = if (haze != null && materials.blur > 0.dp) {
+    val glass = if (opaque) {
+        Modifier.background(tint)
+    } else if (haze != null && materials.blur > 0.dp) {
         Modifier.hazeEffect(
             state = haze,
             style = HazeStyle(
