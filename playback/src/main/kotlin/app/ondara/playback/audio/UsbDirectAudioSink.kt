@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.domain.audio.engine.BitPerfectVerification
 import app.ondara.core.domain.audio.engine.DitherMode
+import app.ondara.core.domain.audio.engine.DsdMode
 import app.ondara.core.domain.audio.engine.LossReason
 import app.ondara.core.domain.audio.engine.OutputConfig
 import app.ondara.core.domain.audio.engine.OutputPolicy
@@ -102,7 +103,12 @@ internal class UsbDirectAudioSink(
         beginTrack(config.format, pcm, flac, trimStart)
         if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
         publish(opened, UsbDirectState(claimed = true))
-        route(UsbRouteInfo.of(codec, config.format.sampleRate, config.format.channelCount, pcm, decodedSourceBits, opened, resample))
+        route(
+            UsbRouteInfo.of(
+                codec, config.format.sampleRate, config.format.channelCount, pcm, decodedSourceBits, opened, resample,
+                dop = config.format.dopMarker() != null,
+            ),
+        )
         return true
     }
 
@@ -112,18 +118,33 @@ internal class UsbDirectAudioSink(
      */
     private fun openSession(source: Format, pcm: UsbPcm, bits: Int, previous: UsbDirectSession?): UsbDirectSession? {
         val settings = engine()
-        val fixed = settings?.fixedSampleRateHz?.takeIf { it != source.sampleRate }
-        previous?.let { reuse(it, source, bits, fixed != null) }?.let { return it }
-        fixed?.let { openResampled(source, pcm, setOf(it), LossReason.FIXED_RATE, settings) }?.let { return it }
+        // DoP solo viaja bit a bit: re-muestrearlo o cambiar su frecuencia lo convertiría en ruido.
+        val dop = source.dopMarker() != null
+        if (dop && dopRejected(settings, pcm, previous)) return null
+        val fixed = settings?.fixedSampleRateHz?.takeIf { it != source.sampleRate && !dop }
+        val ready = previous?.let { reuse(it, source, bits, fixed != null) }
+            ?: fixed?.let { openResampled(source, pcm, setOf(it), LossReason.FIXED_RATE, settings) }
+        if (ready != null) return ready
         val result = usbCall { open(source, bits) } ?: UsbDirectOpenResult.Failure.START
         val failure = when (result) {
             is UsbDirectOpenResult.Started -> return result.session
-            is UsbDirectOpenResult.RateUnsupported ->
+            is UsbDirectOpenResult.RateUnsupported -> if (dop) {
+                "El DAC no admite DoP a ${source.sampleRate} Hz: lo convierte Ondara a PCM"
+            } else {
                 openResampled(source, pcm, result.rates, LossReason.RATE_UNSUPPORTED, settings)?.let { return it } ?: result.message
+            }
             is UsbDirectOpenResult.Failure -> result.message
         }
         fail(failure)
         return null
+    }
+
+    /** DoP con «DSD → PCM» en los ajustes (o sin 24 bits): se suelta el DAC y lo convierte la ruta de Android. */
+    private fun dopRejected(settings: OutputConfig?, pcm: UsbPcm, previous: UsbDirectSession?): Boolean {
+        if (settings?.dsd != DsdMode.PCM && pcm == UsbPcm.INT24) return false
+        previous?.let { usbCall(it::close) }
+        fail("DSD a PCM: lo convierte Ondara por la salida de Android")
+        return true
     }
 
     /**
@@ -223,7 +244,7 @@ internal class UsbDirectAudioSink(
         floatExact = true
         beginTrack(source, pcm, flac, trimStart = true)
         this.codec = codec
-        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, active, resample))
+        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, active, resample, source.dopMarker() != null))
     }
 
     private fun validate(config: AudioSink.AudioSinkConfig, pcm: UsbPcm, decodedBits: Int?): String? = when {

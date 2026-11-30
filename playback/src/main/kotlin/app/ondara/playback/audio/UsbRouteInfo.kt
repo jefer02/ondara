@@ -2,6 +2,7 @@ package app.ondara.playback.audio
 
 import androidx.media3.common.MimeTypes
 import app.ondara.core.domain.audio.engine.BitPerfectVerification
+import app.ondara.core.domain.audio.engine.DsdMode
 import app.ondara.core.domain.audio.engine.GainPlan
 import app.ondara.core.domain.audio.engine.OutputKind
 import app.ondara.core.domain.audio.engine.OutputMode
@@ -53,9 +54,11 @@ internal data class UsbRouteInfo(
         fun of(
             codec: String?, sampleRate: Int, channels: Int, pcm: UsbPcm, sourceBits: Int?, session: UsbDirectSession,
             resample: UsbResample? = null,
+            dop: Boolean = false,
         ): UsbRouteInfo {
             val bits = sourceBits ?: pcm.bits.takeUnless { pcm == UsbPcm.FLOAT }
-            val source = PcmFormat(sampleRate, channels, bits?.let(::integerEncoding) ?: SampleEncoding.FLOAT32, bits ?: Float.SIZE_BITS)
+            val encoding = if (dop) SampleEncoding.DOP else bits?.let(::integerEncoding) ?: SampleEncoding.FLOAT32
+            val source = PcmFormat(sampleRate, channels, encoding, bits ?: Float.SIZE_BITS)
             val alt = session.alt
             val output = PcmFormat(resample?.toHz ?: sampleRate, channels, dacEncoding(alt), alt.bitResolution)
             val mode = if (bits != null) OutputMode.BIT_PERFECT else OutputMode.DIRECT
@@ -67,7 +70,7 @@ internal data class UsbRouteInfo(
             }
             val decision = resample?.let {
                 RouteDecision(OutputMode.PROCESSED, output, resampleToHz = it.toHz, ditherBits = it.ditherBits, loss = it.loss)
-            } ?: RouteDecision(mode, output)
+            } ?: RouteDecision(mode, output, dsd = DsdMode.DOP.takeIf { dop })
             return UsbRouteInfo(codec, source, decision, UsbTransport(session.highSpeed, sync))
         }
 

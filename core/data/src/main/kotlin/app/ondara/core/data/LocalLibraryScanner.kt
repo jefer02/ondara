@@ -157,15 +157,16 @@ internal fun hasAudioPermission(context: Context): Boolean {
     return context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
-private const val LOCAL_FILTER_VERSION = 1
+private const val LOCAL_FILTER_VERSION = 2 // v7: DSF/DFF vuelven a listarse (extractor DSD)
 private const val MIN_TRACK_DURATION_MS = 60_000L
 
 /**
- * Contenedores que Media3 no sabe abrir (APE, WavPack, DSF/DFF, TTA, Musepack, WMA). Siguen indexados para cuando
- * haya extractor, pero no se listan: en la cola fallaban al cargar y la canción saltaba sola. O(1).
+ * Contenedores que Media3 no sabe abrir (APE, WavPack, TTA, Musepack, WMA). Siguen indexados para cuando haya
+ * extractor, pero no se listan: en la cola fallaban al cargar y la canción saltaba sola. DSF/DFF sí se reproducen
+ * desde v7 (`DsdExtractor`, sin DST). O(1).
  */
-private val unplayableCodecs = setOf("APE", "WavPack", "DSD")
-private val unplayableExtensions = setOf("ape", "wv", "dsf", "dff", "tta", "mpc", "wma")
+private val unplayableCodecs = setOf("APE", "WavPack")
+private val unplayableExtensions = setOf("ape", "wv", "tta", "mpc", "wma")
 
 private val excludedAudioFolders = setOf(
     "whatsapp", "telegram", "recordings", "call", "call recordings", "voice recorder", "voice recordings",

@@ -66,6 +66,7 @@ import app.ondara.playback.audio.UsbDirectTarget
 import app.ondara.playback.audio.UsbPcm
 import app.ondara.playback.audio.UsbRouteInfo
 import app.ondara.playback.audio.directAlts
+import app.ondara.playback.audio.dopMarker
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -351,7 +352,7 @@ class PlayerFactory @Inject constructor(
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 600, 2_000).build())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory()))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory(), app.ondara.playback.audio.OndaraExtractorsFactory()))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 handleAudioFocus,
@@ -422,7 +423,7 @@ private class LosslessFloatAudioRenderer(
         (sink as? DeviceAudioSink)?.let {
             it.decodedSourceBits = format.integerSourceBits()
             it.decodedFlac = if (format.sampleMimeType in FLAC_MIMES) FlacReference.parse(format.initializationData.firstOrNull()) else null
-            it.decodedCodec = UsbRouteInfo.codecName(format.sampleMimeType)
+            it.decodedCodec = format.dopMarker()?.let { dop -> "DSD${dop.dsdRate / DSD_BASE_RATE}" } ?: UsbRouteInfo.codecName(format.sampleMimeType)
         }
         super.onOutputFormatChanged(format, mediaFormat)
     }
@@ -466,6 +467,7 @@ private fun Format.integerSourceBits(): Int? {
     return FlacStreamMetadata(header, FLAC_STREAMINFO_OFFSET).bitsPerSample
 }
 
+private const val DSD_BASE_RATE = 44_100
 private val FLAC_MIMES = setOf(MimeTypes.AUDIO_FLAC, "audio/x-flac")
 private const val FLAC_STREAMINFO_OFFSET = 8
 private const val FLAC_HEADER_LENGTH = FLAC_STREAMINFO_OFFSET + 34

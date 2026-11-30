@@ -12,7 +12,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
 import app.ondara.core.dsp.DspChainConfig
+import app.ondara.playback.audio.ChainedPort
 import app.ondara.playback.audio.CleanDspStage
+import app.ondara.playback.audio.DopMarker
+import app.ondara.playback.audio.DsdPort
+import app.ondara.playback.audio.dopMarker
 import app.ondara.playback.audio.DspPort
 import app.ondara.playback.audio.FlacReference
 import app.ondara.playback.audio.HqPlan
@@ -37,6 +41,7 @@ internal class DeviceAudioSink(
     private val directRequested: () -> Boolean = { false },
     private val internal: ((Format, Int?, String?, Boolean) -> HqPlan?)? = null,
     private val dspChain: (DspChainConfig) -> DspPort? = DspPort::native,
+    private val dsdConverter: (channels: Int, dsdRate: Int) -> DspPort? = DsdPort::create,
     private val needsProcessing: () -> Boolean,
 ) : AudioSink {
     /** Etapa HQ activa delante de [highResolution] (ruta PROCESSED de una salida interna), o `null`. */
@@ -99,6 +104,7 @@ internal class DeviceAudioSink(
     private fun configureAndroid(next: Configuration) {
         direct?.releaseDevice()
         closeStage()
+        next.sink.format.dopMarker()?.let { return configureDsd(next, it) }
         val format = next.sink.format
         val processing = needsProcessing()
         val plan = internal?.invoke(format, next.sourceBits, next.codec, processing)
@@ -118,6 +124,30 @@ internal class DeviceAudioSink(
         } else {
             active.configure(next.sink)
         }
+        if (playing) active.play()
+    }
+
+    /**
+     * DoP por Android: **nunca** se entrega como PCM (sonaría a ruido). Se convierte a PCM float a 88,2 kHz y, si la
+     * salida lo pide, el SRC de Ondara lo lleva a la frecuencia del mezclador o del enlace en la misma etapa.
+     */
+    private fun configureDsd(next: Configuration, dop: DopMarker) {
+        val format = next.sink.format
+        val channels = format.channelCount
+        val converter = dsdConverter(channels, dop.dsdRate)
+            ?: throw AudioSink.ConfigurationException("Este dispositivo no puede convertir DSD a PCM", format)
+        val pcm = floatFormat(channels, DSD_PCM_RATE).buildUpon().setMetadata(format.metadata).build()
+        val plan = internal?.invoke(pcm, Float.SIZE_BITS, next.codec, false)
+        val src = plan?.let { dspChain(it.dsp) }
+        val port = if (src != null) ChainedPort(converter, src, DSD_MID_FRAMES, channels * Float.SIZE_BYTES) else converter
+        val outRate = if (src != null) checkNotNull(plan).outputRateHz else DSD_PCM_RATE
+        if (active !== highResolution) {
+            active.pause()
+            active.flush()
+            active = highResolution
+        }
+        stage = CleanDspStage(port, channels * DOP_BYTES, channels * Float.SIZE_BYTES, format.sampleRate, outRate)
+        active.configure(AudioSink.AudioSinkConfig.Builder(floatFormat(channels, outRate)).build())
         if (playing) active.play()
     }
 
@@ -274,6 +304,12 @@ internal class DeviceAudioSink(
     override fun setOffloadDelayPadding(delay: Int, padding: Int) = both { setOffloadDelayPadding(delay, padding) }
     override fun setVolume(volume: Float) = both { setVolume(volume) }
 }
+
+private const val DSD_PCM_RATE = 88_200
+private const val DOP_BYTES = 3
+
+/** Tope de fotogramas PCM que produce un bloque DoP de la etapa (1024 fotogramas DoP → ≤ 513 en DSD64). */
+private const val DSD_MID_FRAMES = 1_024
 
 /** Lo que entrega la etapa HQ al sink float: Media3 lo pasa tal cual a un `AudioTrack` float. */
 private fun floatFormat(channels: Int, sampleRate: Int): Format = Format.Builder()

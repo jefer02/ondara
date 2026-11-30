@@ -11,6 +11,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import app.ondara.core.domain.audio.engine.AudioEngineSettings
 import app.ondara.core.domain.audio.engine.DitherMode
+import app.ondara.core.domain.audio.engine.DsdMode
 import app.ondara.core.domain.audio.engine.InternalOutputs
 import app.ondara.core.domain.audio.engine.InternalProbe
 import app.ondara.core.domain.audio.engine.OutputKey
@@ -68,8 +69,12 @@ internal class InternalOutputRoute(
             mixerRateHz = mixerRate(),
             directForSource = kind != OutputKind.BLUETOOTH && directSupported(input),
         )
-        val decided = InternalOutputs.route(probe, input, config, effectsActive, NativeDspChain.isAvailable)
-        publish(InternalPlanResult(decided.decision, InternalOutputs.report(decided, codec, input, effectsActive)))
+        val routed = InternalOutputs.route(probe, input, config, effectsActive, NativeDspChain.isAvailable)
+        // DSD convertido a PCM (DoP por Android): la ruta lo muestra como fuente DSD con su conversión.
+        val dsd = format.dopMarker() != null
+        val decided = if (dsd) routed.copy(decision = routed.decision.copy(dsd = DsdMode.PCM)) else routed
+        val reportSource = if (dsd) input.copy(encoding = SampleEncoding.DOP) else input
+        publish(InternalPlanResult(decided.decision, InternalOutputs.report(decided, codec, reportSource, effectsActive)))
         if (!decided.dsp) return null
         val out = decided.decision.outputFormat
         val dsp = DspChainConfig(

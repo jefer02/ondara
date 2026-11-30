@@ -104,7 +104,7 @@ object SignalPathBuilder {
 
     private fun sourceLabel(codec: String?, f: PcmFormat): String {
         val name = codec?.let { "$it " }.orEmpty()
-        return if (f.isDsd) "${name}DSD" else "$name${f.validBits} bits / ${khz(f.sampleRateHz)} kHz"
+        return if (f.isDsd) codec ?: "DSD" else "$name${f.validBits} bits / ${khz(f.sampleRateHz)} kHz"
     }
 
     private fun depth(f: PcmFormat): String = when (f.encoding) {

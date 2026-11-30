@@ -86,3 +86,28 @@ JNIEXPORT jdouble JNICALL JNI_FN(nativeReduction)(JNIEnv *, jobject, jlong h) {
   return state(h)->chain.limiterGainReductionDb();
 }
 }
+
+// ---- DSD → PCM (DoP de entrada, float a 88,2 kHz). Un cruce JNI por bloque desde el hilo de Media3. ----
+#include "dsd_to_pcm.h"
+#define DSD_FN(name) Java_app_ondara_core_dsp_NativeDsdToPcm_##name
+static DsdToPcm *dsd(jlong h) { return reinterpret_cast<DsdToPcm *>(h); }
+extern "C" {
+JNIEXPORT jlong JNICALL DSD_FN(nativeCreate)(JNIEnv *, jobject, jint channels, jint dsdRate) {
+  try {
+    auto d = std::make_unique<DsdToPcm>();
+    if (!d->configure(channels, dsdRate)) return 0;
+    return reinterpret_cast<jlong>(d.release());
+  } catch (...) {
+    return 0;
+  }
+}
+JNIEXPORT jint JNICALL DSD_FN(nativeProcess)(JNIEnv *env, jobject, jlong h, jobject input, jint pos, jint frames,
+                                             jobject output, jint offset, jint capacity) {
+  auto in = static_cast<uint8_t *>(env->GetDirectBufferAddress(input)) + pos;
+  auto out = reinterpret_cast<float *>(static_cast<uint8_t *>(env->GetDirectBufferAddress(output)) + offset);
+  return dsd(h)->processDop(in, frames, out, capacity);
+}
+JNIEXPORT jint JNICALL DSD_FN(nativeMaxOutput)(JNIEnv *, jobject, jlong h, jint frames) { return dsd(h)->maxOutput(frames); }
+JNIEXPORT void JNICALL DSD_FN(nativeReset)(JNIEnv *, jobject, jlong h) { dsd(h)->reset(); }
+JNIEXPORT void JNICALL DSD_FN(nativeDelete)(JNIEnv *, jobject, jlong h) { delete dsd(h); }
+}
