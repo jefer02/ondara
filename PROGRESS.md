@@ -39,11 +39,11 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | 0 | auditoría + interfaces | Claude | hecha (f8324ad) |
 | 1 | driver-nucleo | Codex (6 commits) + Claude | hecha (cd89595, 080d984) — Codex llegó al límite de uso; la terminó Claude Code |
 | 1 | dsp-limpio | Codex (5 commits) + Claude | hecha (b3b4cd9) — Codex llegó al límite en `dsp-limpio`; la terminó Claude Code |
-| 2 | driver-bitperfect | Claude (verificación, gapless, ruta) + Codex (resto, desde las 14:21) | hecho: hash, MD5 FLAC, recorte gapless, sesión continua entre pistas, ruta de la señal; pendiente: OutputPolicy/capacidades, SRC, cambio de frecuencia sin soltar el DAC, DSD, mezclador de Android 14 |
+| 2 | driver-bitperfect | Claude (verificación, gapless, ruta) + Codex (resto, desde las 14:21) | hecho: hash, MD5 FLAC, recorte gapless, sesión continua entre pistas, ruta de la señal; SRC propio (ff342ad) y mezclador de Android 14 como opción (ce699c1); Codex: DSD/DoP y cambio de frecuencia sin soltar la conexión (en curso) |
 | 2 | driver-volumen-hw | Claude (Codex sin cupo hasta las 14:21) | hecha (9114736) |
-| 3 | salidas-internas | — | pendiente |
+| 3 | salidas-internas | Codex (gpt-6.2-sol / high) | en curso (lanzada 11:4x tras volver a probar Codex) |
 | 3 | ajustes-motor | — | pendiente |
-| 4 | verificacion-audio | — | pendiente |
+| 4 | verificacion-audio | Claude | MEDICIONES_v7.md (host) escrito; falta lo de la ola 3 |
 
 ## Hecho por Claude mientras corre la ola 1
 - 5f5ba3c: `OutputPolicy` (bit-perfect/directo/procesado/sistema, SRC al múltiplo entero, DSD), `planGain`
@@ -87,7 +87,7 @@ por DAC), `DacVolumePlayer` (sesión remota → `VolumeProviderCompat` absoluto,
   asignaciones en `process`.
 
 ## Siguiente paso exacto
-1. Desde las 14:21: volver a probar Codex con el resto de `driver-bitperfect` (brief actualizado) y
-   `salidas-internas`; después `ajustes-motor` (brief listo).
-2. Mientras tanto (Claude): `verificacion-audio` (MEDICIONES_v7.md a partir de `dsp_measurements`), créditos y
-   documentación v7.
+1. Al llegar cada notificación (`salidas-internas`, `driver-bitperfect`): revisar línea por línea, compilar con
+   Gradle (uno a la vez), integrar. Si fallan por el límite: reanudar una vez y, si no, terminarlas Claude.
+2. Después: `ajustes-motor` (brief listo) con Codex.
+3. Final: AGENT.md «Decisiones v7», DESIGN.md, créditos, INFORME_v7, borrar worktrees, APK.
