@@ -543,3 +543,19 @@ Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, wo
       En gama baja una sola ventana con tirones graves (> 30 % y el 10 % de los fotogramas por encima de 1,5× el
       presupuesto) baja de nivel; en equipos capaces se siguen exigiendo dos ventanas (un pico aislado no cuenta).
     Causas deducidas del código y del síntoma: no hubo logcat del teléfono. Pendiente de confirmar con el usuario.
+    *Revisado en la decisión 80*: el usuario pidió conservar los clips en el modo ligero.
+80. **Segunda ronda de rendimiento (petición del usuario)**: optimización general, ligero por defecto en Helio y gama
+    muy baja, y **clips y portadas animadas también en el modo ligero**.
+    - *Detección por SoC*: `BudgetSoc` (core:model) reconoce todos los MediaTek Helio (MT6739…MT6789 y "helio"),
+      Unisoc/Spreadtrum, Snapdragon 4xx/6xx antiguos y Exynos 850/7884/7904 a partir de `Build.SOC_MODEL`,
+      `HARDWARE`, `BOARD` y `/proc/cpuinfo`. `DevicePerformance.isLowEnd` y `HardwareVideo.lowEnd` lo usan, así que un
+      Helio G99 con 8 GB arranca en LIGHT. `GovernorPolicy.initialTier` mira la gama baja antes que
+      `MEDIA_PERFORMANCE_CLASS`.
+    - *Vídeo*: `videoPlan` vuelve a dar clip en LIGHT y MINIMAL. En gama baja o MINIMAL va a ≤ 480p, ≤ 30 fps, una sola
+      ranura y solo hardware. MINIMAL nunca precarga. Solo se apaga con el modo vídeo, sin decodificador por hardware
+      o con "quitar animaciones" del sistema (`rememberReduceMotion`, no la reducción que MINIMAL fuerza en el tema).
+      El vinilo también gira en ligero.
+    - *General*: `PlayerViewModel.positionFlow()` es un único flujo; antes cada recomposición creaba uno nuevo. El
+      tipo de compilación `fluido` es como release (no depurable, aplica el perfil base) con la clave y el id de
+      debug, así que se instala encima del APK de depuración. Un APK depurable hace que Compose vaya bastante más
+      lento en gama baja.

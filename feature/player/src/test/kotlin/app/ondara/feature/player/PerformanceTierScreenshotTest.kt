@@ -12,9 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.designsystem.theme.OndaraTheme
-import androidx.test.core.app.ApplicationProvider
 import app.ondara.core.designsystem.theme.PlayerLayout
 import app.ondara.core.designsystem.theme.ThemeJson
 import app.ondara.core.model.ArtistRef
@@ -83,10 +81,8 @@ class PerformanceTierScreenshotTest(private val tier: PerformanceTier) {
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/tier_${tier.name.lowercase()}.png")
         compose.runOnIdle {
             val active = events.filterIsInstance<PlayerEvent.CanvasActive>().lastOrNull()?.active
-            // LIGHT conserva el vídeo solo en equipos capaces; en gama baja es el modo ligero de v5 (portada fija).
-            val lowEnd = DevicePerformance.isLowEnd(ApplicationProvider.getApplicationContext<android.content.Context>())
-            val expected = tier == PerformanceTier.FULL || (tier == PerformanceTier.LIGHT && !lowEnd)
-            assertEquals(expected, active)
+            // El clip de fondo se conserva en todos los niveles (en LIGHT/MINIMAL con el plan ligero del controlador).
+            assertEquals(true, active)
         }
     }
 

@@ -14,8 +14,23 @@ class DevicePerformanceTest {
     @Test
     fun `gama alta va con todos los efectos`() {
         assertFalse(DevicePerformance.isLowEnd(specs()))
-        // Helio G99 / Snapdragon 685 con 8 GB: gama media, efectos completos.
+        // Snapdragon 685 con 8 GB y SoC desconocido: gama media, efectos completos.
         assertFalse(DevicePerformance.isLowEnd(specs(ramGb = 7.5, ghz = 2.2)))
+    }
+
+    @Test
+    fun `cualquier Helio, Unisoc o Snapdragon 4xx activa el modo ligero aunque tenga mucha RAM`() {
+        // Helio G99 (MT6789) con 8 GB y A76 a 2,2 GHz: por especificaciones no sería gama baja.
+        assertTrue(DevicePerformance.isLowEnd(specs(ramGb = 7.5, ghz = 2.2).copy(soc = "mt6789 mt6789 mt6789v/cd")))
+        assertTrue(DevicePerformance.isBudgetSoc("MediaTek Helio G96"))
+        assertTrue(DevicePerformance.isBudgetSoc("mt6769z"))
+        assertTrue(DevicePerformance.isBudgetSoc("ums512 unisoc t618"))
+        assertTrue(DevicePerformance.isBudgetSoc("bengal qcom"))
+        // Dimensity, Snapdragon 8 Gen y Tensor no son de gama baja.
+        assertFalse(DevicePerformance.isBudgetSoc("mt6877 dimensity 900"))
+        assertFalse(DevicePerformance.isBudgetSoc("sm8550 kalama"))
+        assertFalse(DevicePerformance.isBudgetSoc("tensor g3 zuma"))
+        assertFalse(DevicePerformance.isBudgetSoc(""))
     }
 
     @Test

@@ -52,6 +52,10 @@ Codex se lanza con el orquestador T3 (`delegate_task`, worktree aislado, máx. 2
 - Saltos de canción, modo ligero lento y automático con tirones → corregidos sin logcat (AGENT.md 79); pendiente de
   que el usuario lo confirme con el APK nuevo.
 
+## Prueba del usuario en gama baja (2.ª ronda)
+- Petición: optimizar en general, LIGHT por defecto en Helio y gama muy baja, sin quitar clips ni portadas animadas
+  (AGENT.md 80). Se entrega el APK `fluido` (no depurable, firmado con la clave de debug). Pendiente de confirmar.
+
 ## Pendiente de verificación en dispositivo (no hay teléfono conectado)
 - Fluidez real del vídeo en LIGHT (`Log.d("OndaraPerf", "canvas …")`), DAC USB real, confirmación bit-perfect.
 

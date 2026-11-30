@@ -42,6 +42,16 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
+        // APK de prueba fluido: como release (no depurable, el perfil base se aplica y Compose no paga el coste de
+        // depuración, que en gama baja da tirones) pero firmado con la clave de debug y con el mismo id que debug, así
+        // que se instala encima del APK de depuración sin desinstalar ni perder datos.
+        create("fluido") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+        }
         // Variante que mide :benchmark (release no depurable + perfilable).
         create("benchmark") {
             initWith(getByName("release"))

@@ -28,9 +28,11 @@ class VideoPlanTest {
         assertEquals(540, plan(PerformanceTier.LIGHT, hd = false).maxHeight)
     }
 
-    @Test fun `LIGHT en gama baja no reproduce vídeo, como el modo ligero de v5`() {
+    @Test fun `LIGHT en gama baja conserva los clips a 480p con una ranura por hardware`() {
         val p = plan(PerformanceTier.LIGHT, lowEnd = true)
-        assertFalse(p.enabled); assertEquals(0, p.slots); assertFalse(p.preload)
+        assertTrue(p.enabled); assertEquals(1, p.slots); assertTrue(p.hardwareOnly)
+        assertEquals(480, p.maxHeight); assertEquals(30, p.maxFps); assertTrue(p.preload)
+        assertFalse(plan(PerformanceTier.LIGHT, lowEnd = true, wifi = false).preload)
     }
 
     @Test fun `LIGHT precarga solo con Wi-Fi`() {
@@ -43,8 +45,11 @@ class VideoPlanTest {
         assertFalse(plan(PerformanceTier.LIGHT, hw = false).enabled)
     }
 
-    @Test fun `MINIMAL nunca reproduce vídeo`() {
+    @Test fun `MINIMAL conserva los clips a 480p sin precargar nunca`() {
         val p = plan(PerformanceTier.MINIMAL)
-        assertFalse(p.enabled); assertEquals(0, p.slots); assertFalse(p.preload)
+        assertTrue(p.enabled); assertEquals(1, p.slots); assertTrue(p.hardwareOnly)
+        assertEquals(480, p.maxHeight); assertFalse(p.preload)
+        assertFalse(plan(PerformanceTier.MINIMAL, videoMode = true).enabled)
+        assertFalse(plan(PerformanceTier.MINIMAL, hw = false).enabled)
     }
 }

@@ -23,11 +23,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.twoToneDither
-import app.ondara.core.designsystem.theme.DevicePerformance
+import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.CanvasState
 import app.ondara.core.model.PerformanceTier
@@ -55,7 +54,7 @@ internal fun CanvasBackground(
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
         when {
             !canvasAllowed() -> Unit
-            OndaraTheme.tier == PerformanceTier.LIGHT -> {
+            OndaraTheme.tier != PerformanceTier.FULL -> {
                 // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
                 val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame
                 val cover = animateFloatAsState(if (visible) 0f else 1f, motion.fade(duration), label = "canvas portada")
@@ -75,19 +74,12 @@ internal fun CanvasBackground(
 }
 
 /**
- * ¿Se reproduce el clip de fondo? FULL siempre; LIGHT solo en equipos capaces (en gama baja es el modo ligero de
- * v5: portada fija); MINIMAL y "reducir movimiento" nunca.
+ * ¿Se reproduce el clip de fondo? En todos los niveles (en LIGHT/MINIMAL con el plan ligero de [videoPlan]: una
+ * ranura, ≤ 480–720p, 30 fps): el usuario pidió no quitar los clips en el modo ligero. Solo lo apaga la opción
+ * del sistema "quitar animaciones", no la reducción de movimiento que MINIMAL fuerza en el tema.
  */
 @Composable
-internal fun canvasAllowed(): Boolean {
-    val context = LocalContext.current
-    val lowEnd = remember { DevicePerformance.isLowEnd(context) }
-    return !OndaraTheme.motion.reduced && when (OndaraTheme.tier) {
-        PerformanceTier.FULL -> true
-        PerformanceTier.LIGHT -> !lowEnd
-        PerformanceTier.MINIMAL -> false
-    }
-}
+internal fun canvasAllowed(): Boolean = !rememberReduceMotion()
 
 /**
  * Composición común del fondo: capa desenfocada a pantalla completa + bloque nítido superior con máscara en

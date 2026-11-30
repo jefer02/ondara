@@ -64,6 +64,7 @@ import app.ondara.core.designsystem.component.grain
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.PlayerLayout
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.PlayerState
@@ -270,7 +271,8 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
 /** Disco de vinilo que gira mientras suena; al pausar frena con inercia. */
 @Composable
 private fun VinylArtwork(song: Song, playing: Boolean, modifier: Modifier) {
-    val reduced = OndaraTheme.motion.reduced
+    // Portada animada: gira también en el modo ligero (solo la apaga "quitar animaciones" del sistema).
+    val reduced = rememberReduceMotion()
     var rotation by remember { mutableFloatStateOf(0f) }
     val speed by animateFloatAsState(if (playing && !reduced) 1f else 0f, OndaraTheme.motion.gentle(), label = "vinylSpeed")
     // Solo gira (y pide fotogramas) mientras tiene velocidad: parado no despierta el reloj de fotogramas.

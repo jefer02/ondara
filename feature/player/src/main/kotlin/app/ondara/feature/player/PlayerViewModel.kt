@@ -110,7 +110,13 @@ class PlayerViewModel @Inject constructor(
 
     fun positionMs(): Long = player.positionMs()
 
-    fun positionFlow(): Flow<Long> = player.positionFlow(500)
+    /**
+     * Una sola instancia: antes cada recomposición de `PlayerHost` creaba un flujo nuevo y la barra de progreso
+     * reiniciaba su suscripción (y volvía a 0 un instante) en cada redibujado.
+     */
+    private val position: Flow<Long> = player.positionFlow(500)
+
+    fun positionFlow(): Flow<Long> = position
 
     private fun toggleFavorite() {
         state.value.player.current?.takeUnless(Song::isLocal)?.let { song -> viewModelScope.launch { library.toggleFavorite(song) } }

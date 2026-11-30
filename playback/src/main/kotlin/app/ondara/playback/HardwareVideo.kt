@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
+import app.ondara.core.model.BudgetSoc
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -26,14 +27,16 @@ internal object HardwareVideo {
     fun caps(): Caps = cached ?: probe().also { cached = it }
 
     /**
-     * Gama baja (sin vídeo en LIGHT): *low RAM*, ≤ 4 GB, ≤ 4 núcleos o Android ≤ 9, los mismos criterios básicos que
-     * `DevicePerformance` de la UI. O(1).
+     * Gama baja (clips a 480p en LIGHT): *low RAM*, ≤ 4 GB, ≤ 4 núcleos, Android ≤ 9 o un SoC económico (Helio,
+     * Unisoc…), los mismos criterios básicos que `DevicePerformance` de la UI. O(1).
      */
     fun lowEnd(context: Context): Boolean {
         val activity = context.getSystemService(ActivityManager::class.java) ?: return false
         val memory = ActivityManager.MemoryInfo().also(activity::getMemoryInfo)
         return activity.isLowRamDevice || memory.totalMem <= LOW_END_RAM ||
-            Runtime.getRuntime().availableProcessors() <= LOW_END_CORES || Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+            Runtime.getRuntime().availableProcessors() <= LOW_END_CORES || Build.VERSION.SDK_INT <= Build.VERSION_CODES.P ||
+            BudgetSoc.matches(listOfNotNull(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else null,
+                Build.HARDWARE, Build.BOARD).joinToString(" "))
     }
 
     private fun probe(): Caps {

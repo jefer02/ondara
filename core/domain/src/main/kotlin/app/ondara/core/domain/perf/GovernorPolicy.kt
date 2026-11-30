@@ -19,8 +19,9 @@ data class SessionPerformance(val tier: PerformanceTier, val jankPercent: Float)
 fun initialTier(specs: HardwareProfile, previous: SessionPerformance?): PerformanceTier {
     val ceiling = when {
         specs.lowRam || specs.ramBytes in 1L..(2L shl 30) -> PerformanceTier.MINIMAL
-        specs.mediaClass >= 31 -> PerformanceTier.FULL
+        // Gama baja (incluidos todos los Helio) antes que la clase de rendimiento: siempre arranca en ligero.
         specs.lowEnd || specs.cores in 1..4 || specs.refreshHz in 1f..49f -> PerformanceTier.LIGHT
+        specs.mediaClass >= 31 -> PerformanceTier.FULL
         else -> PerformanceTier.FULL
     }
     if (previous == null) return ceiling
