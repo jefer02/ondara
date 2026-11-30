@@ -44,6 +44,10 @@ interface IsoStream : AutoCloseable {
     /** Indica un fallo terminal del envío. Los errores recuperables se reflejan en [stats]. */
     fun isFailed(): Boolean = false
 
+    fun hashValue(): Long = stats().hashValue
+
+    fun hashedFrames(): Long = stats().hashedFrames
+
     fun stats(): IsoStreamStats
 
     /** Detiene el envío, espera a las URB en vuelo y libera los recursos nativos. Idempotente. */
@@ -72,6 +76,12 @@ data class IsoStreamConfig(
     val feedbackEndpoint: Int? = null,
     val feedbackInterval: Int = 1,
     val bufferMs: Int = DEFAULT_BUFFER_MS,
+    /** Cero permite detectar automáticamente 10.14 o 16.16. */
+    val feedbackBytes: Int = 0,
+    /** Ancho de una muestra del DAC, necesario para el hash. */
+    val containerBytes: Int = 0,
+    /** Bits de la fuente antes del relleno. Cero desactiva el diagnóstico. */
+    val hashValidBits: Int = 0,
 ) {
     companion object {
         const val DEFAULT_BUFFER_MS = 200
@@ -84,4 +94,15 @@ data class IsoStreamConfig(
  * @param feedbackRate16 último ritmo de realimentación en 16.16 fotogramas por paquete (0 sin realimentación).
  * @param urbErrors URB devueltas con error por el kernel.
  */
-data class IsoStreamStats(val underruns: Long = 0, val feedbackRate16: Long = 0, val urbErrors: Long = 0)
+data class IsoStreamStats(
+    val underruns: Long = 0,
+    val feedbackRate16: Long = 0,
+    val urbErrors: Long = 0,
+    val bufferedBytes: Int = 0,
+    val capacityBytes: Int = 0,
+    val clockDriftPpm: Double = 0.0,
+    val audioThreadLoad: Double = 0.0,
+    val feedbackRejected: Long = 0,
+    val hashValue: Long = 0,
+    val hashedFrames: Long = 0,
+)

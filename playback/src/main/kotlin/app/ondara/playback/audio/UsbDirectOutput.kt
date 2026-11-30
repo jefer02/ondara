@@ -14,6 +14,8 @@ import app.ondara.core.usbaudio.StreamingAlt
 import app.ondara.core.usbaudio.UacDescriptors
 import app.ondara.core.usbaudio.UacVersion
 import app.ondara.core.usbaudio.UsbAudioDevice
+import app.ondara.core.usbaudio.UsbQuirk
+import app.ondara.core.usbaudio.UsbQuirks
 import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -26,6 +28,7 @@ internal sealed interface UsbDirectOpenResult {
     data class Started(val session: UsbDirectSession) : UsbDirectOpenResult
 
     enum class Failure(val message: String) : UsbDirectOpenResult {
+        UAC3("Solo UAC3, no compatible"),
         UNSUPPORTED("El DAC no admite el formato exacto de la pista"),
         START("No se pudo iniciar el controlador USB con este formato"),
     }
@@ -36,6 +39,7 @@ internal class UsbDirectSession(
     val alt: StreamingAlt,
     private val closeUsb: () -> Unit,
     private val controls: UsbFeatureControls? = null,
+    val rateVerified: Boolean = false,
 ) : AutoCloseable {
     private var closed = false
 
@@ -69,13 +73,13 @@ internal class UsbDirectSession(
     companion object {
         fun start(
             factory: IsoStreamFactory, config: IsoStreamConfig, alt: StreamingAlt,
-            closeUsb: () -> Unit, controls: UsbFeatureControls? = null,
+            closeUsb: () -> Unit, controls: UsbFeatureControls? = null, rateVerified: Boolean = false,
         ): UsbDirectSession? {
             val stream = factory.create()
             var started = false
             try {
                 started = stream.start(config)
-                return if (started) UsbDirectSession(stream, alt, closeUsb, controls) else null
+                return if (started) UsbDirectSession(stream, alt, closeUsb, controls, rateVerified) else null
             } finally {
                 if (!started) stream.close()
             }
@@ -84,7 +88,11 @@ internal class UsbDirectSession(
 }
 
 /** Reclama la interfaz durante la sesión y devuelve el DAC a Android en todos los caminos de salida. */
-internal class UsbDirectOutput(context: Context, private val factory: IsoStreamFactory) {
+internal class UsbDirectOutput(
+    context: Context,
+    private val factory: IsoStreamFactory,
+    private val diagnosticHash: Boolean = false,
+) {
     private val manager = context.getSystemService(UsbManager::class.java)
 
     fun open(target: UsbDirectTarget, rate: Int, channels: Int, bits: Int): UsbDirectOpenResult {
@@ -103,18 +111,31 @@ internal class UsbDirectOutput(context: Context, private val factory: IsoStreamF
     private fun openCompatibleAlt(
         connection: UsbDeviceConnection, device: UsbDevice, rate: Int, channels: Int, bits: Int,
     ): UsbDirectOpenResult {
-        val configuration = connection.activeConfiguration(device) ?: return UsbDirectOpenResult.Failure.START
+        val active = connection.activeConfiguration(device) ?: return UsbDirectOpenResult.Failure.START
         val raw = connection.rawDescriptors ?: return UsbDirectOpenResult.Failure.START
-        val descriptors = UacDescriptors.parse(raw, configuration.id)
+        val selected = UacDescriptors.selectConfiguration(raw) ?: return if (UacDescriptors.parse(raw, active.id).version == UacVersion.UAC3) {
+            UsbDirectOpenResult.Failure.UAC3
+        } else {
+            UsbDirectOpenResult.Failure.UNSUPPORTED
+        }
+        val configuration = (0 until device.configurationCount).asSequence().map(device::getConfiguration)
+            .firstOrNull { it.id == selected } ?: return UsbDirectOpenResult.Failure.UAC3
+        val descriptors = UacDescriptors.parse(raw, selected)
         val speed = linkSpeed(connection, device, raw, descriptors) ?: return UsbDirectOpenResult.Failure.START
-        return startCompatibleAlt(connection, configuration, descriptors, rate, channels, bits, speed)
+        val quirk = UsbQuirks.bundled[device.vendorId, device.productId]
+        if (quirk?.ignoreRates?.contains(rate) == true) return UsbDirectOpenResult.Failure.UNSUPPORTED
+        // USBDEVFS_SETCONFIGURATION comprueba las interfaces reclamadas bajo el cerrojo del kernel
+        // y devuelve EBUSY antes de modificar el dispositivo. No se desasocia ningún driver aquí.
+        if (active.id != selected && !connection.setConfiguration(configuration)) return UsbDirectOpenResult.Failure.UAC3
+        return startCompatibleAlt(connection, configuration, descriptors, rate, channels, bits, speed, quirk)
     }
 
     private fun startCompatibleAlt(
         connection: UsbDeviceConnection, configuration: UsbConfiguration, descriptors: UsbAudioDevice,
-        rate: Int, channels: Int, bits: Int, speed: Boolean,
+        rate: Int, channels: Int, bits: Int, speed: Boolean, quirk: UsbQuirk?,
     ): UsbDirectOpenResult {
         val compatible = descriptors.directAlts(rate, channels, bits).mapNotNull { alt ->
+            if (quirk?.forceAltSetting != null && alt.altSetting != quirk.forceAltSetting) return@mapNotNull null
             alt.streamConfig(connection.fileDescriptor, rate, speed)?.let { alt to it }
         }
         if (compatible.isEmpty()) return UsbDirectOpenResult.Failure.UNSUPPORTED
@@ -122,13 +143,21 @@ internal class UsbDirectOutput(context: Context, private val factory: IsoStreamF
         var acceptedRate = false
         val session = compatible.firstNotNullOfOrNull { (alt, config) ->
             openAlt(connection, configuration, alt) { transfer, closeUsb ->
-                if (!transfer.setRate(alt, rate)) {
+                val clock = transfer.setRate(alt, rate)
+                if (clock == null) {
                     rejectedRate = true
                     return@openAlt null
                 }
                 acceptedRate = true
-                val controls = UsbFeatureControls.open(transfer, alt)
-                UsbDirectSession.start(factory, config, alt, closeUsb, controls)
+                if (quirk != null && quirk.rateChangeDelayMs > 0) Thread.sleep(quirk.rateChangeDelayMs)
+                val controls = if (quirk?.ignoreVolume == true) null else UsbFeatureControls.open(transfer, alt)
+                val settings = config.copy(
+                    bufferMs = minOf(config.bufferMs, quirk?.maxBufferMs ?: config.bufferMs),
+                    feedbackBytes = quirk?.feedbackBytes ?: 0,
+                    containerBytes = alt.subslotBytes,
+                    hashValidBits = if (diagnosticHash) bits else 0,
+                )
+                UsbDirectSession.start(factory, settings, alt, closeUsb, controls, clock.verified)
             }
         }
         return when {

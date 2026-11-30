@@ -46,6 +46,30 @@ object UacDescriptors {
     private const val UAC1_RATE_LENGTH = 3
     private const val BITS_PER_BYTE = 8
 
+    /** Selecciona AudioStreaming UAC2 con preferencia sobre UAC1. O(n) en bytes. */
+    fun selectConfiguration(raw: ByteArray): Int? {
+        var current: Int? = null
+        var fallback: Int? = null
+        var i = 0
+        while (i + 1 < raw.size) {
+            val length = raw.u8(i)
+            if (length < 2 || length > raw.size - i) break
+            when (raw.u8(i + 1)) {
+                DT_CONFIGURATION -> current = if (length >= 9) raw.u8(i + 5) else null
+                DT_INTERFACE -> if (current != null && length >= INTERFACE_LENGTH &&
+                    raw.u8(i + 5) == CLASS_AUDIO && raw.u8(i + 6) == SUBCLASS_STREAMING
+                ) {
+                    when (raw.u8(i + 7)) {
+                        PROTOCOL_UAC2 -> return current
+                        PROTOCOL_UAC1 -> if (fallback == null) fallback = current
+                    }
+                }
+            }
+            i += length
+        }
+        return fallback
+    }
+
     fun parse(raw: ByteArray, configurationId: Int? = null): UsbAudioDevice {
         val state = ParseState()
         var i = if (configurationId == null) 0 else findConfiguration(raw, configurationId) ?: return state.finish()
@@ -108,6 +132,10 @@ object UacDescriptors {
             version = when (raw.u8(i + 7)) {
                 PROTOCOL_UAC1 -> UacVersion.UAC1
                 PROTOCOL_UAC2 -> UacVersion.UAC2
+                0x30 -> {
+                    version = UacVersion.UAC3
+                    return
+                }
                 else -> return
             }
             val number = raw.u8(i + 2)
@@ -139,13 +167,16 @@ object UacDescriptors {
                 alt.interfaceNumber in it.streamingInterfaces || alt.interfaceNumber in associations[it.number].orEmptyRange()
             } ?: matching.singleOrNull() ?: return alt
             val terminal = ac.inputs.getValue(alt.terminalLink)
+            val route = ac.routeFor(alt.terminalLink)
             return alt.copy(
-                control = UacPlaybackControl(ac.number, terminal, ac.clockSources, ac.clockSelectors, ac.featureFor(alt.terminalLink)),
+                control = UacPlaybackControl(ac.number, terminal, ac.clockSources, ac.clockSelectors, route.feature, route.output),
             )
         }
     }
 
     private fun IntRange?.orEmptyRange(): IntRange = this ?: IntRange.EMPTY
+
+    private data class Route(val output: Int?, val feature: UacFeatureUnit?)
 
     /** Lee las entidades y sigue la ruta lineal al terminal físico, O(e) por salida y terminal de origen. */
     private class ControlBuilder(val number: Int, val version: UacVersion) {
@@ -153,9 +184,9 @@ object UacDescriptors {
         val clockSources = mutableMapOf<Int, Int>()
         val clockSelectors = mutableMapOf<Int, List<Int>>()
         val streamingInterfaces = mutableListOf<Int>()
-        private val outputs = mutableListOf<Int>()
+        private val outputs = mutableMapOf<Int, Int>()
         private val features = mutableMapOf<Int, Pair<Int, UacFeatureUnit>>()
-        private val featuresByTerminal = mutableMapOf<Int, UacFeatureUnit?>()
+        private val routes = mutableMapOf<Int, Route>()
         private val uac2 = version == UacVersion.UAC2
 
         fun read(b: ByteArray, i: Int, length: Int) {
@@ -164,7 +195,7 @@ object UacDescriptors {
             when (b.u8(i + 2)) {
                 AC_HEADER -> collection(b, i, length)
                 AC_INPUT_TERMINAL -> input(b, i, length, id)
-                AC_OUTPUT_TERMINAL -> if (length >= 9 && b.u16(i + 4) != USB_STREAMING_TERMINAL) outputs += b.u8(i + 7)
+                AC_OUTPUT_TERMINAL -> if (length >= 9 && b.u16(i + 4) != USB_STREAMING_TERMINAL) outputs[id] = b.u8(i + 7)
                 AC_FEATURE_UNIT -> feature(b, i, length, id)
                 AC_CLOCK_SOURCE -> if (uac2 && length >= CLOCK_SOURCE_LENGTH) clockSources[id] = b.u8(i + 5)
                 AC_CLOCK_SELECTOR -> selector(b, i, length, id)
@@ -194,21 +225,24 @@ object UacDescriptors {
             val size = if (uac2) 4 else b.u8(i + 5)
             if (size == 0) return
             val controls = List((length - start - 1) / size) { channel -> b.u8(i + start + channel * size) }
-            features[id] = b.u8(i + 4) to UacFeatureUnit(id, controls)
+            features[id] = b.u8(i + 4) to UacFeatureUnit(id, controls, version)
         }
 
-        fun featureFor(terminal: Int): UacFeatureUnit? {
-            if (featuresByTerminal.containsKey(terminal)) return featuresByTerminal[terminal]
-            val paths = outputs.mapNotNull { source ->
+        /** Sigue cada salida hasta la entrada USB y corta ciclos. O(s · e), con caché por terminal. */
+        fun routeFor(terminal: Int): Route = routes.getOrPut(terminal) {
+            val paths = outputs.mapNotNull { (output, source) ->
                 val seen = mutableSetOf<Int>()
                 var current = source
+                var feature: UacFeatureUnit? = null
                 while (seen.add(current)) {
-                    if (current == terminal) return@mapNotNull seen.mapNotNull { features[it]?.second }
-                    current = features[current]?.first ?: break
+                    if (current == terminal) return@mapNotNull Route(output, feature)
+                    val unit = features[current] ?: break
+                    if (feature == null) feature = unit.second
+                    current = unit.first
                 }
                 null
             }
-            return paths.map { it.firstOrNull() }.distinct().singleOrNull().also { featuresByTerminal[terminal] = it }
+            Route(paths.singleOrNull()?.output, paths.map { it.feature }.distinct().singleOrNull())
         }
     }
 
@@ -347,7 +381,7 @@ object UacDescriptors {
     }
 }
 
-enum class UacVersion { UAC1, UAC2, UNKNOWN }
+enum class UacVersion { UAC1, UAC2, UAC3, UNKNOWN }
 
 enum class SyncType { NONE, ASYNC, ADAPTIVE, SYNC }
 
@@ -390,7 +424,24 @@ data class StreamingAlt(
     val maxSampleRateHz: Int? get() = sampleRateRangeHz?.last ?: sampleRates.maxOrNull()
 }
 
-data class UacFeatureUnit(val id: Int, val channelControls: List<Int>)
+enum class ControlAccess { NONE, READ, READ_WRITE }
+
+data class UacFeatureUnit(val id: Int, val channelControls: List<Int>, val version: UacVersion = UacVersion.UAC1) {
+    fun volume(channel: Int): ControlAccess = access(channel, 1)
+
+    fun mute(channel: Int): ControlAccess = access(channel, 0)
+
+    /** Decodifica el bitmap del canal (cero = maestro). O(1). */
+    private fun access(channel: Int, index: Int): ControlAccess {
+        val bitmap = channelControls.getOrNull(channel) ?: return ControlAccess.NONE
+        if (version == UacVersion.UAC1) return if (bitmap and (1 shl index) != 0) ControlAccess.READ_WRITE else ControlAccess.NONE
+        return when ((bitmap ushr (2 * index)) and 3) {
+            1 -> ControlAccess.READ
+            3 -> ControlAccess.READ_WRITE
+            else -> ControlAccess.NONE
+        }
+    }
+}
 
 data class UacPlaybackControl(
     val interfaceNumber: Int,
@@ -398,6 +449,7 @@ data class UacPlaybackControl(
     val clockSources: Map<Int, Int>,
     val clockSelectors: Map<Int, List<Int>>,
     val feature: UacFeatureUnit?,
+    val outputTerminalId: Int? = null,
 )
 
 data class UsbAudioDevice(val version: UacVersion, val alts: List<StreamingAlt>, val clockSourceIds: List<Int>) {

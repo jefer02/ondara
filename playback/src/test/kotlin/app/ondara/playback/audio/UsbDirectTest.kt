@@ -74,10 +74,49 @@ class UsbDirectTest {
         assertEquals(IsoStreamConfig(7, 1, 192, false, 1, 48_000, 4), alt.streamConfig(7, 48_000, false))
         val requests = recordingTransfer { request, data ->
             if (request.type == 0x22) assertArrayEquals(bytes(0x80, 0xBB, 0), data)
+            if (request.type == 0xA2) bytes(0x80, 0xbb, 0).copyInto(data)
             data.size
         }
-        assertTrue(requests.setRate(alt, 48_000))
-        assertEquals(listOf(UacRequest(0x22, 1, 0x0100, 1)), requests.calls)
+        assertEquals(RateResult(true), requests.setRate(alt, 48_000))
+        assertEquals(listOf(UacRequest(0x22, 1, 0x0100, 1), UacRequest(0xA2, 0x81, 0x0100, 1)), requests.calls)
+    }
+
+    @Test
+    fun `UAC1 distingue lectura ausente de respuesta incorrecta`() {
+        val alt = UacDescriptors.parse(UAC1).alts.single()
+        for (received in listOf(-1, 2, 3)) {
+            val transfer = UsbControlTransfer { request, data -> if (request.type == 0x22) data.size else received }
+            assertEquals(if (received < 0) RateResult(false) else null, transfer.setRate(alt, 48000))
+        }
+    }
+
+    @Test
+    fun `UAC2 conmuta y verifica el selector cuando RANGE excluye la frecuencia`() {
+        val original = UacDescriptors.parse(UAC2).alts.first()
+        val control = checkNotNull(original.control)
+        val alt = original.copy(control = control.copy(terminalClockId = 42, clockSelectors = mapOf(42 to listOf(39, 41))))
+        for (canSwitch in listOf(true, false)) {
+            var active = 1
+            val usb = recordingTransfer { request, data ->
+                val entity = request.index ushr 8
+                val rate = if (entity == 39) 48000 else 96000
+                val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+                when {
+                    entity == 42 && request.type == 0x21 -> {
+                        if (canSwitch) active = data[0].toInt()
+                        1
+                    }
+                    entity == 42 -> buffer.put(active.toByte()).position()
+                    request.request == 2 -> buffer.putShort(1).putInt(rate).putInt(rate).putInt(0).position()
+                    else -> buffer.putInt(rate).position()
+                }
+            }
+            assertEquals(if (canSwitch) RateResult(true) else null, usb.setRate(alt, 96000))
+            val set = UacRequest(0x21, 1, 0x100, 0x2a02)
+            val index = usb.calls.indexOf(set)
+            assertTrue(index >= 0)
+            assertEquals(set.copy(type = 0xa1), usb.calls[index + 1])
+        }
     }
 
     @Test
@@ -111,15 +150,15 @@ class UsbDirectTest {
                 else -> -1
             }
         }
-        assertTrue(requests.setRate(alt, 96_000))
+        assertEquals(RateResult(true), requests.setRate(alt, 96_000))
         val get = UacRequest(0xA1, 1, 0x0100, 0x2902)
         assertEquals(listOf(get, get.copy(request = 2), get.copy(type = 0x21), get), requests.calls)
         requests.calls.clear()
-        assertFalse(requests.setRate(alt, 44_100))
+        assertNull(requests.setRate(alt, 44_100))
         assertEquals(listOf(get, get.copy(request = 2)), requests.calls)
         requests.calls.clear()
         locked = true
-        assertFalse(requests.setRate(alt, 48_000))
+        assertNull(requests.setRate(alt, 48_000))
         assertEquals(listOf(get, get.copy(request = 2), get.copy(type = 0x21), get), requests.calls)
     }
 

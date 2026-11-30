@@ -42,6 +42,7 @@ class NativeIsoStream internal constructor(
         val stream = NativeUsb.create(
             config.fd, config.endpoint, config.maxPacketBytes, config.highSpeed, config.interval,
             config.sampleRateHz, config.frameBytes, config.feedbackEndpoint ?: 0, config.feedbackInterval, config.bufferMs,
+            config.feedbackBytes, config.containerBytes, config.hashValidBits,
         )
         if (stream == 0L) return "No se pudo reservar el flujo USB"
         try {
@@ -87,7 +88,12 @@ class NativeIsoStream internal constructor(
     override fun stats(): IsoStreamStats = lock.withLock {
         if (handle == 0L) return IsoStreamStats()
         val stats = NativeUsb.stats(handle)
-        IsoStreamStats(underruns = stats[0], feedbackRate16 = stats[1], urbErrors = stats[2])
+        IsoStreamStats(
+            underruns = stats[0], feedbackRate16 = stats[1], urbErrors = stats[2],
+            bufferedBytes = stats[3].toInt(), capacityBytes = stats[4].toInt(),
+            clockDriftPpm = Double.fromBits(stats[5]), audioThreadLoad = Double.fromBits(stats[6]),
+            feedbackRejected = stats[7], hashValue = stats[8], hashedFrames = stats[9],
+        )
     }
 
     override fun isFailed(): Boolean = lastError() != null

@@ -2,12 +2,12 @@
 
 #include "iso_packetizer.h"
 #include "pcm_ring.h"
+#include "canonical_pcm_hash.h"
+#include "performance_hint.h"
 
 #include <array>
 #include <atomic>
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include <pthread.h>
 
 struct usbdevfs_urb;
@@ -25,12 +25,18 @@ struct Config {
     int feedbackEndpoint;  // 0 si no hay realimentación explícita.
     int feedbackInterval;
     int bufferMs;
+    int feedbackBytes;
+    int containerBytes;
+    int hashValidBits;
 };
 
 struct Stats {
     uint64_t underruns;
     int64_t feedbackRate16;
     uint64_t urbErrors;
+    size_t bufferedBytes, capacityBytes;
+    double clockDriftPpm, audioThreadLoad;
+    uint64_t feedbackRejected, hashValue, hashedFrames;
 };
 
 class IsoStream {
@@ -75,13 +81,16 @@ private:
     void applyFeedback(const uint8_t* data, size_t size);
     void cancelAndDrain();
     void fail(int error);
-    void wake();
+    void waitForAck();
+    void resetPosition();
     void request(Control command);
     void applyControl();
 
     const Config config_;
     IsoPacketizer packetizer_;
     PcmRing ring_;
+    CanonicalPcmHash hash_;
+    PerformanceHint hint_;
     std::array<Transfer, 2 * kMaxUrbsPerEndpoint> transfers_;
     size_t transferCount_ = 0;
     size_t inFlight_ = 0;
@@ -91,18 +100,22 @@ private:
     pthread_t thread_{};
     bool startedThread_ = false;
 
-    // Los controles esperan confirmación. El hilo no toma el mutex si no hay un comando pendiente.
-    std::mutex controlMutex_;
-    std::condition_variable controlDone_;
+    // NativeIsoStream serializa los llamadores. El consumidor confirma la secuencia por eventfd.
+    int ackFd_ = -1;
+    int32_t tid_ = 0;
+    std::atomic<uint32_t> requested_{0}, acknowledged_{0};
     std::atomic<Control> control_{Control::None};
-    int startupResult_ = -1;
-    bool finished_ = false;
+    std::atomic<int> startupResult_{-1};
+    std::atomic<bool> finished_{false};
     std::atomic<bool> stopping_{false};
     bool paused_ = false;
     uint64_t generation_ = 0;
     unsigned int outputErrorStreak_ = 0;
     unsigned int feedbackErrorStreak_ = 0;
 
+    static_assert(std::atomic<double>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
+    std::atomic<double> clockDriftPpm_{0}, audioThreadLoad_{0};
+    std::atomic<uint64_t> feedbackRejected_{0}, hashValue_{0}, hashedFrames_{0};
     std::atomic<int> error_{0};
     std::atomic<uint64_t> playedFrames_{0};
     std::atomic<uint64_t> underruns_{0};

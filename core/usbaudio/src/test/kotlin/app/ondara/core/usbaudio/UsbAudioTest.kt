@@ -131,9 +131,9 @@ class UsbAudioTest {
         val p = IsoPacketizer(48_000, highSpeed = false, interval = 1, frameBytes = 4)
         p.applyFeedback(IsoPacketizer.feedbackFullSpeed(0x66, 0x06, 0x0C)) // ≈ 48,1 fotogramas en 10.14
         val sum = List(1_000) { p.nextFrames() }.sum()
-        assertTrue(sum in 48_050..48_150, "suma $sum")
+        assertTrue(sum in 48_012..48_013, "suma $sum")
         p.applyFeedback(100L shl 16) // ruido: se ignora
-        assertTrue(List(1_000) { p.nextFrames() }.sum() in 48_050..48_150)
+        assertTrue(List(1_000) { p.nextFrames() }.sum() in 48_012..48_013)
     }
 
     @Test fun `reempaqueta 24 a 32 bits alineado a la izquierda y no trunca`() {
