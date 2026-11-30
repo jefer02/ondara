@@ -38,8 +38,8 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 |---|---|---|---|
 | 0 | auditoría + interfaces | Claude | hecha (f8324ad) |
 | 1 | driver-nucleo | Codex (6 commits) + Claude | hecha (cd89595, 080d984) — Codex llegó al límite de uso; la terminó Claude Code |
-| 1 | dsp-limpio | Codex | en curso |
-| 2 | driver-bitperfect | Claude (verificación) + Codex (resto, desde las 14:21) | verificación hecha (08c179c, 93001ac); resto pendiente |
+| 1 | dsp-limpio | Codex (5 commits) + Claude | hecha (b3b4cd9) — Codex llegó al límite en `dsp-limpio`; la terminó Claude Code |
+| 2 | driver-bitperfect | Claude (verificación, gapless, ruta) + Codex (resto, desde las 14:21) | hecho: hash, MD5 FLAC, recorte gapless, sesión continua entre pistas, ruta de la señal; pendiente: OutputPolicy/capacidades, SRC, cambio de frecuencia sin soltar el DAC, DSD, mezclador de Android 14 |
 | 2 | driver-volumen-hw | Claude (Codex sin cupo hasta las 14:21) | hecha (9114736) |
 | 3 | salidas-internas | — | pendiente |
 | 3 | ajustes-motor | — | pendiente |
@@ -75,11 +75,19 @@ por DAC), `DacVolumePlayer` (sesión remota → `VolumeProviderCompat` absoluto,
 - Tests: ctest 2/2 (nuevo caso), 6 del verificador, 4 de MD5 (vector de hashlib), 2 de extremo a extremo con un
   endpoint USB simulado (`HashingIsoStream`): VERIFIED y, con un bit cambiado, MISMATCH.
 
+## dsp-limpio: reparto
+- Codex: libsoxr 0.1.3 CR64 vendorizado (LGPL, FIFO preasignadas), cadena double (ganancia, SRC VHQ, volumen con
+  rampa, limitador true-peak ×4 con anticipación de 1,5 ms, TPDF y conformado Lipshitz/Shibata), JNI con búferes
+  directos, medidor host (7 ctest).
+- Claude: revisión línea por línea (detector ×4 con margen cos(π/8), mínimo deslizante, ataque ≤ ventana, TPDF,
+  realimentación del error, drenaje de colas). Corregido: el SRC no activaba el limitador (los sobrepicos entre
+  muestras se habrían recortado al cuantizar). README, detekt, integración.
+- Mediciones host: nulo bit a bit en 4 formatos; true-peak ≤ −1,61 dBTP; THD+N 44,1→96 −214,9 dB; imagen
+  < −214 dBc; banda eliminada ≤ −204,8 dBc; dither sin correlación (|r| < 0,003); 3,5 % de tiempo real; 0
+  asignaciones en `process`.
+
 ## Siguiente paso exacto
-1. Al llegar la notificación de `dsp-limpio` (worktree `t3-02a2d9aa…`, 5 commits + README sin commit): revisar
-   línea por línea (limitador, dither, SRC), compilar, integrar. Si falló por el límite: reanudar una vez; si no,
-   terminarla Claude en su worktree.
-2. Desde las 14:21: volver a probar Codex con el resto de `driver-bitperfect` (brief actualizado: OutputPolicy,
-   SRC con `:core:dsp`, sesión entre pistas y cambio de frecuencia sin cerrar el DAC, recorte gapless, DSD/DoP,
-   mezclador bit-perfect de Android 14) y `salidas-internas`.
-3. Escribir el brief de `ajustes-motor`.
+1. Desde las 14:21: volver a probar Codex con el resto de `driver-bitperfect` (brief actualizado) y
+   `salidas-internas`; después `ajustes-motor` (brief listo).
+2. Mientras tanto (Claude): `verificacion-audio` (MEDICIONES_v7.md a partir de `dsp_measurements`), créditos y
+   documentación v7.
