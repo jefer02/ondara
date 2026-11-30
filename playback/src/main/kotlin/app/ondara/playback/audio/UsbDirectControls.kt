@@ -56,39 +56,46 @@ private fun UsbControlTransfer.setEndpointRate(alt: StreamingAlt, rate: Int): Ra
     return RateResult(true).takeIf { value == rate }
 }
 
-/** Busca desde el selector activo, prueba primero su pin actual y verifica cada cambio.
+/**
+ * Busca desde el selector activo, prueba primero su pin actual y verifica cada cambio.
  * Cada entidad se visita una vez. O(e + p) en entidades y pines, más las consultas RANGE.
  */
-private fun UsbControlTransfer.setClockRate(control: UacPlaybackControl, rate: Int): Boolean {
-    val seen = mutableSetOf<Int>()
+private fun UsbControlTransfer.setClockRate(control: UacPlaybackControl, rate: Int): Boolean =
+    ClockConfigurator(this, control, rate).configure(control.terminalClockId, alternative = false)
+
+private class ClockConfigurator(val usb: UsbControlTransfer, val control: UacPlaybackControl, val rate: Int) {
+    private val seen = mutableSetOf<Int>()
+
     fun configure(id: Int, alternative: Boolean): Boolean {
         if (!seen.add(id)) return false
         val flags = control.clockSources[id]
-        if (flags != null) {
-            if (flags and READABLE == 0) return false
-            val command = entity(control, id, FREQUENCY)
-            val current = read(command, Int.SIZE_BYTES)
-            val supported = ranges(command, Int.SIZE_BYTES)
-            if (supported?.any { it.accepts(rate) } == false || (alternative && supported == null)) return false
-            if (current == rate) return true
-            return flags and READ_WRITE == READ_WRITE && write(command, Int.SIZE_BYTES, rate) && read(command, Int.SIZE_BYTES) == rate
-        }
+        return if (flags != null) source(id, flags, alternative) else selector(id, alternative)
+    }
+
+    /** Una fuente alternativa solo vale si declara RANGE y la frecuencia está dentro. */
+    private fun source(id: Int, flags: Int, alternative: Boolean): Boolean {
+        if (flags and READABLE == 0) return false
+        val command = entity(control, id, FREQUENCY)
+        val current = usb.read(command, Int.SIZE_BYTES)
+        val supported = usb.ranges(command, Int.SIZE_BYTES)
+        val inRange = supported?.any { it.accepts(rate) } ?: !alternative
+        return inRange && (current == rate || writable(flags) && usb.write(command, Int.SIZE_BYTES, rate) && usb.read(command, Int.SIZE_BYTES) == rate)
+    }
+
+    private fun selector(id: Int, alternative: Boolean): Boolean {
         val sources = control.clockSelectors[id] ?: return false
         val selector = entity(control, id, CLOCK_SELECTOR)
-        val active = read(selector, 1) ?: return false
-        val source = sources.getOrNull(active - 1) ?: return false
+        val active = usb.read(selector, 1)
+        val source = active?.let { sources.getOrNull(it - 1) } ?: return false
         if (configure(source, alternative)) return true
-        for ((index, candidate) in sources.withIndex()) {
-            val pin = index + 1
-            if (pin == active || !configure(candidate, true) || !write(selector, 1, pin)) continue
-            if (read(selector, 1) == pin) return true
-            // Si falla la confirmación, intenta recuperar el pin que se leyó al entrar.
-            write(selector, 1, active)
-            return false
-        }
-        return false
+        val pin = sources.indices.map { it + 1 }.firstOrNull { it != active && configure(sources[it - 1], true) } ?: return false
+        val switched = usb.write(selector, 1, pin) && usb.read(selector, 1) == pin
+        // Si falla la confirmación, intenta recuperar el pin que se leyó al entrar.
+        if (!switched) usb.write(selector, 1, active)
+        return switched
     }
-    return configure(control.terminalClockId, false)
+
+    private fun writable(flags: Int) = flags and READ_WRITE == READ_WRITE
 }
 
 internal class UsbFeatureControls private constructor(

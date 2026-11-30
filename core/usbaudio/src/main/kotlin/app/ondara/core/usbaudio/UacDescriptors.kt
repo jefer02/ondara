@@ -56,19 +56,19 @@ object UacDescriptors {
             if (length < 2 || length > raw.size - i) break
             when (raw.u8(i + 1)) {
                 DT_CONFIGURATION -> current = if (length >= 9) raw.u8(i + 5) else null
-                DT_INTERFACE -> if (current != null && length >= INTERFACE_LENGTH &&
-                    raw.u8(i + 5) == CLASS_AUDIO && raw.u8(i + 6) == SUBCLASS_STREAMING
-                ) {
-                    when (raw.u8(i + 7)) {
-                        PROTOCOL_UAC2 -> return current
-                        PROTOCOL_UAC1 -> if (fallback == null) fallback = current
-                    }
+                DT_INTERFACE -> when (current?.let { streamingProtocol(raw, i, length) }) {
+                    PROTOCOL_UAC2 -> return current
+                    PROTOCOL_UAC1 -> if (fallback == null) fallback = current
                 }
             }
             i += length
         }
         return fallback
     }
+
+    /** Protocolo de una interfaz AudioStreaming, o `null` si el descriptor no lo es. O(1). */
+    private fun streamingProtocol(raw: ByteArray, i: Int, length: Int): Int? =
+        raw.u8(i + 7).takeIf { length >= INTERFACE_LENGTH && raw.u8(i + 5) == CLASS_AUDIO && raw.u8(i + 6) == SUBCLASS_STREAMING }
 
     fun parse(raw: ByteArray, configurationId: Int? = null): UsbAudioDevice {
         val state = ParseState()

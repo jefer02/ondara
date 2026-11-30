@@ -111,23 +111,38 @@ internal class UsbDirectOutput(
     private fun openCompatibleAlt(
         connection: UsbDeviceConnection, device: UsbDevice, rate: Int, channels: Int, bits: Int,
     ): UsbDirectOpenResult {
-        val active = connection.activeConfiguration(device) ?: return UsbDirectOpenResult.Failure.START
         val raw = connection.rawDescriptors ?: return UsbDirectOpenResult.Failure.START
-        val selected = UacDescriptors.selectConfiguration(raw) ?: return if (UacDescriptors.parse(raw, active.id).version == UacVersion.UAC3) {
-            UsbDirectOpenResult.Failure.UAC3
-        } else {
-            UsbDirectOpenResult.Failure.UNSUPPORTED
+        val configuration = when (val choice = compatibleConfiguration(connection, device, raw)) {
+            is ConfigurationChoice.Rejected -> return choice.failure
+            is ConfigurationChoice.Selected -> choice.configuration
         }
-        val configuration = (0 until device.configurationCount).asSequence().map(device::getConfiguration)
-            .firstOrNull { it.id == selected } ?: return UsbDirectOpenResult.Failure.UAC3
-        val descriptors = UacDescriptors.parse(raw, selected)
+        val descriptors = UacDescriptors.parse(raw, configuration.id)
         val speed = linkSpeed(connection, device, raw, descriptors) ?: return UsbDirectOpenResult.Failure.START
         val quirk = UsbQuirks.bundled[device.vendorId, device.productId]
         if (quirk?.ignoreRates?.contains(rate) == true) return UsbDirectOpenResult.Failure.UNSUPPORTED
-        // USBDEVFS_SETCONFIGURATION comprueba las interfaces reclamadas bajo el cerrojo del kernel
-        // y devuelve EBUSY antes de modificar el dispositivo. No se desasocia ningún driver aquí.
-        if (active.id != selected && !connection.setConfiguration(configuration)) return UsbDirectOpenResult.Failure.UAC3
         return startCompatibleAlt(connection, configuration, descriptors, rate, channels, bits, speed, quirk)
+    }
+
+    private sealed interface ConfigurationChoice {
+        data class Selected(val configuration: UsbConfiguration) : ConfigurationChoice
+        data class Rejected(val failure: UsbDirectOpenResult.Failure) : ConfigurationChoice
+    }
+
+    /**
+     * Configuración con AudioStreaming UAC2 (o UAC1). Un DAC solo UAC3 se rechaza. Si no es la activa se cambia:
+     * `USBDEVFS_SETCONFIGURATION` devuelve EBUSY sin tocar el dispositivo si Android tiene interfaces reclamadas.
+     */
+    private fun compatibleConfiguration(connection: UsbDeviceConnection, device: UsbDevice, raw: ByteArray): ConfigurationChoice {
+        val active = connection.activeConfiguration(device) ?: return ConfigurationChoice.Rejected(UsbDirectOpenResult.Failure.START)
+        val selected = UacDescriptors.selectConfiguration(raw)
+        val configuration = (0 until device.configurationCount).asSequence().map(device::getConfiguration).firstOrNull { it.id == selected }
+        val uac3 = UacDescriptors.parse(raw, active.id).version == UacVersion.UAC3
+        return when {
+            selected == null && !uac3 -> ConfigurationChoice.Rejected(UsbDirectOpenResult.Failure.UNSUPPORTED)
+            configuration == null -> ConfigurationChoice.Rejected(UsbDirectOpenResult.Failure.UAC3)
+            active.id != selected && !connection.setConfiguration(configuration) -> ConfigurationChoice.Rejected(UsbDirectOpenResult.Failure.UAC3)
+            else -> ConfigurationChoice.Selected(configuration)
+        }
     }
 
     private fun startCompatibleAlt(
