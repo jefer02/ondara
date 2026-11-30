@@ -126,7 +126,8 @@ class PlayerControllerImpl @Inject constructor(
         routes.onMixerChanged = { rebuildAudioChain() }
         scope.launch {
             // Entrar o salir de la ruta limpia exige recrear la cadena (otro sink, sin EQ ni saltar silencios).
-            combine(settings.state, routes.usbDac, routes.directTargets) { prefs, _, _ ->
+            // La configuración del motor por DAC decide si se usa el controlador propio o el mezclador de Android.
+            combine(settings.state, routes.usbDac, routes.directTargets, routes.engineConfigs) { prefs, _, _, _ ->
                 Triple(routes.cleanAudioRequested, routes.directRequested, prefs.usbDirect)
             }.distinctUntilChanged().drop(1).collect { (_, requested, enabled) ->
                 applySettings(settings.value)

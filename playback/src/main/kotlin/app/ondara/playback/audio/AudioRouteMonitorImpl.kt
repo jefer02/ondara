@@ -94,7 +94,17 @@ class AudioRouteMonitorImpl @Inject constructor(
 
     internal val directTargets = dacAccess.directTarget
     internal val directTarget: UsbDirectTarget? get() = directTargets.value
-    val directRequested: Boolean get() = settings.value.usbDirect && directTarget != null
+
+    /**
+     * v7: con un DAC con permiso se usa el controlador propio por defecto (`OutputConfig.autoUseDriver`), salvo que
+     * se haya elegido el mezclador bit a bit de Android 14 para ese DAC. El interruptor antiguo lo sigue forzando.
+     */
+    val directRequested: Boolean
+        get() {
+            directTarget ?: return false
+            val config = directEngineConfig() ?: return settings.value.usbDirect
+            return !config.useAndroidBitPerfectMixer && (settings.value.usbDirect || config.autoUseDriver)
+        }
     val cleanAudioRequested: Boolean get() = bitPerfectRequested || directRequested
 
     /**
@@ -118,10 +128,23 @@ class AudioRouteMonitorImpl @Inject constructor(
     @Volatile
     private var usbRoute: UsbRouteInfo? = null
 
-    /** Configuración del motor del DAC que tiene el controlador propio (por VID:PID y número de serie). O(1). */
-    internal fun directEngineConfig(): OutputConfig? = directTarget?.device?.let { device ->
-        val serial = runCatching { device.serialNumber }.getOrNull()
-        engineSettings.configFor(OutputKey.usb(device.vendorId, device.productId, serial))
+    /** Configuración del motor por salida (para recrear la cadena si cambia la del DAC conectado). */
+    internal val engineConfigs get() = engineSettings.configs
+
+    @Volatile
+    private var directKey: Pair<android.hardware.usb.UsbDevice, OutputKey>? = null
+
+    /**
+     * Configuración del motor del DAC que tiene el controlador propio (por VID:PID y número de serie). La clave se
+     * guarda por dispositivo: leer el número de serie es una llamada al sistema. O(1).
+     */
+    internal fun directEngineConfig(): OutputConfig? {
+        val device = directTarget?.device ?: return null
+        val key = directKey?.takeIf { it.first == device }?.second ?: run {
+            val serial = runCatching { device.serialNumber }.getOrNull()
+            OutputKey.usb(device.vendorId, device.productId, serial).also { directKey = device to it }
+        }
+        return engineSettings.configFor(key)
     }
 
     /** El sink USB abrió (o soltó) el DAC para una pista. */
