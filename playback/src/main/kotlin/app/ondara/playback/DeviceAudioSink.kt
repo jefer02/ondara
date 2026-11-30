@@ -97,6 +97,7 @@ internal class DeviceAudioSink(
     }
 
     private fun configureAndroid(next: Configuration) {
+        direct?.releaseDevice()
         closeStage()
         val format = next.sink.format
         val processing = needsProcessing()

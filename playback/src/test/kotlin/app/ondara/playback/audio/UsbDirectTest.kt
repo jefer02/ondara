@@ -240,7 +240,10 @@ class UsbDirectTest {
             assertEquals(encoding != C.ENCODING_PCM_FLOAT, state.bitPerfect)
             sink.pause()
             assertNull(state.formatLabel)
+            // Un seek ya no suelta el DAC; sí cuando la pista pasa a Android o el reproductor se reinicia.
             sink.flush()
+            assertFalse(native.closed)
+            sink.releaseDevice()
             assertTrue(native.closed)
             assertFalse(state.claimed)
         }
@@ -366,7 +369,7 @@ class UsbDirectTest {
                 "Volumen por hardware −18,5 dB · Bit-perfect verificado ✓",
             app.ondara.core.domain.audio.engine.SignalPathBuilder.summary(report),
         )
-        sink.flush()
+        sink.releaseDevice()
         assertNull(routes.last())
         // Float sin profundidad conocida: no se afirma bit a bit.
         assertTrue(sink.start(config(C.ENCODING_PCM_FLOAT), null))
@@ -558,6 +561,76 @@ class UsbDirectTest {
         sink.getCurrentPositionUs(false)
         assertEquals(BitPerfectVerification.NOT_CHECKED, state.verification)
         assertTrue(state.bitPerfect)
+    }
+
+    /** DAC simulado que cuenta aperturas, reajustes y liberaciones del USB. */
+    private class RetuningDac(val retuneFails: Boolean = false) {
+        var opens = 0
+        var retunes = 0
+        var releases = 0
+        val streams = mutableListOf<FakeStream>()
+        private val alt = UacDescriptors.parse(UAC2).alts.first()
+
+        private fun session(rate: Int, bits: Int): UsbDirectSession? {
+            val config = checkNotNull(alt.streamConfig(7, rate, true)).copy(containerBytes = alt.subslotBytes)
+            val stream = FakeStream().also { streams += it }
+            return UsbDirectSession.start(
+                IsoStreamFactory { stream }, config, alt, { releases++ }, format = UsbStreamFormat(rate, 2, bits),
+                retuner = { r, _, b ->
+                    retunes++
+                    if (retuneFails) UsbDirectOpenResult.Failure.START
+                    else session(r, b)?.let { UsbDirectOpenResult.Started(it) } ?: UsbDirectOpenResult.Failure.START
+                },
+            )
+        }
+
+        val sink = UsbDirectAudioSink(
+            supports = { _, _ -> true },
+            open = { format, bits ->
+                opens++
+                session(format.sampleRate, bits)?.let { UsbDirectOpenResult.Started(it) } ?: UsbDirectOpenResult.Failure.START
+            },
+            publish = { _, _ -> },
+            connected = { true },
+        )
+    }
+
+    @Test
+    fun `un seek vacia el flujo sin soltar el DAC y la sesion se reutiliza`() {
+        val dac = RetuningDac()
+        assertTrue(dac.sink.start(config(), 16))
+        dac.streams.single().played = 500
+        dac.sink.flush()
+        assertTrue(dac.sink.start(config(), 16, trimStart = false))
+        assertEquals(1, dac.opens)
+        assertEquals(0, dac.releases)
+        assertEquals(1, dac.streams.size)
+        assertEquals(0L, dac.streams.single().played)
+        assertFalse(dac.streams.single().closed)
+    }
+
+    @Test
+    fun `otra frecuencia cambia el ajuste y el reloj sin cerrar la conexion`() {
+        val dac = RetuningDac()
+        assertTrue(dac.sink.start(config(rate = 48_000), 16))
+        assertTrue(dac.sink.start(config(rate = 96_000), 16))
+        assertEquals(1, dac.opens)
+        assertEquals(1, dac.retunes)
+        assertEquals(0, dac.releases)
+        assertTrue(dac.streams.first().closed)
+        assertEquals(96_000, dac.streams.last().config?.sampleRateHz)
+        dac.sink.releaseDevice()
+        assertEquals(1, dac.releases)
+    }
+
+    @Test
+    fun `si el reajuste falla se suelta el DAC una vez y se reabre desde cero`() {
+        val dac = RetuningDac(retuneFails = true)
+        assertTrue(dac.sink.start(config(rate = 48_000), 16))
+        assertTrue(dac.sink.start(config(rate = 96_000), 16))
+        assertEquals(1, dac.retunes)
+        assertEquals(1, dac.releases)
+        assertEquals(2, dac.opens)
     }
 
     private fun directSink(open: () -> IsoStream, publish: (UsbDirectState) -> Unit) = directSink(open, hash = false, publish)

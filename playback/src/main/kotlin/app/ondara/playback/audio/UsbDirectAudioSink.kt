@@ -93,7 +93,10 @@ internal class UsbDirectAudioSink(
         val bits = bitsRequired(pcm, decodedSourceBits)
         validate(config, pcm, decodedSourceBits)?.let { return fail(it) }
         publish(null, UsbDirectState(claimed = true))
-        val opened = openSession(config.format, pcm, bits) ?: return false
+        // La sesión anterior (seek o pista con otro formato) se reutiliza o se reajusta sin soltar el DAC.
+        val previous = session
+        session = null
+        val opened = openSession(config.format, pcm, bits, previous) ?: return false
         session = opened
         verifier = if (opened.hashesOutput) BitPerfectVerifier(pcm, bits, config.format.channelCount, config.format.sampleRate) else null
         beginTrack(config.format, pcm, flac, trimStart)
@@ -107,9 +110,10 @@ internal class UsbDirectAudioSink(
      * Bit a bit a la frecuencia de la fuente; si el DAC no la admite (o hay frecuencia fija en los ajustes), ruta
      * PROCESSED con el SRC de Ondara. `null` tras registrar el fallo.
      */
-    private fun openSession(source: Format, pcm: UsbPcm, bits: Int): UsbDirectSession? {
+    private fun openSession(source: Format, pcm: UsbPcm, bits: Int, previous: UsbDirectSession?): UsbDirectSession? {
         val settings = engine()
         val fixed = settings?.fixedSampleRateHz?.takeIf { it != source.sampleRate }
+        previous?.let { reuse(it, source, bits, fixed != null) }?.let { return it }
         fixed?.let { openResampled(source, pcm, setOf(it), LossReason.FIXED_RATE, settings) }?.let { return it }
         val result = usbCall { open(source, bits) } ?: UsbDirectOpenResult.Failure.START
         val failure = when (result) {
@@ -119,6 +123,27 @@ internal class UsbDirectAudioSink(
             is UsbDirectOpenResult.Failure -> result.message
         }
         fail(failure)
+        return null
+    }
+
+    /**
+     * Misma conexión USB: el mismo flujo si el formato no cambia (seek), o [UsbDirectSession.retune] si cambia la
+     * frecuencia o la profundidad. La ruta re-muestreada o con frecuencia fija se cierra y se vuelve a abrir. `null`
+     * con el USB ya liberado si no se pudo. O(a).
+     */
+    private fun reuse(previous: UsbDirectSession, source: Format, bits: Int, fixedRate: Boolean): UsbDirectSession? {
+        val resampled = resampler != null
+        resampler = null
+        resample = null
+        if (!resampled && !fixedRate) {
+            if (previous.matches(source.sampleRate, source.channelCount, bits)) {
+                if (usbCall(previous.stream::flush) != null) return previous
+            } else {
+                val result = usbCall { previous.retune(source.sampleRate, source.channelCount, bits) }
+                if (result is UsbDirectOpenResult.Started) return result.session
+            }
+        }
+        usbCall(previous::close)
         return null
     }
 
@@ -429,8 +454,12 @@ internal class UsbDirectAudioSink(
         poll()
     }
 
+    /**
+     * Seek: vacía el flujo (el motor reinicia posición y hash) **sin** soltar el DAC; [start] lo reutiliza. Si falla,
+     * se cierra.
+     */
     override fun flush() {
-        if (session != null) close()
+        session?.let { if (usbCall(it.stream::flush) == null) close() }
         trim = null
         failure = null
         ended = false
@@ -443,7 +472,13 @@ internal class UsbDirectAudioSink(
         nextStatsNs = 0
     }
 
+    /** La pista va por Android (u otro motivo para soltar el DAC): libera la sesión. */
+    fun releaseDevice() {
+        if (session != null) close()
+    }
+
     override fun reset() {
+        releaseDevice()
         flush()
         format = null
         encoding = null

@@ -41,6 +41,14 @@ internal sealed interface UsbDirectOpenResult {
     }
 }
 
+/** Formato con el que se arrancó el flujo de una sesión (frecuencia, canales y bits pedidos al DAC). */
+internal data class UsbStreamFormat(val rate: Int, val channels: Int, val bits: Int)
+
+/** Cambia el formato de una sesión abierta sin soltar la conexión ni las interfaces (ver [UsbDirectSession.retune]). */
+internal fun interface UsbRetuner {
+    fun retune(rate: Int, channels: Int, bits: Int): UsbDirectOpenResult
+}
+
 internal class UsbDirectSession(
     val stream: IsoStream,
     val alt: StreamingAlt,
@@ -53,6 +61,8 @@ internal class UsbDirectSession(
     val hashesOutput: Boolean = false,
     /** Enlace USB 2.0 high-speed (para la ruta de la señal). */
     val highSpeed: Boolean = false,
+    val format: UsbStreamFormat? = null,
+    private val retuner: UsbRetuner? = null,
 ) : AutoCloseable, DacVolumeTarget {
     private var closed = false
 
@@ -81,6 +91,31 @@ internal class UsbDirectSession(
     fun wrap(stream: IsoStream): UsbDirectSession =
         UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey, hashesOutput = false, highSpeed = highSpeed)
 
+    /** El flujo ya está en este formato: un seek o la pista siguiente solo necesitan vaciarlo (`flush`). O(1). */
+    fun matches(rate: Int, channels: Int, bits: Int): Boolean = format == UsbStreamFormat(rate, channels, bits)
+
+    /**
+     * Otra frecuencia o profundidad **sin soltar la conexión**: detiene el flujo, vuelve al ajuste alternativo 0,
+     * activa el nuevo, configura el reloj, espera lo que pida el quirk del DAC y arranca otro flujo. Ahorra abrir el
+     * dispositivo, reclamar interfaces y releer descriptores. La sesión devuelta hereda la liberación del USB; esta
+     * deja de usarse. Si no se puede, el USB se libera y devuelve el motivo (o `null` sin reajustador: se reabre).
+     * Bloquea (transferencias de control): hilo de Media3, nunca el principal ni el USB.
+     */
+    @Synchronized
+    fun retune(rate: Int, channels: Int, bits: Int): UsbDirectOpenResult? {
+        val next = retuner?.takeUnless { closed } ?: return null
+        closed = true
+        try {
+            stream.close()
+        } catch (failure: RuntimeException) {
+            closeUsb()
+            throw failure
+        }
+        val result = runCatching { next.retune(rate, channels, bits) }.getOrElse { UsbDirectOpenResult.Failure.START }
+        if (result !is UsbDirectOpenResult.Started) closeUsb()
+        return result
+    }
+
     @Synchronized
     override fun close() {
         if (closed) return
@@ -93,17 +128,21 @@ internal class UsbDirectSession(
     }
 
     companion object {
+        @Suppress("LongParameterList") // todo lo que la sesión conserva entre pistas
         fun start(
             factory: IsoStreamFactory, config: IsoStreamConfig, alt: StreamingAlt,
             closeUsb: () -> Unit, controls: UsbFeatureControls? = null, rateVerified: Boolean = false,
-            deviceKey: OutputKey? = null,
+            deviceKey: OutputKey? = null, format: UsbStreamFormat? = null, retuner: UsbRetuner? = null,
         ): UsbDirectSession? {
             val stream = factory.create()
             var started = false
             try {
                 started = stream.start(config)
                 return if (started) {
-                    UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey, config.hashValidBits != 0, config.highSpeed)
+                    UsbDirectSession(
+                        stream, alt, closeUsb, controls, rateVerified, deviceKey, config.hashValidBits != 0, config.highSpeed,
+                        format, retuner,
+                    )
                 } else {
                     null
                 }
@@ -208,19 +247,67 @@ internal class UsbDirectOutput(
                 acceptedRate = true
                 if (quirk != null && quirk.rateChangeDelayMs > 0) Thread.sleep(quirk.rateChangeDelayMs)
                 val controls = if (quirk?.ignoreVolume == true) null else UsbFeatureControls.open(transfer, alt)
-                val settings = config.copy(
-                    bufferMs = minOf(config.bufferMs, quirk?.maxBufferMs ?: config.bufferMs),
-                    feedbackBytes = quirk?.feedbackBytes ?: 0,
-                    containerBytes = alt.subslotBytes,
-                    hashValidBits = if (verifyHash) bits else 0,
-                )
-                UsbDirectSession.start(factory, settings, alt, closeUsb, controls, clock.verified, request.key)
+                Claimed(connection, configuration, descriptors, request, quirk, transfer, closeUsb, controls, alt.interfaceNumber)
+                    .startStream(alt, config, UsbStreamFormat(rate, request.channels, bits), clock.verified)
             }
         }
         return when {
             session != null -> UsbDirectOpenResult.Started(session)
             rejectedRate && !acceptedRate -> UsbDirectOpenResult.RateUnsupported(offered - rate)
             else -> UsbDirectOpenResult.Failure.START
+        }
+    }
+
+    /**
+     * Lo que se conserva mientras la sesión tiene el DAC: conexión, configuración, interfaz de streaming reclamada,
+     * transferencias de control y controles de volumen. Permite cambiar de formato sin soltar nada ([retune]).
+     */
+    @Suppress("LongParameterList")
+    private inner class Claimed(
+        private val connection: UsbDeviceConnection,
+        private val configuration: UsbConfiguration,
+        private val descriptors: UsbAudioDevice,
+        private val request: StreamRequest,
+        private val quirk: UsbQuirk?,
+        private val transfer: UsbControlTransfer,
+        private val closeUsb: () -> Unit,
+        private val controls: UsbFeatureControls?,
+        private val interfaceNumber: Int,
+    ) : UsbRetuner {
+        fun startStream(alt: StreamingAlt, config: IsoStreamConfig, format: UsbStreamFormat, verified: Boolean): UsbDirectSession? {
+            val settings = config.copy(
+                bufferMs = minOf(config.bufferMs, quirk?.maxBufferMs ?: config.bufferMs),
+                feedbackBytes = quirk?.feedbackBytes ?: 0,
+                containerBytes = alt.subslotBytes,
+                hashValidBits = if (verifyHash) format.bits else 0,
+            )
+            return UsbDirectSession.start(factory, settings, alt, closeUsb, controls, verified, request.key, format, this)
+        }
+
+        /** O(a) en los ajustes alternativos. Solo en la misma interfaz de streaming (la que está reclamada). */
+        override fun retune(rate: Int, channels: Int, bits: Int): UsbDirectOpenResult {
+            val zero = configuration.interfaceAt(interfaceNumber, 0) ?: return UsbDirectOpenResult.Failure.START
+            // Alt 0 primero: el DAC deja de esperar datos antes de cambiar el reloj.
+            connection.setInterface(zero)
+            if (quirk?.ignoreRates?.contains(rate) == true) return UsbDirectOpenResult.Failure.UNSUPPORTED
+            val candidates = descriptors.directAlts(rate, channels, bits)
+                .filter { it.interfaceNumber == interfaceNumber && (quirk?.forceAltSetting == null || it.altSetting == quirk.forceAltSetting) }
+                .mapNotNull { alt -> alt.streamConfig(connection.fileDescriptor, rate, request.highSpeed)?.let { alt to it } }
+            val offered = sortedSetOf<Int>()
+            for ((alt, config) in candidates) {
+                val setting = configuration.interfaceAt(interfaceNumber, alt.altSetting) ?: continue
+                if (!connection.setInterface(setting)) continue
+                val clock = transfer.setRate(alt, rate)
+                if (clock == null) {
+                    offered += transfer.clockRates(alt)
+                    connection.setInterface(zero)
+                    continue
+                }
+                if (quirk != null && quirk.rateChangeDelayMs > 0) Thread.sleep(quirk.rateChangeDelayMs)
+                startStream(alt, config, UsbStreamFormat(rate, channels, bits), clock.verified)?.let { return UsbDirectOpenResult.Started(it) }
+                connection.setInterface(zero)
+            }
+            return if (offered.isNotEmpty()) UsbDirectOpenResult.RateUnsupported(offered - rate) else UsbDirectOpenResult.Failure.START
         }
     }
 
