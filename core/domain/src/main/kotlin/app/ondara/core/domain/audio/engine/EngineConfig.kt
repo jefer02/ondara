@@ -31,7 +31,7 @@ enum class VolumePreference { HARDWARE, SOFTWARE_HQ, FIXED }
 enum class PreampTarget { AUTO, HARDWARE, DIGITAL }
 
 /**
- * Preamplificador de v7. [gainDb] en −12..+12 dB con pasos de 0,1 dB. Con ganancia > 0 dB en digital, el limitador
+ * Preamplificador de v7. [gainDb] en −20..+12 dB (los ajustes guardados conservan la precisión de 0,1 dB). Con ganancia > 0 dB en digital, el limitador
  * true-peak se activa siempre ([limiterCeilingDbtp], −3..−0,1 dBTP).
  */
 data class PreampConfig(
@@ -49,7 +49,7 @@ data class PreampConfig(
     )
 
     companion object {
-        const val MIN_DB = -12.0
+        const val MIN_DB = -20.0
         const val MAX_DB = 12.0
         const val DEFAULT_CEILING_DBTP = -1.0
         const val MIN_CEILING_DBTP = -3.0
