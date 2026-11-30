@@ -325,10 +325,12 @@ void IsoStream::complete(Transfer& transfer) {
                 applyFeedback(transfer.data.get() + offset, desc.actual_length);
             }
         } else {
-            if (transfer.generation == generation_ && urb.status == 0) {
+            if (transfer.generation == generation_) {
+                // La posición cuenta lo que salió aunque la URB traiga un error: si no, el final de la pista
+                // esperaría para siempre. El hash solo acepta URB sin error, así que un fallo da MISMATCH.
                 const auto real = std::min(transfer.realBytes[i], desc.actual_length);
                 played += real / config_.frameBytes;
-                if (config_.hashValidBits && real) hash_.update(transfer.data.get() + offset, real);
+                if (config_.hashValidBits && real && urb.status == 0) hash_.update(transfer.data.get() + offset, real);
             }
             if (desc.actual_length != desc.length && status == 0) status = EIO;
         }
