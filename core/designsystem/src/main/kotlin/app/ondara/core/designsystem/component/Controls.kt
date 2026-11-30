@@ -40,6 +40,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -389,7 +390,8 @@ fun Skeleton(modifier: Modifier = Modifier, shape: Shape = OndaraTheme.shapes.sm
 /** Separador fino de 1 px, sangrado a la izquierda como en las listas de iOS. */
 @Composable
 fun Hairline(modifier: Modifier = Modifier, startIndent: Dp = 0.dp) {
-    Box(modifier.fillMaxWidth().padding(start = startIndent).height(1.dp).background(OndaraTheme.colors.outline.copy(alpha = 0.55f)))
+    val thickness = if (OndaraTheme.cupertinoChrome) with(LocalDensity.current) { 1f.toDp() } else 1.dp
+    Box(modifier.fillMaxWidth().padding(start = startIndent).height(thickness).background(OndaraTheme.colors.outline.copy(alpha = 0.55f)))
 }
 
 /** Fila de ajuste: título, descripción opcional y un control al final. */
@@ -434,7 +436,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: String? = 
     ) {
         Text(
             text, Modifier.weight(1f).semantics { heading() },
-            style = OndaraTheme.type.title, maxLines = if (OndaraTheme.brandBackground) 2 else 1,
+            style = OndaraTheme.type.title, maxLines = if (OndaraTheme.brandBackground || OndaraTheme.cupertinoChrome) 2 else 1,
         )
         if (action != null && onAction != null) {
             Text(

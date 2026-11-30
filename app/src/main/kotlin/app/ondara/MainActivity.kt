@@ -52,6 +52,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.ondara.core.designsystem.component.BottomFade
+import app.ondara.core.designsystem.component.CupertinoTabBarHeight
 import app.ondara.core.designsystem.component.GlassOverlaySheet
 import app.ondara.core.designsystem.component.GlassSurface
 import app.ondara.core.designsystem.component.LocalBottomInset
@@ -368,7 +369,8 @@ private fun AppScaffold(
     routes: app.ondara.core.domain.AudioRouteMonitor,
 ) {
     val navController = rememberNavController()
-    val haze = if (OndaraTheme.brandBackground) null else rememberHazeState()
+    val cupertino = OndaraTheme.cupertinoChrome
+    val haze = if (OndaraTheme.brandBackground || (cupertino && OndaraTheme.lite)) null else rememberHazeState()
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -413,6 +415,7 @@ private fun AppScaffold(
     val navHeight = when {
         fullscreen -> 0.dp
         pill -> NavPillHeight + NavPillMargin
+        cupertino -> CupertinoTabBarHeight
         theme.navigation == NavStyle.BOTTOM_BAR -> 58.dp
         else -> 0.dp
     }
@@ -496,7 +499,7 @@ private fun AppScaffold(
                 )
             }
             // El contenido se funde con el fondo detrás de la barra y del mini-reproductor.
-            if (!fullscreen && !rail) BottomFade(bottomInset + 28.dp, Modifier.align(Alignment.BottomCenter))
+            if (!fullscreen && !rail && !cupertino) BottomFade(bottomInset + 28.dp, Modifier.align(Alignment.BottomCenter))
         }
 
         CompositionLocalProvider(LocalHazeState provides haze, LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp) {
@@ -516,10 +519,19 @@ private fun AppScaffold(
             if (!fullscreen) {
                 // Con la barra encogida el mini-reproductor baja y se coloca entre la pestaña activa y Buscar.
                 val motion = OndaraTheme.motion
-                val side by animateDpAsState(if (collapsed) NavPillMargin + NavPillHeight + 8.dp else NavPillMargin, motion.spring(), label = "miniSide")
+                val side by animateDpAsState(
+                    when {
+                        collapsed -> NavPillMargin + NavPillHeight + 8.dp
+                        cupertino -> OndaraTheme.spacing.sm
+                        else -> NavPillMargin
+                    },
+                    motion.spring(),
+                    label = "miniSide",
+                )
                 val bottom by animateDpAsState(
                     systemBottom + when {
                         collapsed -> NavPillMargin + (NavPillHeight - MiniPlayerHeight) / 2
+                        cupertino -> navHeight + OndaraTheme.spacing.xs
                         else -> navHeight + 8.dp
                     },
                     motion.spring(),

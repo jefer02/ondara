@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -189,6 +190,7 @@ fun GlassSurface(
     contentAlignment: Alignment = Alignment.TopStart,
     opaque: Boolean = false,
     elevation: BrandElevation = BrandElevation.FLOATING,
+    hairline: Boolean = OndaraTheme.materials.hairline,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (opaque && OndaraTheme.brandBackground) {
@@ -198,6 +200,7 @@ fun GlassSurface(
     val materials = OndaraTheme.materials
     val colors = OndaraTheme.colors
     val haze = LocalHazeState.current
+    val cupertino = OndaraTheme.cupertinoChrome
     val glass = if (opaque) {
         Modifier.background(tint)
     } else if (haze != null && materials.blur > 0.dp) {
@@ -212,13 +215,19 @@ fun GlassSurface(
             ),
         )
     } else {
-        Modifier.background(tint.copy(alpha = if (materials.blur > 0.dp) 0.94f else 1f))
+        val opacity = when {
+            materials.blur <= 0.dp -> 1f
+            cupertino -> materials.surfaceOpacity
+            else -> 0.94f
+        }
+        Modifier.background(tint.copy(alpha = opacity))
     }
+    val borderWidth = if (cupertino) with(LocalDensity.current) { 1f.toDp() } else 1.dp
     Box(
         modifier
             .clip(shape)
             .then(glass)
-            .then(if (materials.hairline) Modifier.border(1.dp, colors.outline.copy(alpha = 0.5f), shape) else Modifier),
+            .then(if (hairline) Modifier.border(borderWidth, colors.outline.copy(alpha = 0.5f), shape) else Modifier),
         contentAlignment = contentAlignment,
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) { content() }

@@ -180,7 +180,9 @@ private fun AnimatedMiniPlayer(
     if (player.current == null) return
     var progress by remember { mutableFloatStateOf(0f) }
     val lite = OndaraTheme.lite
-    LaunchedEffect(player.durationMs, player.isPlaying, lite) {
+    val cupertino = OndaraTheme.cupertinoChrome
+    LaunchedEffect(player.durationMs, player.isPlaying, lite, cupertino) {
+        if (cupertino) return@LaunchedEffect
         fun update() { progress = if (player.durationMs > 0) positionMs().toFloat() / player.durationMs else 0f }
         update()
         // En pausa la barra apenas cambia (solo con un seek externo): una consulta por segundo basta y no se

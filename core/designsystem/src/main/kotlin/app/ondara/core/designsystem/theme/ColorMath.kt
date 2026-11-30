@@ -11,6 +11,9 @@ object ColorMath {
     const val AA_TEXT = 4.5
     const val AA_LARGE = 3.0
 
+    private const val BACKGROUND_TINT = 0.05f
+    private const val SURFACE_TINT = 0.08f
+    private const val ELEVATED_TINT = 0.12f
     private const val RGB_MAX = 255f
     private const val LIGHT_TINT_LIGHTNESS = 0.97f
     private const val MIN_ARTWORK_CHROMA = 0.04f
@@ -120,14 +123,18 @@ object ColorMath {
      * Deriva una paleta completa y accesible (AA) a partir de dos colores de portada.
      * Así el tema "Dinámico" nunca produce texto ilegible, sea cual sea la carátula.
      */
-    fun paletteFrom(dominant: Int, vibrant: Int, dark: Boolean = true): Palette {
+    fun paletteFrom(dominant: Int, vibrant: Int, dark: Boolean = true, foundation: Palette? = null): Palette {
         val base = if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
-        val bg = mix(dominant, base, if (dark) 0.82f else 0.9f)
-        val surface = mix(dominant, base, if (dark) 0.7f else 0.82f)
-        val surfaceHigh = mix(dominant, base, if (dark) 0.58f else 0.72f)
+
+        // Dinámico conserva una base neutra y reserva el croma fuerte para el acento.
+        fun tinted(neutral: String?, strength: Float, fallback: Float): Int =
+            if (neutral == null) mix(dominant, base, fallback) else mix(parseHex(neutral), dominant, strength)
+        val bg = tinted(foundation?.background, BACKGROUND_TINT, if (dark) 0.82f else 0.9f)
+        val surface = tinted(foundation?.surface, SURFACE_TINT, if (dark) 0.7f else 0.82f)
+        val surfaceHigh = tinted(foundation?.surfaceHigh, ELEVATED_TINT, if (dark) 0.58f else 0.72f)
         val onBg = if (dark) 0xFFF4F4F4.toInt() else 0xFF141414.toInt()
         val accentSeed = if (abs(luminance(vibrant) - luminance(bg)) < 0.02 && saturation(vibrant) < 0.1f) onBg else vibrant
-        val accent = ensureContrast(accentSeed, bg, AA_TEXT)
+        val accent = ensureContrast(accentSeed, if (foundation == null) bg else surfaceHigh, AA_TEXT)
         return Palette(
             background = toHex(bg),
             surface = toHex(surface),
@@ -136,7 +143,7 @@ object ColorMath {
             onMuted = toHex(ensureContrast(mix(onBg, bg, 0.38f), surfaceHigh, AA_TEXT)),
             accent = toHex(accent),
             onAccent = toHex(ensureContrast(onColor(accent), accent, AA_TEXT)),
-            outline = toHex(mix(onBg, bg, 0.82f)),
+            outline = foundation?.outline ?: toHex(mix(onBg, bg, 0.82f)),
         )
     }
 

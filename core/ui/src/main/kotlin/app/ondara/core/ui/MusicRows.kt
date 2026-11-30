@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.BrandElevation
+import app.ondara.core.designsystem.component.FittedTitle
 import app.ondara.core.designsystem.component.Hairline
 import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.OndaraIconButton
@@ -196,20 +197,23 @@ fun MusicCard(
     elevated: Boolean = false,
 ) {
     val card = modifier.width(size).pressable(onClick = onClick, onLongClick = onLongClick)
-    if (elevated && OndaraTheme.brandBackground) {
+    val hasMixCover = item is MusicItem.PlaylistItem && MixIds.isVirtual(item.playlist.id)
+    val bento = OndaraTheme.spec.id == "tinta" && !hasMixCover
+    if (elevated && (OndaraTheme.brandBackground || bento)) {
         Surface(card, shape = OndaraTheme.shapes.artwork, elevation = BrandElevation.CARD) {
-            MusicCardContent(item, size, elevated = true)
+            MusicCardContent(item, size, elevated = true, fitTitle = true)
         }
     } else {
-        MusicCardContent(item, size, modifier = card)
+        MusicCardContent(item, size, modifier = card, fitTitle = elevated)
     }
 }
 
 @Composable
-private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Modifier, elevated: Boolean = false) {
+private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Modifier, elevated: Boolean = false, fitTitle: Boolean = false) {
     val (title, subtitle, image) = item.display()
     val artist = item is MusicItem.ArtistItem
     val spacing = OndaraTheme.spacing
+    val cupertino = OndaraTheme.cupertinoChrome
     val cover = if (elevated) {
         Modifier.fillMaxWidth().padding(spacing.xs).aspectRatio(1f)
     } else Modifier.size(size)
@@ -220,7 +224,7 @@ private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Mod
     ) {
         if (item is MusicItem.PlaylistItem) {
             PlaylistCover(
-                item.playlist, cover, shape = shape, showTitle = !elevated,
+                item.playlist, cover, shape = shape, showTitle = !elevated && !cupertino,
                 mixSurface = if (elevated) OndaraTheme.targetColors.surface else null,
             )
         } else {
@@ -231,8 +235,16 @@ private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Mod
             Modifier.padding(horizontal = spacing.md).padding(top = spacing.xs, bottom = spacing.sm)
         } else Modifier.padding(top = spacing.sm)
         Column(caption, horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start) {
-            if (elevated || !generated) {
-                Text(title, style = OndaraTheme.type.bodyStrong, maxLines = 1, textAlign = if (artist) TextAlign.Center else null)
+            if (elevated || !generated || cupertino) {
+                val type = OndaraTheme.type
+                val titleStyle = if (cupertino) type.bodyStrong.copy(fontWeight = type.body.fontWeight) else type.bodyStrong
+                if (fitTitle) {
+                    val style = if (artist) titleStyle.copy(textAlign = TextAlign.Center) else titleStyle
+                    val shortTitle = if (generated) shortMixTitle(item.playlist.id, title) else title
+                    FittedTitle(title, style = style, shortTitle = shortTitle)
+                } else {
+                    Text(title, style = titleStyle, maxLines = if (cupertino && generated) 2 else 1, textAlign = if (artist) TextAlign.Center else null)
+                }
             }
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)

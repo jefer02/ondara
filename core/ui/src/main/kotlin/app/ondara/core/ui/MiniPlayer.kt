@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import app.ondara.core.designsystem.component.OndaraIconButton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
 
@@ -34,6 +36,8 @@ val MiniPlayerHeight = 56.dp
 
 private val MiniPlayerNextMinWidth = 220.dp
 private val MiniPlayerProgressHeight = 2.dp
+private val CupertinoMiniShape = RoundedCornerShape(13.dp)
+private val CupertinoMiniArtworkShape = RoundedCornerShape(6.dp)
 
 /** Vista del mini-reproductor. El host aporta el progreso y los modificadores de transición. */
 @Composable
@@ -51,35 +55,41 @@ fun MiniPlayer(
     val song = player.current ?: return
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
+    val cupertino = OndaraTheme.cupertinoChrome
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val showNext = maxWidth >= MiniPlayerNextMinWidth
         GlassSurface(
             Modifier.fillMaxWidth().height(MiniPlayerHeight)
                 .pressable(onClickLabel = "Abrir reproductor", onClick = onExpand)
                 .semantics { contentDescription = "Reproduciendo ${song.title} de ${song.artistLine}" },
-            shape = CircleShape,
+            shape = if (cupertino) CupertinoMiniShape else CircleShape,
             opaque = OndaraTheme.brandBackground,
             elevation = BrandElevation.RESIZABLE,
         ) {
             Row(Modifier.fillMaxSize().padding(start = spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(song.thumbnailUrl, Modifier.size(40.dp).then(artworkModifier), shape = CircleShape, playing = true, sizePx = 544)
-                Spacer(Modifier.width(spacing.md))
+                Artwork(
+                    song.thumbnailUrl, Modifier.size(40.dp).then(artworkModifier),
+                    shape = if (cupertino) CupertinoMiniArtworkShape else CircleShape, playing = true, sizePx = 544,
+                )
+                Spacer(Modifier.width(if (cupertino) spacing.sm else spacing.md))
                 Column(Modifier.weight(1f).then(titleModifier)) {
                     Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
-                    Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+                    if (!cupertino) Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
                 }
                 OndaraIconButton(
                     if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play,
                     if (player.isPlaying) "Pausar" else "Reproducir",
-                    onToggle, playModifier, haptic = true,
+                    onToggle, playModifier, tint = if (cupertino) colors.accent else LocalContentColor.current, haptic = true,
                 )
                 if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
             }
             // Lee el progreso en la fase de dibujo para evitar recomponer la superficie.
-            Spacer(Modifier.matchParentSize().drawBehind {
-                val height = MiniPlayerProgressHeight.toPx()
-                drawRect(colors.accent, Offset(0f, size.height - height), Size(size.width * progress().coerceIn(0f, 1f), height))
-            })
+            if (!cupertino) {
+                Spacer(Modifier.matchParentSize().drawBehind {
+                    val height = MiniPlayerProgressHeight.toPx()
+                    drawRect(colors.accent, Offset(0f, size.height - height), Size(size.width * progress().coerceIn(0f, 1f), height))
+                })
+            }
         }
     }
 }

@@ -60,6 +60,8 @@ object OndaraTheme {
         @Composable @ReadOnlyComposable
         get() = spec.id == ThemeStore.DEFAULT_ID
 
+    val cupertinoChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesCupertinoChrome
+
     /** Colores finales para recursos rasterizados que se generan fuera del hilo principal. */
     val targetColors: OndaraColors @Composable @ReadOnlyComposable get() = LocalTargetColors.current ?: colors
     val type: OndaraTypography @Composable @ReadOnlyComposable get() = LocalOndaraTypography.current
@@ -110,11 +112,15 @@ fun OndaraTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val target = remember(spec.colors, artwork, systemDark) { resolveColors(spec.colors, artwork, systemDark) }
+    val target = remember(spec.id, spec.colors, artwork, systemDark) {
+        resolveColors(spec.colors, artwork, systemDark, softArtworkTint = spec.id == "dinamico")
+    }
     val reduced = reduceMotion || tier == PerformanceTier.MINIMAL
     val motion = remember(spec.motion, reduced) { spec.motion.resolve(reduced) }
     val colors = if (animateColors && tier != PerformanceTier.MINIMAL) animated(target, if (spec.colors.dynamic) 800 else motion.mediumMs) else target
-    val typography = remember(spec.typography) { spec.typography.resolve() }
+    val typography = remember(spec.typography, spec.usesCupertinoChrome) {
+        spec.typography.resolve(cupertino = spec.usesCupertinoChrome)
+    }
     val shapes = remember(spec.shapes) { spec.shapes.resolve() }
     // En modo ligero el vidrio pasa a mate: todos los componentes ya saben pintarse sin desenfoque (blur = 0).
     val materials = remember(spec.materials, tier) {
@@ -138,16 +144,20 @@ fun OndaraTheme(
     )
 }
 
-internal fun resolveColors(tokens: ColorTokens, artwork: ArtworkPalette?, systemDark: Boolean): OndaraColors {
+internal fun resolveColors(
+    tokens: ColorTokens, artwork: ArtworkPalette?, systemDark: Boolean, softArtworkTint: Boolean = false,
+): OndaraColors {
     val dark = when (tokens.mode) {
         ColorMode.DARK -> true
         ColorMode.LIGHT -> false
         ColorMode.SYSTEM -> systemDark
     }
+    val base = if (dark) tokens.dark else tokens.light ?: tokens.dark
     if (tokens.dynamic && artwork != null) {
-        return ColorMath.paletteFrom(artwork.dominant.toArgb(), artwork.vibrant.toArgb(), dark).toColors()
+        val foundation = base.takeIf { softArtworkTint }
+        return ColorMath.paletteFrom(artwork.dominant.toArgb(), artwork.vibrant.toArgb(), dark, foundation).toColors()
     }
-    return (if (dark) tokens.dark else tokens.light ?: tokens.dark).toColors()
+    return base.toColors()
 }
 
 @Composable

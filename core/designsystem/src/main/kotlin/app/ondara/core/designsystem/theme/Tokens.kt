@@ -79,7 +79,7 @@ data class OndaraTypography(
     val code: TextStyle = mono,
 )
 
-internal fun TypographyTokens.resolve(): OndaraTypography {
+internal fun TypographyTokens.resolve(cupertino: Boolean = false): OndaraTypography {
     val displayFamily = fontFamily(display)
     val bodyFamily = fontFamily(body)
     val monoFamily = fontFamily(mono)
@@ -93,12 +93,15 @@ internal fun TypographyTokens.resolve(): OndaraTypography {
     // La fuente de matriz de puntos y la ancha ocupan más: se compensan para que la jerarquía no reviente líneas.
     val wide = if (display == FontToken.WIDE || display == FontToken.DOT) 0.84f else 1f
     val monoFont = if (mono == FontToken.DOT) fontFamily(FontToken.MONO) else monoFamily
+    val sectionSize = if (cupertino) CupertinoSectionSize else 21f
+    val bodySize = if (cupertino) CupertinoBodySize else 15f
+    val largeTitleWeight = if (cupertino) displayWeight else (displayWeight + 100).coerceAtMost(900)
     return OndaraTypography(
         hero = style(displayFamily, 40 * wide, 44 * wide, displayWeight, displayTracking),
         display = style(displayFamily, 30 * wide, 35 * wide, displayWeight, displayTracking),
-        title = style(displayFamily, 21 * wide, 27 * wide, titleWeight, displayTracking / 2),
+        title = style(displayFamily, sectionSize * wide, 27 * wide, titleWeight, displayTracking / 2),
         headline = style(bodyFamily, 17f, 23f, titleWeight),
-        body = style(bodyFamily, 15f, 21f, bodyWeight),
+        body = style(bodyFamily, bodySize, 21f, bodyWeight),
         bodyStrong = style(bodyFamily, 15f, 21f, (bodyWeight + 200).coerceAtMost(700)),
         caption = style(bodyFamily, 13f, 17f, bodyWeight),
         label = style(bodyFamily, 12f, 15f, 600, if (uppercaseLabels) 0.08f else 0.01f),
@@ -106,10 +109,13 @@ internal fun TypographyTokens.resolve(): OndaraTypography {
         monoLarge = style(monoFamily, if (mono == FontToken.DOT) 30f else 24f, 32f, if (mono == FontToken.DOT) 900 else 500),
         lyric = style(displayFamily, 26 * wide, 34 * wide, displayWeight, displayTracking),
         uppercaseLabels = uppercaseLabels,
-        largeTitle = style(displayFamily, 34 * wide, 40 * wide, (displayWeight + 100).coerceAtMost(900), displayTracking),
+        largeTitle = style(displayFamily, 34 * wide, 40 * wide, largeTitleWeight, displayTracking),
         code = style(monoFont, 14f, 18f, 600, 0.02f),
     )
 }
+
+private const val CupertinoSectionSize = 22f
+private const val CupertinoBodySize = 17f
 
 @Immutable
 data class OndaraShapes(

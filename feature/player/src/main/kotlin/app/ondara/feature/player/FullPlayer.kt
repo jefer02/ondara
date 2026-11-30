@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -94,6 +96,7 @@ internal fun FullPlayer(
     val player = state.player
     val song = player.current ?: return
     val layout = resolvePlayerLayout(state.settings.playerLayout, OndaraTheme.spec.playerLayout)
+    val cupertino = OndaraTheme.cupertinoChrome && layout == PlayerLayout.IMMERSIVE
     val canvasEnabled = active && layout == PlayerLayout.CINEMATIC &&
         state.settings.videoBackground && canvasAllowed()
     DisposableEffect(canvasEnabled) {
@@ -121,7 +124,7 @@ internal fun FullPlayer(
     }
     Box(Modifier.fillMaxSize().background(colors.background).grain(OndaraTheme.spec.grain)) {
         Box(Modifier.fillMaxSize().progressiveBottomBlur()) { PlayerBackdrop(layout, song) }
-        ProgressiveBottomScrim()
+        if (!cupertino || !OndaraTheme.lite) ProgressiveBottomScrim()
         PlayerDetails(song, lyrics, { showLyrics = true }, onNavigate) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 // Barra superior (también es la zona de arrastre para colapsar).
@@ -140,7 +143,7 @@ internal fun FullPlayer(
                         val shared = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope)
                         when (layout) {
                             PlayerLayout.ARTWORK_HERO -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 28)
-                            PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20)
+                            PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20, cupertino = cupertino)
                             PlayerLayout.VINYL -> VinylArtwork(song, player.isPlaying, shared)
                             PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
                             PlayerLayout.MINIMAL -> MinimalArtwork(song, positionFlow, player, shared)
@@ -211,11 +214,13 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
     val colors = OndaraTheme.colors
     when (layout) {
         PlayerLayout.ARTWORK_HERO -> if (!OndaraTheme.spec.accentPulse) MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize()) else NeonGlow()
-        PlayerLayout.IMMERSIVE -> if (OndaraTheme.blurEffects && song.thumbnailUrl != null) {
-            Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }.blur(90.dp), shape = RectangleShape, sizePx = 240)
-            Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.7f)))
-        } else {
-            MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize(), dim = 0.35f)
+        PlayerLayout.IMMERSIVE -> if (!OndaraTheme.cupertinoChrome || !OndaraTheme.lite) {
+            if (OndaraTheme.blurEffects && song.thumbnailUrl != null) {
+                Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }.blur(90.dp), shape = RectangleShape, sizePx = 240)
+                Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.7f)))
+            } else {
+                MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize(), dim = 0.35f)
+            }
         }
         PlayerLayout.VINYL -> Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.surfaceHigh, colors.background))),
@@ -241,15 +246,19 @@ private fun NeonGlow() {
     )
 }
 
+private val CupertinoHeroShape = RoundedCornerShape(10.dp)
+private val CupertinoHeroElevation = 16.dp
+
 /** Portada "que respira": escala 1.0 al reproducir y 0.82 al pausar, con spring (dampingRatio 0.7). */
 @Composable
-private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePadding: Int) {
+private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePadding: Int, cupertino: Boolean = false) {
     val motion = OndaraTheme.motion
     val scale by animateFloatAsState(if (playing) 1f else 0.82f, motion.bouncy(0.7f, 260f), label = "breathe")
     val pulse = OndaraTheme.spec.accentPulse
     val amplitude = LocalAudioAmplitude.current
     val accent = OndaraTheme.colors.accent
-    val shape = OndaraTheme.shapes.artwork
+    val shape = if (cupertino) CupertinoHeroShape else OndaraTheme.shapes.artwork
+    val shadow = if (cupertino && !OndaraTheme.lite) Modifier.shadow(CupertinoHeroElevation, shape) else Modifier
     Artwork(
         song.thumbnailUrl,
         Modifier
@@ -261,6 +270,7 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
             }
             .then(modifier)
             .aspectRatio(1f)
+            .then(shadow)
             .then(if (pulse) Modifier.border(2.dp, accent, shape) else Modifier),
         shape = shape,
         sizePx = 544,

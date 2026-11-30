@@ -177,7 +177,10 @@ internal fun HomeContent(
             handledScrollRequest = scrollRequest
         }
     }
-    ScreenScaffold("Inicio", modifier, subtitle = subtitle, listState = listState, actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) }) {
+    ScreenScaffold(
+        "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
+        actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
+    ) {
         if (!state.connected && state.settings?.accountsBannerDismissed == false) {
             item(key = "accounts", contentType = "banner") { AccountsBanner(send) }
         }
@@ -307,16 +310,31 @@ private fun ReplayCard(home: PersonalHome, send: (HomeEvent) -> Unit) {
     }
 }
 
+private val MoodLabelMaxWidth = 168.dp
+private val CupertinoMoodWidth = 132.dp
+
 @Composable
 private fun MoodChip(mood: MoodCategory, artwork: String?, onClick: () -> Unit) {
+    if (OndaraTheme.cupertinoChrome) {
+        Column(Modifier.width(CupertinoMoodWidth).pressable(haptic = true, onClick = onClick)) {
+            Artwork(artwork, Modifier.fillMaxWidth().aspectRatio(1f))
+            val type = OndaraTheme.type
+            Text(
+                mood.title, Modifier.padding(top = OndaraTheme.spacing.xs),
+                style = type.bodyStrong.copy(fontWeight = type.body.fontWeight), maxLines = 2,
+            )
+        }
+        return
+    }
+    val shape = if (OndaraTheme.spec.id == "tinta") OndaraTheme.shapes.medium else OndaraTheme.shapes.control
     Surface(
         Modifier.heightIn(min = OndaraTheme.spacing.touch).pressable(haptic = true, onClick = onClick),
-        shape = OndaraTheme.shapes.control, color = OndaraTheme.colors.surfaceHigh, elevation = BrandElevation.CARD,
+        shape = shape, color = OndaraTheme.colors.surfaceHigh, elevation = BrandElevation.CARD,
     ) {
         Row(Modifier.padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
             Artwork(artwork, Modifier.size(OndaraTheme.spacing.touch), shape = OndaraTheme.shapes.small)
             Spacer(Modifier.width(OndaraTheme.spacing.sm))
-            Text(mood.title, style = OndaraTheme.type.label, maxLines = 1)
+            FittedTitle(mood.title, style = OndaraTheme.type.label, modifier = Modifier.widthIn(max = MoodLabelMaxWidth))
         }
     }
 }

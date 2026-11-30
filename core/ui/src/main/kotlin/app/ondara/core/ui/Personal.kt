@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.BrandElevation
+import app.ondara.core.designsystem.component.FittedTitle
 import app.ondara.core.designsystem.component.ImmersiveHeroScaffold
 import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.Surface
@@ -185,8 +186,13 @@ fun PlaylistCover(
     mixSurface: Color? = null,
     editorial: Boolean = false,
 ) {
+    val coverImage = if (OndaraTheme.cupertinoChrome && !showTitle) {
+        playlist.thumbnailUrl ?: playlist.artworkUrls.firstOrNull()
+    } else null
     Box(modifier) {
-        if (MixIds.isVirtual(playlist.id)) {
+        if (coverImage != null) {
+            Artwork(coverImage, Modifier.fillMaxSize(), shape = shape, sizePx = sizePx)
+        } else if (MixIds.isVirtual(playlist.id)) {
             MixCover(
                 playlist.id, playlist.title, Modifier.fillMaxSize(), shape,
                 playlist.artworkUrls.ifEmpty { listOfNotNull(playlist.thumbnailUrl) }, showTitle, surface = mixSurface, editorial = editorial,
@@ -200,6 +206,7 @@ fun PlaylistCover(
 
 private val TopPickFadeHeight = 56.dp
 private val BrandTopPickFadeHeight = 32.dp
+private val MonoTopPickRuleHeight = 1.dp
 
 /** Tarjeta vertical de Top Picks con portada, etiqueta y título. */
 @Composable
@@ -209,47 +216,80 @@ fun TopPickCard(pick: TopPick, onClick: () -> Unit, modifier: Modifier = Modifie
     val item = pick.item
     val playlist = (item as? MusicItem.PlaylistItem)?.playlist
     val image = playlist?.artworkUrls?.firstOrNull() ?: item.imageUrl()
-    val palette = if (brandBackground) null else rememberArtworkPalette(image)
+    if (OndaraTheme.cupertinoChrome) {
+        Column(modifier.pressable(onClick = onClick).semantics(mergeDescendants = true) { }) {
+            val cover = Modifier.fillMaxWidth().aspectRatio(1f)
+            if (playlist != null) PlaylistCover(playlist, cover, sizePx = 720, showTitle = false)
+            else Artwork(image, cover, sizePx = 720)
+            val type = OndaraTheme.type
+            Text(
+                item.titleText(), Modifier.padding(top = OndaraTheme.spacing.xs),
+                style = type.bodyStrong.copy(fontWeight = type.body.fontWeight), maxLines = 2,
+            )
+            val label = app.ondara.core.model.distinctPickLabel(pick.label, item.titleText())
+            if (label.isNotEmpty()) Text(label, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+        }
+        return
+    }
+    val spec = OndaraTheme.spec
+    val matte = spec.matteArtworkCards
+    val paper = spec.id == "tinta" || spec.id == "vinilo"
+    val palette = if (brandBackground || matte) null else rememberArtworkPalette(image)
     val base = when {
         brandBackground -> BrandElevation.FLOATING.surfaceColor
-        OndaraTheme.spec.ditherArtwork -> colors.surface
+        matte || spec.ditherArtwork -> colors.surface
         palette != null -> lerp(palette.muted, colors.background, 0.65f)
         else -> colors.surfaceHigh
     }
-    val onBase = if (brandBackground) OndaraTheme.targetColors.onBackground else remember(base) {
-        Color(ColorMath.onColor(base.toArgb()))
+    val panel = if (paper) colors.blockLight else base
+    val onPanel = when {
+        brandBackground -> OndaraTheme.targetColors.onBackground
+        paper -> colors.onBlock
+        matte -> colors.onBackground
+        else -> remember(base) { Color(ColorMath.onColor(base.toArgb())) }
+    }
+    val labelInk = when {
+        brandBackground -> OndaraTheme.targetColors.onMuted
+        spec.id == "neon" || spec.id == "dinamico" -> colors.accent
+        matte && !paper -> colors.onMuted
+        else -> onPanel
     }
     Surface(
         modifier.pressable(onClick = onClick).semantics(mergeDescendants = true) { },
-        shape = OndaraTheme.shapes.large, color = base, hairline = false, elevation = BrandElevation.FLOATING,
+        shape = OndaraTheme.shapes.large, color = panel, hairline = matte && OndaraTheme.materials.hairline, elevation = BrandElevation.FLOATING,
     ) {
         Column {
-            TopPickArtwork(playlist, image, base, brandBackground)
-            Column(Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.lg).padding(top = OndaraTheme.spacing.xs, bottom = OndaraTheme.spacing.lg)) {
+            TopPickArtwork(playlist, image, base, brandBackground, matte)
+            if (spec.id == "mono") {
+                Spacer(Modifier.fillMaxWidth().height(MonoTopPickRuleHeight).background(colors.accent))
+            }
+            val spacing = OndaraTheme.spacing
+            Column(Modifier.fillMaxWidth().padding(horizontal = spacing.lg).padding(top = if (matte) spacing.md else spacing.xs, bottom = spacing.lg)) {
                 Label(
                     app.ondara.core.model.distinctPickLabel(pick.label, item.titleText()),
-                    color = if (brandBackground) OndaraTheme.targetColors.onMuted else onBase,
+                    color = labelInk,
                 )
-                Spacer(Modifier.height(OndaraTheme.spacing.xxs))
-                Text(item.titleText(), style = OndaraTheme.type.title, color = onBase, maxLines = 2)
+                Spacer(Modifier.height(spacing.xxs))
+                FittedTitle(item.titleText(), style = OndaraTheme.type.title, color = onPanel)
             }
         }
     }
 }
 
 @Composable
-private fun TopPickArtwork(playlist: Playlist?, image: String?, base: Color, brand: Boolean) {
-    Box(Modifier.fillMaxWidth().aspectRatio(if (brand) BRAND_TOP_PICK_ASPECT_RATIO else 1f)) {
+private fun TopPickArtwork(playlist: Playlist?, image: String?, base: Color, brand: Boolean, matte: Boolean) {
+    val editorial = brand || matte
+    Box(Modifier.fillMaxWidth().aspectRatio(if (editorial) BRAND_TOP_PICK_ASPECT_RATIO else 1f)) {
         if (playlist != null) {
             PlaylistCover(
                 playlist, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720, showTitle = false,
-                mixSurface = base.takeIf { brand }, editorial = brand,
+                mixSurface = base.takeIf { editorial }, editorial = editorial,
             )
         } else {
             Artwork(image, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720)
         }
         val collage = playlist != null && MixIds.isVirtual(playlist.id)
-        if (!brand || !collage) {
+        if (!matte && (!brand || !collage)) {
             val fade = remember(base, brand) {
                 Brush.verticalGradient(listOf(if (brand) base.copy(alpha = 0f) else Color.Transparent, base))
             }

@@ -62,6 +62,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -83,6 +84,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -92,6 +94,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -180,6 +183,7 @@ fun ScreenScaffold(
     val density = LocalDensity.current
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val large = onBack == null
+    val cupertino = large && OndaraTheme.cupertinoChrome && OndaraTheme.spec.largeTitles
     var titleHeight by remember { mutableIntStateOf(1) }
     val collapseRange = titleHeight.toFloat().coerceAtLeast(1f)
     val scrimRange = with(density) { 20.dp.toPx() }
@@ -198,7 +202,10 @@ fun ScreenScaffold(
                 .fillMaxSize()
                 .then(if (haze != null) Modifier.hazeSource(haze) else Modifier)
                 .then(if (chrome != null) Modifier.nestedScroll(chrome.connection) else Modifier),
-            contentPadding = PaddingValues(top = status + TopBarHeight, bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
+            contentPadding = PaddingValues(
+                top = status + if (cupertino) OndaraTheme.spacing.sm else TopBarHeight,
+                bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl,
+            ),
         ) {
             item(key = "__title", contentType = "title") {
                 Column(
@@ -221,12 +228,19 @@ fun ScreenScaffold(
                             transformOrigin = TransformOrigin(0f, 1f)
                         },
                 ) {
-                    Text(
-                        if (type.uppercaseLabels) title.uppercase() else title,
-                        Modifier.semantics { heading() },
-                        style = if (large) type.largeTitle else type.display,
-                        maxLines = 2,
-                    )
+                    if (cupertino) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, Modifier.weight(1f).semantics { heading() }, style = type.largeTitle, maxLines = 2)
+                            actions()
+                        }
+                    } else {
+                        Text(
+                            if (type.uppercaseLabels) title.uppercase() else title,
+                            Modifier.semantics { heading() },
+                            style = if (large) type.largeTitle else type.display,
+                            maxLines = 2,
+                        )
+                    }
                     if (subtitle != null) {
                         Spacer(Modifier.height(OndaraTheme.spacing.xxs))
                         Text(subtitle, style = if (brandBackground && large) type.body else type.caption, color = colors.onMuted, maxLines = 2)
@@ -234,6 +248,13 @@ fun ScreenScaffold(
                 }
             }
             content()
+        }
+        if (cupertino) {
+            val compact by remember(listState) {
+                derivedStateOf { offset >= titleHeight * CupertinoCollapseStart }
+            }
+            if (compact) CupertinoCompactHeader(title, haze, status) { offset / collapseRange }
+            return@Box
         }
         Box(Modifier.fillMaxWidth().height(status + TopBarHeight)) {
             // Velo: vidrio con desenfoque progresivo (o tinte sólido en temas mate), visible en cuanto hay scroll.
@@ -281,6 +302,29 @@ fun ScreenScaffold(
                 if (onBack != null) OndaraIconButton(OndaraIcons.Back, "Atrás", onBack)
                 Spacer(Modifier.weight(1f))
                 actions()
+            }
+        }
+    }
+}
+
+private val CupertinoCompactHeight = 48.dp
+private const val CupertinoCollapseStart = 0.55f
+private const val CupertinoCollapseSpan = 0.25f
+
+@Composable
+private fun CupertinoCompactHeader(title: String, haze: HazeState?, status: Dp, collapse: () -> Float) {
+    CompositionLocalProvider(LocalHazeState provides haze) {
+        GlassSurface(
+            Modifier.fillMaxWidth().height(status + CupertinoCompactHeight)
+                .graphicsLayer { alpha = ((collapse() - CupertinoCollapseStart) / CupertinoCollapseSpan).coerceIn(0f, 1f) },
+            shape = RectangleShape, tint = OndaraTheme.colors.background, hairline = false,
+        ) {
+            Box(Modifier.fillMaxSize().padding(top = status), contentAlignment = Alignment.Center) {
+                Text(
+                    title, Modifier.padding(horizontal = OndaraTheme.spacing.touch).semantics { heading() },
+                    style = OndaraTheme.type.headline, maxLines = 1, textAlign = TextAlign.Center,
+                )
+                Hairline(Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -469,9 +513,16 @@ private fun GlassPillNav(
  * Búsqueda por pasos: O(k·l) en el peor caso para k pasos y l caracteres, solo al cambiar ancho o texto.
  */
 @Composable
-internal fun NavigationLabel(label: String, modifier: Modifier = Modifier, color: Color = OndaraTheme.colors.onMuted) {
+internal fun NavigationLabel(
+    label: String,
+    modifier: Modifier = Modifier,
+    color: Color = OndaraTheme.colors.onMuted,
+    compact: Boolean = false,
+) {
     val type = OndaraTheme.type
-    val style = type.label
+    val style = if (compact) {
+        type.label.copy(fontSize = CupertinoTabLabelSize, lineHeight = CupertinoTabLabelLine, fontWeight = FontWeight.Medium)
+    } else type.label
     BasicText(
         if (type.uppercaseLabels) label.uppercase() else label,
         modifier,
@@ -484,12 +535,26 @@ internal fun NavigationLabel(label: String, modifier: Modifier = Modifier, color
 }
 
 private val NavLabelMinSize = 7.sp
+private val CupertinoTabLabelSize = 10.sp
+private val CupertinoTabLabelLine = 12.sp
+private val CupertinoTabIconGray = Color(0xFF8E8E93)
+
+/** Alto visible de la barra compacta de pestañas, sin el área de navegación del sistema. */
+val CupertinoTabBarHeight = 50.dp
 
 @Composable
 private fun BottomBarNav(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier) {
     val colors = OndaraTheme.colors
-    GlassSurface(modifier.fillMaxWidth(), shape = RoundedCornerShape(0.dp)) {
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+    val cupertino = OndaraTheme.cupertinoChrome
+    GlassSurface(
+        modifier.fillMaxWidth(), shape = if (cupertino) RectangleShape else RoundedCornerShape(0.dp),
+        tint = if (cupertino) colors.background else colors.surface,
+        hairline = !cupertino && OndaraTheme.materials.hairline,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().height(if (cupertino) CupertinoTabBarHeight else 58.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             items.forEachIndexed { i, item ->
                 val tint = if (i == selected) colors.accent else colors.onMuted
                 Column(
@@ -499,15 +564,19 @@ private fun BottomBarNav(items: List<NavItem>, selected: Int, onSelect: (Int) ->
                         .semantics(mergeDescendants = true) {
                             this.selected = i == selected
                             contentDescription = item.label
-                        },
+                        }
+                        .then(if (cupertino) Modifier.fillMaxHeight() else Modifier),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(item.icon, null, tint = tint)
+                    val iconTint = if (cupertino && i != selected) CupertinoTabIconGray else tint
+                    Icon(item.icon, null, tint = iconTint)
                     Spacer(Modifier.height(3.dp))
-                    NavigationLabel(item.label, color = tint)
+                    NavigationLabel(item.label, color = tint, compact = cupertino)
                 }
             }
         }
+        if (cupertino) Hairline(Modifier.align(Alignment.TopCenter))
     }
 }
 

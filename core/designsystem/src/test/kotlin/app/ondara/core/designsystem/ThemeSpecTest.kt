@@ -98,6 +98,21 @@ class ThemeSpecTest {
     }
 
     @Test
+    fun `dynamic artwork tint keeps text and accent readable on elevated surfaces`() {
+        val foundation = themes.first { it.id == "dinamico" }.colors.dark
+        val samples = listOf("#000000", "#FFFFFF", "#D51637", "#E9DB29", "#181F99").map(ColorMath::parseHex)
+        for (dominant in samples) {
+            for (vibrant in samples) {
+                val palette = ColorMath.paletteFrom(dominant, vibrant, foundation = foundation)
+                assertEquals(emptyList<String>(), ColorMath.contrastIssues(palette))
+                val high = ColorMath.parseHex(palette.surfaceHigh)
+                assertTrue(ColorMath.contrast(ColorMath.parseHex(palette.onMuted), high) >= ColorMath.AA_TEXT)
+                assertTrue(ColorMath.contrast(ColorMath.parseHex(palette.accent), high) >= ColorMath.AA_TEXT)
+            }
+        }
+    }
+
+    @Test
     fun `contrast math matches WCAG reference values`() {
         assertEquals(21.0, ColorMath.contrast(ColorMath.parseHex("#000"), ColorMath.parseHex("#FFFFFF")), 0.001)
         assertEquals(4.54, ColorMath.contrast(ColorMath.parseHex("#767676"), ColorMath.parseHex("#FFFFFF")), 0.01)

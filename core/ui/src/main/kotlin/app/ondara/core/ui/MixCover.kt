@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,13 +29,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import app.ondara.core.designsystem.component.FittedTitle
 import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.Skeleton
-import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.grain
 import app.ondara.core.designsystem.component.twoToneDither
 import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.ThemeSpec
+import app.ondara.core.model.MixIds
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -53,6 +56,13 @@ private const val EDITORIAL_TOP_INSET = 0.08f
 private const val COVER_SHADOW_RADIUS_PX = 14f
 private const val COVER_SHADOW_OFFSET_Y_PX = 6f
 private const val COVER_SHADOW_COLOR = 0x2406222A
+
+/** Estos temas mantienen un fondo mate detrás de las carátulas y del texto editorial. */
+internal val ThemeSpec.matteArtworkCards: Boolean
+    get() = when (id) {
+        "mono", "vinilo", "neon", "dinamico", "tinta" -> true
+        else -> false
+    }
 
 private data class CoverKey(
     val id: String,
@@ -88,13 +98,15 @@ fun MixCover(
     editorial: Boolean = false,
 ) {
     val colors = OndaraTheme.colors
-    val ink = OndaraTheme.spec.ditherArtwork
+    val spec = OndaraTheme.spec
+    val ink = spec.ditherArtwork
     val context = LocalContext.current.applicationContext
     val dispatcher = LocalMixCoverDispatcher.current
-    val palette = if (surface == null) rememberArtworkPalette(artworkUrls.firstOrNull()) else null
-    val base = surface ?: if (ink) colors.surface else lerp(palette?.muted ?: colors.surface, colors.background, 0.85f)
+    val tinted = surface == null && !spec.matteArtworkCards
+    val palette = if (tinted) rememberArtworkPalette(artworkUrls.firstOrNull()) else null
+    val base = surface ?: if (ink || !tinted) colors.surface else lerp(palette?.muted ?: colors.surface, colors.background, 0.85f)
     val key = CoverKey(
-        id, artworkUrls.take(4), base.toArgb().takeIf { surface == null }, ink, OndaraTheme.spec.id,
+        id, artworkUrls.take(4), base.toArgb().takeIf { tinted }, ink, spec.id,
         editorial = editorial,
         shaded = surface != null && OndaraTheme.brandBackground && !OndaraTheme.targetColors.isDark && !OndaraTheme.lite,
     )
@@ -112,16 +124,16 @@ fun MixCover(
             }
         }
     }
-    Box(modifier.clip(shape).background(surface ?: colors.surface)) {
+    Box(modifier.clip(shape).background(if (spec.matteArtworkCards) base else surface ?: colors.surface)) {
         val ready = bitmap
         if (ready == null) Skeleton(Modifier.fillMaxSize(), shape)
         else {
-            if (surface == null && OndaraTheme.blurEffects && !ink) {
+            if (tinted && OndaraTheme.blurEffects && !ink) {
                 Artwork(key.urls.firstOrNull(), Modifier.fillMaxSize().blur(OndaraTheme.spacing.xxl))
                 Box(Modifier.fillMaxSize().background(base.copy(alpha = 0.85f)))
             }
-            val treatment = if (surface == null) {
-                Modifier.grain(OndaraTheme.spec.grain).drawWithContent {
+            val treatment = if (tinted) {
+                Modifier.grain(spec.grain).drawWithContent {
                     drawContent()
                     drawRect(Brush.radialGradient(listOf(Color.Transparent, base.copy(alpha = 0.4f)), radius = size.maxDimension))
                 }
@@ -133,13 +145,39 @@ fun MixCover(
                 ),
             )
         }
-        if (showTitle) {
-            Column(Modifier.align(Alignment.BottomStart).background(base).padding(OndaraTheme.spacing.sm)) {
-                Label("Mix · Ondara", color = Color(ColorMath.onColor(base.toArgb())))
-                Text(title, style = OndaraTheme.type.display, color = Color(ColorMath.onColor(base.toArgb())), maxLines = 2)
-            }
-        }
+        if (showTitle) MixCoverTitle(id, title, base, Modifier.align(Alignment.BottomStart))
     }
+}
+
+@Composable
+private fun MixCoverTitle(id: String, title: String, base: Color, modifier: Modifier) {
+    val spec = OndaraTheme.spec
+    val colors = OndaraTheme.colors
+    val type = OndaraTheme.type
+    val paper = spec.id == "vinilo" || spec.id == "tinta"
+    val panel = if (paper) colors.blockLight else base
+    val ink = when {
+        paper -> colors.onBlock
+        spec.matteArtworkCards -> colors.onBackground
+        else -> Color(ColorMath.onColor(base.toArgb()))
+    }
+    val labelInk = when (spec.id) {
+        "neon", "dinamico" -> colors.accent
+        "mono" -> colors.onMuted
+        else -> ink
+    }
+    val station = id.startsWith(MixIds.STATION_PREFIX)
+    val label = if (station) "Radio · Ondara" else "Mix · Ondara"
+    val width = if (spec.matteArtworkCards) Modifier.fillMaxWidth() else Modifier
+    Column(modifier.then(width).background(panel).padding(OndaraTheme.spacing.sm)) {
+        Label(label, color = labelInk)
+        FittedTitle(title, style = type.display, color = ink, shortTitle = shortMixTitle(id, title))
+    }
+}
+
+internal fun shortMixTitle(id: String, title: String): String {
+    val prefix = if (id.startsWith(MixIds.STATION_PREFIX)) "Radio de " else "Mix "
+    return title.removePrefix(prefix).ifBlank { title }
 }
 
 /** Rasteriza hasta cuatro discos en O(p). El fondo opcional se reduce a 8 px para evitar RenderEffect. */
