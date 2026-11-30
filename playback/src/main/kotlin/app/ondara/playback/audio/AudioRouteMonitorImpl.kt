@@ -20,6 +20,8 @@ import androidx.core.content.ContextCompat
 import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.domain.audio.engine.AudioEngineSettings
+import app.ondara.core.domain.audio.engine.RouteDecision
+import app.ondara.core.domain.audio.engine.SignalPathReport
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.AudioRouteKind
 import app.ondara.core.model.BitPerfectState
@@ -76,6 +78,8 @@ class AudioRouteMonitorImpl @Inject constructor(
     private val dacAccess = UsbDacAccess(context, scope)
     override val usbAccess = dacAccess.state
     override val usbDirect = MutableStateFlow(UsbDirectState())
+    override val routeDecision = MutableStateFlow<RouteDecision?>(null)
+    override val signalPath = MutableStateFlow<SignalPathReport?>(null)
     private val directSession = AtomicReference<UsbDirectSession?>()
 
     /** Volumen por hardware del DAC (curva, arranque seguro, coalescencia). Lo usa también `DacVolumePlayer`. */
@@ -100,6 +104,12 @@ class AudioRouteMonitorImpl @Inject constructor(
         if (session != null && session !== previous) dacVolume.attach(session)
         if (session == null && previous != null) dacVolume.detach(previous)
         usbDirect.value = state.withVolume(dacVolume.state.value.takeIf { session != null })
+    }
+
+    /** Lo llama la ruta activa (sink USB o salida interna) al decidir cada pista; `null, null` al soltarla. */
+    internal fun publishRoute(decision: RouteDecision?, path: SignalPathReport?) {
+        routeDecision.value = decision
+        signalPath.value = path
     }
 
     private fun UsbDirectState.withVolume(volume: DacVolumeState?): UsbDirectState {

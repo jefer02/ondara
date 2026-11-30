@@ -80,6 +80,14 @@ interface AudioRouteMonitor {
 
     val usbDirect: StateFlow<UsbDirectState>
 
+    /**
+     * v7: decisión del motor para la pista actual en la salida activa (`OutputPolicy.decide`) y la ruta de la señal
+     * que muestra Ajustes > Motor de audio. Las publica la reproducción (sink USB o salida interna); `null` si
+     * aún no hay pista.
+     */
+    val routeDecision: StateFlow<app.ondara.core.domain.audio.engine.RouteDecision?>
+    val signalPath: StateFlow<app.ondara.core.domain.audio.engine.SignalPathReport?>
+
     /** Volumen normalizado al rango que declara la Feature Unit. */
     fun setUsbDirectVolume(volume: Float)
 
