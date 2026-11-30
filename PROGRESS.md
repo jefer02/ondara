@@ -39,7 +39,7 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | 0 | auditoría + interfaces | Claude | hecha (f8324ad) |
 | 1 | driver-nucleo | Codex (6 commits) + Claude | hecha (cd89595, 080d984) — Codex llegó al límite de uso; la terminó Claude Code |
 | 1 | dsp-limpio | Codex | en curso |
-| 2 | driver-bitperfect | — | pendiente |
+| 2 | driver-bitperfect | Claude (verificación) + Codex (resto, desde las 14:21) | verificación hecha (08c179c, 93001ac); resto pendiente |
 | 2 | driver-volumen-hw | Claude (Codex sin cupo hasta las 14:21) | hecha (9114736) |
 | 3 | salidas-internas | — | pendiente |
 | 3 | ajustes-motor | — | pendiente |
@@ -65,5 +65,21 @@ Feature Unit en dB, `DacVolumeController` (arranque seguro, coalescencia, offset
 por DAC), `DacVolumePlayer` (sesión remota → `VolumeProviderCompat` absoluto, comprobado en el bytecode de Media3
 1.11.1), 8 tests nuevos.
 
+## driver-bitperfect: verificación (Claude, Codex sin cupo)
+- Hilo USB: puntos de control exactos por fotograma (`hash_checkpoint.h`, seqlock de un escritor, sin locks ni
+  asignaciones); `publishIfReached` para el punto final pedido con el anillo vacío; posición con release/acquire
+  para que "N ya sonó y el hash no llegó a N" signifique de verdad un hueco (URB con error).
+- `BitPerfectVerifier`: hash de lo decodificado frente al del bus cada ~5 s y al final; MISMATCH definitivo.
+  Hash activo por defecto; sin él no se informa verificación.
+- `FlacMd5Check`: MD5 de STREAMINFO frente al PCM decodificado, solo con la pista entera desde el principio.
+- Tests: ctest 2/2 (nuevo caso), 6 del verificador, 4 de MD5 (vector de hashlib), 2 de extremo a extremo con un
+  endpoint USB simulado (`HashingIsoStream`): VERIFIED y, con un bit cambiado, MISMATCH.
+
 ## Siguiente paso exacto
-Revisar los resultados de la ola 1 (driver-nucleo, dsp-limpio), integrarlos en la rama, compilar y pasar tests.
+1. Al llegar la notificación de `dsp-limpio` (worktree `t3-02a2d9aa…`, 5 commits + README sin commit): revisar
+   línea por línea (limitador, dither, SRC), compilar, integrar. Si falló por el límite: reanudar una vez; si no,
+   terminarla Claude en su worktree.
+2. Desde las 14:21: volver a probar Codex con el resto de `driver-bitperfect` (brief actualizado: OutputPolicy,
+   SRC con `:core:dsp`, sesión entre pistas y cambio de frecuencia sin cerrar el DAC, recorte gapless, DSD/DoP,
+   mezclador bit-perfect de Android 14) y `salidas-internas`.
+3. Escribir el brief de `ajustes-motor`.
