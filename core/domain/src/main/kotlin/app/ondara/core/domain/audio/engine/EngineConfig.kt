@@ -112,3 +112,49 @@ object VolumeDb {
 
     fun gainToDb(gain: Double): Double = 20.0 * Math.log10(gain)
 }
+
+/**
+ * Identificador estable de una salida para guardar su configuración: `usb:VVVV:PPPP[:serie]`, `speaker`, `wired`,
+ * `bt:<dirección o nombre>`.
+ */
+data class OutputKey(val kind: OutputKind, val id: String = "") {
+    val value: String
+        get() = when (kind) {
+            OutputKind.SPEAKER -> "speaker"
+            OutputKind.WIRED -> "wired"
+            OutputKind.USB_DAC -> "usb:$id"
+            OutputKind.BLUETOOTH -> "bt:$id"
+        }
+
+    companion object {
+        fun usb(vendorId: Int, productId: Int, serial: String? = null): OutputKey {
+            val base = "%04x:%04x".format(vendorId, productId)
+            return OutputKey(OutputKind.USB_DAC, serial?.takeIf { it.isNotBlank() }?.let { "$base:$it" } ?: base)
+        }
+
+        fun parse(value: String): OutputKey? = when {
+            value == "speaker" -> OutputKey(OutputKind.SPEAKER)
+            value == "wired" -> OutputKey(OutputKind.WIRED)
+            value.startsWith("usb:") -> OutputKey(OutputKind.USB_DAC, value.removePrefix("usb:"))
+            value.startsWith("bt:") -> OutputKey(OutputKind.BLUETOOTH, value.removePrefix("bt:"))
+            else -> null
+        }
+    }
+}
+
+/**
+ * Configuración persistente del motor por salida y volumen recordado por DAC. Implementación en `:core:data`
+ * (`files/audio_engine.json`). Las salidas sin entrada usan [OutputConfig.defaultFor].
+ */
+interface AudioEngineSettings {
+    val configs: kotlinx.coroutines.flow.StateFlow<Map<OutputKey, OutputConfig>>
+
+    /** Último volumen por hardware (dB) de cada DAC. */
+    val dacVolumes: kotlinx.coroutines.flow.StateFlow<Map<OutputKey, Double>>
+
+    fun configFor(key: OutputKey): OutputConfig = configs.value[key] ?: OutputConfig.defaultFor(key.kind)
+
+    fun update(key: OutputKey, transform: (OutputConfig) -> OutputConfig)
+
+    fun rememberDacVolume(key: OutputKey, db: Double)
+}
