@@ -56,7 +56,7 @@ internal class UsbDirectAudioSink(
         sourceBits = decodedSourceBits
         val pcm = encoding ?: return fail("Codificación PCM no admitida por el controlador propio")
         val bits = bitsRequired(pcm, decodedSourceBits)
-        validate(config, pcm, decodedSourceBits, bits)?.let { return fail(it) }
+        validate(config, pcm, decodedSourceBits)?.let { return fail(it) }
         publish(null, UsbDirectState(claimed = true))
         val result = usbCall { open(config.format, bits) } ?: UsbDirectOpenResult.Failure.START
         val opened = when (result) {
@@ -69,10 +69,9 @@ internal class UsbDirectAudioSink(
         return true
     }
 
-    private fun validate(config: AudioSink.AudioSinkConfig, pcm: UsbPcm, decodedBits: Int?, requiredBits: Int): String? = when {
+    private fun validate(config: AudioSink.AudioSinkConfig, pcm: UsbPcm, decodedBits: Int?): String? = when {
         pcm != UsbPcm.FLOAT && decodedBits != null && decodedBits > pcm.bits -> "El decodificador redujo la resolución PCM de la pista"
         !canUse(config) -> "La pista requiere recorte gapless o reordenar los canales"
-        !supports(config.format, requiredBits) -> UsbDirectOpenResult.Failure.UNSUPPORTED.message
         else -> null
     }
 

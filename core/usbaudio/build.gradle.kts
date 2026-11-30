@@ -1,3 +1,8 @@
-plugins { id("ondara.jvm.library") }
+plugins {
+    id("ondara.jvm.library")
+    alias(libs.plugins.kotlin.serialization)
+}
 
-dependencies { }
+dependencies {
+    implementation(libs.kotlinx.serialization.json)
+}

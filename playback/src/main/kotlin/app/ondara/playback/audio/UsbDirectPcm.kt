@@ -46,7 +46,7 @@ internal fun UsbAudioDevice.directAlts(rate: Int, channels: Int, bits: Int): Lis
         when (it.version) {
             UacVersion.UAC1 -> rate in it.sampleRates || it.sampleRateRangeHz?.contains(rate) == true
             UacVersion.UAC2 -> it.control?.terminalClockId?.let { id -> id > 0 } == true
-            UacVersion.UNKNOWN -> false
+            UacVersion.UAC3, UacVersion.UNKNOWN -> false
         }
     }
     .sortedWith(compareBy({ it.subslotBytes }, { it.bitResolution }))

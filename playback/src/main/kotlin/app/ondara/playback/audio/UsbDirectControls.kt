@@ -1,5 +1,6 @@
 package app.ondara.playback.audio
 
+import app.ondara.core.usbaudio.ControlAccess
 import app.ondara.core.usbaudio.StreamingAlt
 import app.ondara.core.usbaudio.UacPlaybackControl
 import app.ondara.core.usbaudio.UacVersion
@@ -32,43 +33,57 @@ internal fun interface UsbControlTransfer {
     fun transfer(request: UacRequest, data: ByteArray): Int
 }
 
-internal fun UsbControlTransfer.setRate(alt: StreamingAlt, rate: Int): Boolean = when (alt.version) {
+internal data class RateResult(val verified: Boolean)
+
+/** Configura y verifica el reloj. Un resultado nulo rechaza el formato. */
+internal fun UsbControlTransfer.setRate(alt: StreamingAlt, rate: Int): RateResult? = when (alt.version) {
     UacVersion.UAC1 -> setEndpointRate(alt, rate)
-    UacVersion.UAC2 -> alt.control?.let { setClockRate(it, rate) } == true
-    UacVersion.UNKNOWN -> false
+    UacVersion.UAC2 -> alt.control?.takeIf { setClockRate(it, rate) }?.let { RateResult(true) }
+    UacVersion.UAC3, UacVersion.UNKNOWN -> null
 }
 
-private fun UsbControlTransfer.setEndpointRate(alt: StreamingAlt, rate: Int): Boolean {
+private fun UsbControlTransfer.setEndpointRate(alt: StreamingAlt, rate: Int): RateResult? {
     if (!alt.samplingFrequencyControl) {
-        return alt.sampleRates.singleOrNull() == rate || alt.sampleRateRangeHz == rate..rate
+        return RateResult(false).takeIf { alt.sampleRates.singleOrNull() == rate || alt.sampleRateRangeHz == rate..rate }
     }
     val command = UacRequest(CLASS_ENDPOINT, SET_CUR, FREQUENCY shl Byte.SIZE_BITS, alt.endpoint.address)
-    return write(command, UAC1_RATE_BYTES, rate)
+    if (!write(command, UAC1_RATE_BYTES, rate)) return null
+    val value = read(command, UAC1_RATE_BYTES, GET_CUR_UAC1) ?: return RateResult(false)
+    return RateResult(true).takeIf { value == rate }
 }
 
+/** Busca desde el selector activo, prueba primero su pin actual y verifica cada cambio.
+ * Cada entidad se visita una vez. O(e + p) en entidades y pines, más las consultas RANGE.
+ */
 private fun UsbControlTransfer.setClockRate(control: UacPlaybackControl, rate: Int): Boolean {
-    val clock = resolveClock(control) ?: return false
-    val flags = control.clockSources.getValue(clock)
-    if (flags and READABLE == 0) return false
-    val command = entity(control, clock, FREQUENCY)
-    if (read(command, Int.SIZE_BYTES) == rate) return true
-    if (flags and READ_WRITE != READ_WRITE) return false
-    val ranges = ranges(command, Int.SIZE_BYTES)
-    return (ranges == null || ranges.any { it.accepts(rate) }) &&
-        write(command, Int.SIZE_BYTES, rate) && read(command, Int.SIZE_BYTES) == rate
-}
-
-/** Sigue los selectores activos sin cambiarlos. O(e) en el número de entidades de reloj. */
-private fun UsbControlTransfer.resolveClock(control: UacPlaybackControl): Int? {
-    var id = control.terminalClockId
     val seen = mutableSetOf<Int>()
-    while (seen.add(id)) {
-        if (id in control.clockSources) return id
-        val sources = control.clockSelectors[id] ?: break
-        val selected = read(entity(control, id, CLOCK_SELECTOR), Byte.SIZE_BYTES) ?: break
-        id = sources.getOrNull(selected - 1) ?: break
+    fun configure(id: Int, alternative: Boolean): Boolean {
+        if (!seen.add(id)) return false
+        val flags = control.clockSources[id]
+        if (flags != null) {
+            if (flags and READABLE == 0) return false
+            val command = entity(control, id, FREQUENCY)
+            val current = read(command, Int.SIZE_BYTES)
+            if (current == rate && !alternative) return true
+            val supported = ranges(command, Int.SIZE_BYTES)
+            if (supported?.any { it.accepts(rate) } == false || (alternative && supported == null)) return false
+            if (current == rate) return true
+            return flags and READ_WRITE == READ_WRITE && write(command, Int.SIZE_BYTES, rate) && read(command, Int.SIZE_BYTES) == rate
+        }
+        val sources = control.clockSelectors[id] ?: return false
+        val selector = entity(control, id, CLOCK_SELECTOR)
+        val active = read(selector, 1) ?: return false
+        val source = sources.getOrNull(active - 1) ?: return false
+        if (configure(source, alternative)) return true
+        for ((index, candidate) in sources.withIndex()) {
+            val pin = index + 1
+            if (pin != active && configure(candidate, true) &&
+                write(selector, 1, pin) && read(selector, 1) == pin
+            ) return true
+        }
+        return false
     }
-    return null
+    return configure(control.terminalClockId, false)
 }
 
 internal class UsbFeatureControls private constructor(
@@ -94,8 +109,8 @@ internal class UsbFeatureControls private constructor(
             val uac2 = alt.version == UacVersion.UAC2
             fun requests(selector: Int): List<UacRequest> {
                 val channels = feature.channelControls.indices.filter { channel ->
-                    val flags = feature.channelControls[channel]
-                    if (uac2) flags shr ((selector - 1) * 2) and READ_WRITE == READ_WRITE else flags and (1 shl (selector - 1)) != 0
+                    val access = if (selector == VOLUME) feature.volume(channel) else feature.mute(channel)
+                    access == ControlAccess.READ_WRITE
                 }
                 val selected = when {
                     0 in channels -> listOf(0)

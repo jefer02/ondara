@@ -74,10 +74,11 @@ class UsbDirectTest {
         assertEquals(IsoStreamConfig(7, 1, 192, false, 1, 48_000, 4), alt.streamConfig(7, 48_000, false))
         val requests = recordingTransfer { request, data ->
             if (request.type == 0x22) assertArrayEquals(bytes(0x80, 0xBB, 0), data)
+            if (request.type == 0xA2) bytes(0x80, 0xbb, 0).copyInto(data)
             data.size
         }
-        assertTrue(requests.setRate(alt, 48_000))
-        assertEquals(listOf(UacRequest(0x22, 1, 0x0100, 1)), requests.calls)
+        assertEquals(RateResult(true), requests.setRate(alt, 48_000))
+        assertEquals(listOf(UacRequest(0x22, 1, 0x0100, 1), UacRequest(0xA2, 0x81, 0x0100, 1)), requests.calls)
     }
 
     @Test
@@ -111,15 +112,15 @@ class UsbDirectTest {
                 else -> -1
             }
         }
-        assertTrue(requests.setRate(alt, 96_000))
+        assertEquals(RateResult(true), requests.setRate(alt, 96_000))
         val get = UacRequest(0xA1, 1, 0x0100, 0x2902)
         assertEquals(listOf(get, get.copy(request = 2), get.copy(type = 0x21), get), requests.calls)
         requests.calls.clear()
-        assertFalse(requests.setRate(alt, 44_100))
+        assertNull(requests.setRate(alt, 44_100))
         assertEquals(listOf(get, get.copy(request = 2)), requests.calls)
         requests.calls.clear()
         locked = true
-        assertFalse(requests.setRate(alt, 48_000))
+        assertNull(requests.setRate(alt, 48_000))
         assertEquals(listOf(get, get.copy(request = 2), get.copy(type = 0x21), get), requests.calls)
     }
 
