@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import app.ondara.core.designsystem.component.OndaraSheet
+import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.AudioOutputRoute
@@ -26,8 +29,12 @@ import java.util.Locale
  * **salida**, para que nunca parezca que la insignia garantiza una ruta bit a bit.
  */
 @Composable
-internal fun AudioInfoSheet(song: Song, info: AudioQualityInfo?, onDismiss: () -> Unit) {
+internal fun AudioInfoSheet(song: Song, info: AudioQualityInfo?, onSignalPath: (() -> Unit)?, onDismiss: () -> Unit) {
     OndaraSheet(onDismiss, title = "Información de audio") {
+        if (onSignalPath != null) {
+            SettingRow("Ruta de la señal", modifier = Modifier.semantics { contentDescription = "Ruta de la señal" },
+                onClick = onSignalPath)
+        }
         val rows = audioInfoRows(song, info)
         rows.forEach { (label, value) -> InfoRow(label, value) }
         Spacer(Modifier.height(OndaraTheme.spacing.md))
