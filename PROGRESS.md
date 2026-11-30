@@ -45,5 +45,12 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | 3 | ajustes-motor | — | pendiente |
 | 4 | verificacion-audio | — | pendiente |
 
+## Hecho por Claude mientras corre la ola 1
+- 5f5ba3c: `OutputPolicy` (bit-perfect/directo/procesado/sistema, SRC al múltiplo entero, DSD), `planGain`
+  (preamp y ReplayGain por hardware sin romper el bit-perfect en silencio), `VolumeCurve`, cuantización 1/256 dB,
+  arranque seguro y `SignalPathBuilder`. 18 tests JVM en verde.
+- 58945ee: `AudioEngineSettings` + `AudioEngineSettingsStore` (`files/audio_engine.json`), configuración por salida.
+- Briefs listos: `v7-driver-volumen-hw`, `v7-driver-bitperfect`, `v7-salidas-internas`.
+
 ## Siguiente paso exacto
 Revisar los resultados de la ola 1 (driver-nucleo, dsp-limpio), integrarlos en la rama, compilar y pasar tests.
