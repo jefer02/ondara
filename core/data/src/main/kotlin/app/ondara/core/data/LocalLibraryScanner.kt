@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 internal data class AudioEntry(
     val uri: String, val folder: String, val name: String, val mime: String?, val size: Long,
     val modified: Long, val generation: Long?, val cover: String? = null, val lrc: String? = null,
-    val equivalentMediaId: String? = null,
+    val equivalentMediaId: String? = null, val durationMs: Long? = null,
 ) {
     val id get() = Song.LOCAL_PREFIX + uri
 }
@@ -42,7 +42,7 @@ internal data class AudioEntry(
 internal interface LocalMediaSource {
     fun ids(): Set<String>
     fun changed(since: Long?): List<AudioEntry>
-    fun metadata(entry: AudioEntry): LocalTrack
+    fun metadata(entry: AudioEntry): LocalTrack?
 }
 
 /** O(N) ids para detectar bajas y O(Δ) aperturas de audio. Solo avanza el cursor tras escribir todos los lotes. */
@@ -51,14 +51,25 @@ internal suspend fun scanDelta(
     save: suspend (List<LocalTrack>) -> Unit, remove: suspend (List<String>) -> Unit,
 ) {
     val current = source.ids()
-    source.changed(since).chunked(64).forEach { batch -> save(batch.map(source::metadata)) }
+    source.changed(since).chunked(64).forEach { batch ->
+        val rejected = mutableListOf<String>()
+        val tracks = batch.mapNotNull { entry ->
+            source.metadata(entry) ?: run {
+                rejected += entry.id
+                null
+            }
+        }
+        if (tracks.isNotEmpty()) save(tracks)
+        if (rejected.isNotEmpty()) remove(rejected)
+    }
     previous.filterNot(current::contains).chunked(500).forEach { remove(it) }
 }
 
-/** O(N) en memoria y tiempo. La URI SAF conserva el acceso a los archivos hermanos. */
-internal fun LocalTrackDao.libraryTracks() = observe().map { rows ->
-    val duplicates = rows.mapNotNullTo(mutableSetOf(), LocalTrack::equivalentMediaId)
-    rows.filterNot { it.id in duplicates }.distinctBy { it.equivalentMediaId ?: it.id }
+/** O(N) sobre las rutas y nombres del índice. Prioriza la URI SAF de las pistas que siguen siendo visibles. */
+internal fun LocalTrackDao.playableTracks() = observe().map { rows ->
+    val playable = rows.filter(LocalTrack::isPlayable)
+    val duplicates = playable.mapNotNullTo(mutableSetOf(), LocalTrack::equivalentMediaId)
+    playable.filterNot { it.id in duplicates }.distinctBy { it.equivalentMediaId ?: it.id }
 }
 
 internal fun LocalTrack.song() = Song(
@@ -129,12 +140,14 @@ class LocalLibraryScanner @Inject constructor(
 
     private suspend fun scanVolume(volume: String) {
         val modern = Build.VERSION.SDK_INT >= 30
-        val version = if (Build.VERSION.SDK_INT >= 30) MediaStore.getVersion(context, volume) else MediaStore.getVersion(context)
+        val mediaVersion = if (Build.VERSION.SDK_INT >= 30) MediaStore.getVersion(context, volume) else MediaStore.getVersion(context)
+        // Revisa una vez los nombres reales y las categorías que el índice anterior no guardaba.
+        val version = "$LOCAL_FILTER_VERSION:${mediaVersion.orEmpty()}"
         val mark = if (Build.VERSION.SDK_INT >= 30) MediaStore.getGeneration(context, volume) else System.currentTimeMillis() / 1000
         val old = dao.checkpoint(volume)?.takeIf { it.version == version && it.watermark <= mark }
         val source = MediaStoreSource(context, volume, modern)
         scanDelta(source, dao.ids(volume), old?.watermark, dao::put, dao::remove)
-        dao.checkpoint(LocalScanState(volume, version.orEmpty(), mark))
+        dao.checkpoint(LocalScanState(volume, version, mark))
     }
 }
 
@@ -144,6 +157,9 @@ internal fun hasAudioPermission(context: Context): Boolean {
     return context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
+private const val LOCAL_FILTER_VERSION = 1
+private const val MIN_TRACK_DURATION_MS = 60_000L
+
 /**
  * Contenedores que Media3 no sabe abrir (APE, WavPack, DSF/DFF, TTA, Musepack, WMA). Siguen indexados para cuando
  * haya extractor, pero no se listan: en la cola fallaban al cargar y la canción saltaba sola. O(1).
@@ -151,11 +167,40 @@ internal fun hasAudioPermission(context: Context): Boolean {
 private val unplayableCodecs = setOf("APE", "WavPack", "DSD")
 private val unplayableExtensions = setOf("ape", "wv", "dsf", "dff", "tta", "mpc", "wma")
 
-internal fun LocalTrack.isPlayable(): Boolean {
-    if (codec in unplayableCodecs) return false
-    val name = Uri.decode(uri).substringAfterLast('/').substringAfterLast(':')
-    return name.substringAfterLast('.', "").lowercase() !in unplayableExtensions
+private val excludedAudioFolders = setOf(
+    "whatsapp", "telegram", "recordings", "call", "call recordings", "voice recorder", "voice recordings",
+    "voice note", "voice notes", "sound recorder", "grabaciones", "grabadora", "grabadora de voz",
+    "notifications", "ringtones", "alarms",
+)
+private val voiceNoteName = Regex(
+    """^(?:(?:aud|ptt)-[0-9]{8}-wa[0-9]{4,}(?=$|[ ._-])|recording_|(?:voice[ _-]?notes?|grabaci[oó]n)(?=$|[ ._(0-9-]))""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** O(longitud de la ruta y el nombre). Una carpeta elegida solo omite la exclusión por ruta. */
+internal fun matchesLocalMusicFilter(
+    folder: String,
+    name: String,
+    durationMs: Long?,
+    userSelectedFolder: Boolean = false,
+): Boolean {
+    if (durationMs != null && durationMs in 1L until MIN_TRACK_DURATION_MS) return false
+    if (isVoiceNoteName(name)) return false
+    return userSelectedFolder || folder.splitToSequence('/', '\\').none(::isExcludedAudioFolder)
 }
 
-/** Pistas que se pueden reproducir, para la UI, la búsqueda y las páginas de álbum/artista. */
-internal fun LocalTrackDao.playableTracks() = libraryTracks().map { rows -> rows.filter { it.isPlayable() } }
+private fun isExcludedAudioFolder(segment: String): Boolean {
+    val name = segment.trim().lowercase().replace('_', ' ').replace('-', ' ')
+    return name in excludedAudioFolders || name.startsWith("whatsapp ") || name.startsWith("telegram ") ||
+        name.startsWith("com.whatsapp") || name.startsWith("org.telegram.messenger")
+}
+
+private fun isVoiceNoteName(name: String) = voiceNoteName.containsMatchIn(name.trimStart())
+
+internal fun LocalTrack.isPlayable(): Boolean {
+    if (codec in unplayableCodecs) return false
+    val selected = origin.startsWith("content://")
+    if (!matchesLocalMusicFilter(folder, title, durationMs, selected)) return false
+    val name = Uri.decode(uri).substringAfterLast('/').substringAfterLast(':')
+    return name.substringAfterLast('.', "").lowercase() !in unplayableExtensions && !isVoiceNoteName(name)
+}

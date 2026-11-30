@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -21,19 +22,19 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.EmptyState
-import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.OndaraChip
 import app.ondara.core.designsystem.component.ScreenScaffold
 import app.ondara.core.designsystem.component.SectionTitle
+import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.DeviceLibrary
 import app.ondara.core.domain.DeviceTrack
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.model.Song
 import app.ondara.core.ui.MviViewModel
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.SongMenuSheet
-import app.ondara.core.model.Song
 import app.ondara.core.ui.SongRow
 import app.ondara.core.ui.SongRowSkeleton
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -103,18 +104,23 @@ internal fun DeviceScreen(onNavigate: (Nav) -> Unit, modifier: Modifier, vm: Dev
             }
         }
     }
-    ScreenScaffold("En este dispositivo", modifier = modifier, onBack = { onNavigate(Nav.Back) }) {
+    val summary = remember(state.tracks) { deviceSummary(state.tracks) }
+    ScreenScaffold(
+        "En este dispositivo",
+        modifier = modifier,
+        onBack = { onNavigate(Nav.Back) },
+        subtitle = summary.takeUnless { state.loading && state.tracks.isEmpty() },
+    ) {
+        item(key = "add-folder") {
+            SettingRow("Añadir carpeta", icon = OndaraIcons.Add, onClick = { tree.launch(null) })
+        }
+        item(key = "device-filters") {
+            DeviceFilters(state.tab) { vm.onEvent(DeviceEvent.Tab(it)) }
+        }
         if (!granted) item {
             EmptyState(OndaraIcons.Note, "Acceso a tu música",
                 message = "Permite leer los archivos de audio para verlos aquí. También puedes elegir una carpeta.",
                 action = "Permitir acceso", onAction = { access.launch(permission) })
-        }
-        item { OndaraButton("Añadir carpeta", { tree.launch(null) }, icon = OndaraIcons.Add) }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen),
-                horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm)) {
-                items(DeviceTab.entries) { tab -> OndaraChip(tab.label, state.tab == tab, { vm.onEvent(DeviceEvent.Tab(tab)) }) }
-            }
         }
         state.error?.let { message -> item { EmptyState(OndaraIcons.Library, message, action = "Reintentar",
             onAction = { vm.onEvent(DeviceEvent.Refresh) }) } }
@@ -128,4 +134,25 @@ internal fun DeviceScreen(onNavigate: (Nav) -> Unit, modifier: Modifier, vm: Dev
         }
     }
     menu?.let { SongMenuSheet(it, { menu = null }, { id -> onNavigate(Nav.Artist(id)) }, { id -> onNavigate(Nav.Album(id)) }) }
+}
+
+private fun deviceSummary(tracks: List<DeviceTrack>): String {
+    val folders = tracks.mapNotNullTo(mutableSetOf()) { it.folder.takeIf(String::isNotBlank) }.size
+    val songsText = if (tracks.size == 1) "1 canción" else "${tracks.size} canciones"
+    val foldersText = if (folders == 1) "1 carpeta" else "$folders carpetas"
+    return "$songsText · $foldersText"
+}
+
+@Composable
+private fun DeviceFilters(selected: DeviceTab, onSelect: (DeviceTab) -> Unit) {
+    val spacing = OndaraTheme.spacing
+    LazyRow(
+        modifier = Modifier.padding(top = spacing.sm, bottom = spacing.lg),
+        contentPadding = PaddingValues(horizontal = spacing.screen),
+        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+    ) {
+        items(DeviceTab.entries, key = { it.name }) { tab ->
+            OndaraChip(tab.label, selected = selected == tab, onClick = { onSelect(tab) })
+        }
+    }
 }

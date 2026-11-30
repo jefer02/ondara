@@ -43,8 +43,9 @@ class LocalAudioTest {
             override fun changed(since: Long?) = files.filterValues { since == null || it > since }.map { (name, gen) ->
                 AudioEntry(name, "", name, null, 0, 0, gen)
             }
-            override fun metadata(entry: AudioEntry): LocalTrack {
+            override fun metadata(entry: AudioEntry): LocalTrack? {
                 reads += entry.uri
+                if (entry.uri == "B" && entry.generation == 2L) return null
                 return mockk { every { id } returns entry.id }
             }
         }
@@ -54,10 +55,11 @@ class LocalAudioTest {
         assertEquals(listOf("A", "B", "C"), reads)
         reads.clear()
         files.remove("A")
+        files["B"] = 2
         files["C"] = 2
         files["D"] = 2
         scan(1)
-        assertEquals(listOf("C", "D"), reads)
-        assertEquals(source.ids(), stored.keys)
+        assertEquals(listOf("B", "C", "D"), reads)
+        assertEquals(setOf("local:C", "local:D"), stored.keys)
     }
 }

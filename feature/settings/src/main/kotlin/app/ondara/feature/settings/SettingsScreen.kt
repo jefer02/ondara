@@ -1,5 +1,6 @@
 package app.ondara.feature.settings
 
+import android.content.pm.ApplicationInfo
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,16 +34,16 @@ import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Skeleton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.labelEs
-import app.ondara.core.model.PerformanceReason
-import app.ondara.core.model.PerformanceStatus
-import java.util.Locale
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PerformanceMode
+import app.ondara.core.designsystem.theme.labelEs
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.PerformanceReason
+import app.ondara.core.model.PerformanceStatus
 import app.ondara.core.ui.CollectEffects
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
+import java.util.Locale
 
 private enum class Dialog {
     NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
@@ -55,6 +56,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     val settings = state.settings
     val supportsDither = OndaraTheme.spec.ditherArtwork
     val context = LocalContext.current
+    val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     var dialog by remember { mutableStateOf(Dialog.NONE) }
     var pendingCsv by remember { mutableStateOf<String?>(null) }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
@@ -125,7 +127,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         }
         item(key = "performance", contentType = "setting") {
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
-                SettingRow("Modo ligero", icon = OndaraIcons.Bolt)
+                SettingRow("Modo ligero", subtitle = "Reduce efectos en equipos modestos", icon = OndaraIcons.Bolt)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
@@ -136,7 +138,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                         OndaraChip(label, PerformanceMode.from(settings.performanceMode) == mode, { update { it.copy(performanceMode = mode.name) } })
                     }
                 }
-                PerformanceDetails(state.performance)
+                if (debuggable) PerformanceDetails(state.performance)
             }
         }
         item(key = "setting-2", contentType = "setting") {
