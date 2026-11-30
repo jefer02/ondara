@@ -28,7 +28,9 @@ bool DspChain::configure(const DspConfig &config) {
   this->c = config;
   gain.factor = linear(c.preGainDb);
   volume.configure(c.volumeDb);
-  enabled = c.preGainDb > 0 || c.limiterEnabled;
+  // Nunca recortar (principio 4): la ganancia positiva y el SRC (sobrepicos entre
+  // muestras de un máster caliente) activan siempre el limitador true-peak.
+  enabled = c.preGainDb > 0 || c.limiterEnabled || c.inRate != c.outRate;
   if (enabled)
     limiter.configure(c.outRate, c.channels, c.ceilingDbtp, c.releaseMs);
   quant.configure(c);

@@ -222,7 +222,8 @@ void Quantizer::reset() {
   for (auto &h : history)
     h.fill(0);
 }
-// O(t) con shaping, O(1) en el resto. El error se guarda sin el ruido añadido.
+// O(t) con shaping, O(1) en el resto. El error realimentado incluye el dither,
+// como en SoX; al saturar se reinicia para que el filtro no se vuelva inestable.
 void Quantizer::write(double x, int ch, bool dither, uint8_t *out) {
   if (encoding == Encoding::FLOAT32) {
     float f = float(x);
