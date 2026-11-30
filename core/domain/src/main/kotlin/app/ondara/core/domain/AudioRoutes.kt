@@ -27,6 +27,16 @@ data class UsbDirectState(
     val underruns: Long = 0,
     val errors: Long = 0,
     val failure: String? = null,
+    /** v7: volumen por hardware del DAC en dB (releído del Feature Unit) y su rango. */
+    val volumeDb: Double? = null,
+    val volumeRange: app.ondara.core.domain.audio.engine.VolumeControl.Hardware? = null,
+    /** Paso de la curva perceptual (teclas del teléfono) y su máximo. */
+    val volumeStep: Int = 0,
+    val volumeMaxStep: Int = 0,
+    /** Estadísticas del motor isócrono (v7). */
+    val bufferFill: Float = 0f,
+    val clockDriftPpm: Double? = null,
+    val audioThreadLoad: Float? = null,
 ) {
     val formatLabel: String?
         get() {

@@ -65,7 +65,7 @@ internal class UsbDirectAudioSink(
         }
         session = opened
         if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
-        publish(opened, UsbDirectState(claimed = true, volume = usbCall(opened::volume), muted = usbCall(opened::muted)))
+        publish(opened, UsbDirectState(claimed = true))
         return true
     }
 
@@ -197,6 +197,9 @@ internal class UsbDirectAudioSink(
                     if (pcm == UsbPcm.FLOAT) floatExact && bits <= active.alt.bitResolution else bits <= pcm.bits,
                 underruns = stats.underruns,
                 errors = stats.urbErrors,
+                bufferFill = if (stats.capacityBytes > 0) stats.bufferedBytes.toFloat() / stats.capacityBytes else 0f,
+                clockDriftPpm = stats.clockDriftPpm.takeIf { stats.feedbackRate16 != 0L },
+                audioThreadLoad = stats.audioThreadLoad.toFloat(),
             ),
         )
     }

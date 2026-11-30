@@ -11,6 +11,8 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import app.ondara.core.domain.LibraryRepository
+import app.ondara.playback.audio.DacSessionVolume
+import app.ondara.playback.audio.DacVolumePlayer
 import app.ondara.core.model.Song
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.guava.future
 import javax.inject.Inject
@@ -43,7 +46,12 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        val builder = MediaLibrarySession.Builder(this, controller.player, LibraryCallback())
+        // Teclas de volumen y barra del sistema → DAC mientras el driver propio lo tiene (DacVolumePlayer).
+        val volumeStates = combine(routes.dacVolume.state, routes.usbDirect) { volume, direct ->
+            DacSessionVolume.from(volume, direct.claimed)
+        }
+        val player = DacVolumePlayer(controller.player, routes.dacVolume, volumeStates, scope)
+        val builder = MediaLibrarySession.Builder(this, player, LibraryCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }

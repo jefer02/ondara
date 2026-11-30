@@ -1,12 +1,14 @@
 package app.ondara.playback.audio
 
+import app.ondara.core.domain.audio.engine.VolumeControl
+import app.ondara.core.domain.audio.engine.VolumeDb
+import app.ondara.core.domain.audio.engine.toUacUnits
 import app.ondara.core.usbaudio.ControlAccess
 import app.ondara.core.usbaudio.StreamingAlt
 import app.ondara.core.usbaudio.UacPlaybackControl
 import app.ondara.core.usbaudio.UacVersion
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.roundToInt
 
 private const val CLASS_INTERFACE = 0x21
 private const val CLASS_ENDPOINT = 0x22
@@ -98,24 +100,38 @@ private class ClockConfigurator(val usb: UsbControlTransfer, val control: UacPla
     private fun writable(flags: Int) = flags and READ_WRITE == READ_WRITE
 }
 
+/**
+ * Volumen y mute del Feature Unit del camino de reproducción, en dB (UAC: `int16` en 1/256 dB, 0x8000 = −∞).
+ * El rango se lee una vez al abrir (UAC2 `RANGE`; UAC1 `GET_MIN/MAX/RES`). Si hay varios subrangos se usa el
+ * envolvente con la resolución más fina. Se escribe en el canal maestro si existe, si no en cada canal. O(c) por
+ * operación, c = canales controlados.
+ */
 internal class UsbFeatureControls private constructor(
     private val transfer: UsbControlTransfer,
-    private val volumes: List<ChannelVolume>,
+    private val volumes: List<UacRequest>,
     private val mutes: List<UacRequest>,
     private val currentRequest: Int,
+    /** `null` si el DAC no tiene volumen por hardware utilizable. */
+    val hardware: VolumeControl.Hardware?,
 ) {
-    fun volume(): Float? = volumes.firstOrNull()?.let { channel ->
-        transfer.read(channel.request, Short.SIZE_BYTES, currentRequest)?.toShort()?.toInt()?.let(channel.range::fraction)
+    fun volumeDb(): Double? = volumes.firstOrNull()?.let { request ->
+        transfer.read(request, Short.SIZE_BYTES, currentRequest)?.toShort()?.toInt()?.let(VolumeDb::fromUac)
     }
 
     fun muted(): Boolean? = mutes.firstOrNull()?.let { transfer.read(it, Byte.SIZE_BYTES, currentRequest)?.let { value -> value != 0 } }
 
-    fun setVolume(fraction: Float): Boolean = volumes.all { transfer.write(it.request, Short.SIZE_BYTES, it.range.quantize(fraction)) }
+    /** Escribe el nivel cuantizado a la resolución del DAC en todos los canales y devuelve el valor **releído**. */
+    fun setVolumeDb(db: Double): Double? {
+        val range = hardware ?: return null
+        val units = range.toUacUnits(db)
+        if (!volumes.all { transfer.write(it, Short.SIZE_BYTES, units) }) return null
+        return volumeDb()
+    }
 
     fun setMute(muted: Boolean): Boolean = mutes.all { transfer.write(it, Byte.SIZE_BYTES, if (muted) 1 else 0) }
 
     companion object {
-        fun open(transfer: UsbControlTransfer, alt: StreamingAlt): UsbFeatureControls? {
+        fun open(transfer: UsbControlTransfer, alt: StreamingAlt, ignoreVolume: Boolean = false): UsbFeatureControls? {
             val control = alt.control ?: return null
             val feature = control.feature ?: return null
             val uac2 = alt.version == UacVersion.UAC2
@@ -131,35 +147,39 @@ internal class UsbFeatureControls private constructor(
                 }
                 return selected.map { entity(control, feature.id, selector, it) }
             }
-            val volumeRequests = requests(VOLUME)
-            val volumes = volumeRequests.mapNotNull { request ->
-                transfer.volumeRange(request, uac2)?.let { ChannelVolume(request, it) }
-            }.takeIf { it.size == volumeRequests.size }.orEmpty()
-            return UsbFeatureControls(transfer, volumes, requests(MUTE), if (uac2) SET_CUR else GET_CUR_UAC1)
+            val volumeRequests = if (ignoreVolume) emptyList() else requests(VOLUME)
+            val ranges = volumeRequests.map { transfer.volumeRange(it, uac2) }
+            val mutes = requests(MUTE)
+            val usable = volumeRequests.isNotEmpty() && ranges.all { it != null }
+            val range = ranges.filterNotNull().takeIf { usable }?.let { all ->
+                VolumeControl.Hardware(
+                    minDb = VolumeDb.fromUac(all.maxOf { it.min }),
+                    maxDb = VolumeDb.fromUac(all.minOf { it.max }),
+                    resolutionDb = all.maxOf { it.step.coerceAtLeast(1) } / VolumeDb.UAC_UNITS_PER_DB,
+                    hasMute = mutes.isNotEmpty(),
+                )
+            }?.takeIf { it.minDb < it.maxDb }
+            return UsbFeatureControls(
+                transfer, if (range != null) volumeRequests else emptyList(), mutes, if (uac2) SET_CUR else GET_CUR_UAC1, range,
+            )
         }
     }
-
-    private data class ChannelVolume(val request: UacRequest, val range: UacRange)
 }
 
+/** Rango de un canal. Varios subrangos UAC2 → envolvente con el paso más fino. */
 private fun UsbControlTransfer.volumeRange(request: UacRequest, uac2: Boolean): UacRange? {
-    if (uac2) return ranges(request, Short.SIZE_BYTES)?.singleOrNull()?.takeIf { it.min < it.max }
-    val min = read(request, Short.SIZE_BYTES, GET_MIN_UAC1)?.toShort()?.toInt() ?: return null
-    val max = read(request, Short.SIZE_BYTES, GET_MAX_UAC1)?.toShort()?.toInt() ?: return null
-    val step = read(request, Short.SIZE_BYTES, GET_RES_UAC1)?.toShort()?.toInt() ?: return null
+    if (uac2) {
+        val all = ranges(request, Short.SIZE_BYTES)?.filter { it.min < it.max }?.takeIf { it.isNotEmpty() } ?: return null
+        return UacRange(all.minOf { it.min }, all.maxOf { it.max }, all.minOf { it.step.coerceAtLeast(1) })
+    }
+    val (min, max, step) = listOf(GET_MIN_UAC1, GET_MAX_UAC1, GET_RES_UAC1)
+        .map { read(request, Short.SIZE_BYTES, it)?.toShort()?.toInt() ?: return null }
     return UacRange(min, max, step).takeIf { min < max }
 }
 
+/** Valores UAC en bruto (1/256 dB para volumen, Hz para reloj). */
 private data class UacRange(val min: Int, val max: Int, val step: Int) {
     fun accepts(value: Int): Boolean = value in min..max && (step <= 0 || (value - min) % step == 0)
-
-    fun fraction(value: Int): Float = ((value - min).toFloat() / (max - min)).coerceIn(0f, 1f)
-
-    fun quantize(fraction: Float): Int {
-        val increment = step.coerceAtLeast(1)
-        val steps = (max - min) / increment
-        return min + (fraction * (max - min) / increment).roundToInt().coerceIn(0, steps) * increment
-    }
 }
 
 private fun entity(control: UacPlaybackControl, id: Int, selector: Int, channel: Int = 0) =

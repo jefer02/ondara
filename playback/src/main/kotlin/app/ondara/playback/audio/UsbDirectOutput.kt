@@ -7,6 +7,8 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.util.Log
+import app.ondara.core.domain.audio.engine.OutputKey
+import app.ondara.core.domain.audio.engine.VolumeControl
 import app.ondara.core.usbaudio.IsoStream
 import app.ondara.core.usbaudio.IsoStreamConfig
 import app.ondara.core.usbaudio.IsoStreamFactory
@@ -40,22 +42,26 @@ internal class UsbDirectSession(
     private val closeUsb: () -> Unit,
     private val controls: UsbFeatureControls? = null,
     val rateVerified: Boolean = false,
-) : AutoCloseable {
+    /** Identidad del DAC para recordar su volumen (`usb:VVVV:PPPP[:serie]`). */
+    override val deviceKey: OutputKey? = null,
+) : AutoCloseable, DacVolumeTarget {
     private var closed = false
 
+    /** Rango del volumen por hardware, o `null` si el DAC no lo tiene. */
+    override val volumeControl: VolumeControl.Hardware? get() = controls?.hardware
+
     @Synchronized
-    fun volume(): Float? = controls?.takeUnless { closed }?.volume()
+    fun volumeDb(): Double? = controls?.takeUnless { closed }?.volumeDb()
 
     @Synchronized
     fun muted(): Boolean? = controls?.takeUnless { closed }?.muted()
 
+    /** Bloquea (transferencia de control): llamar fuera del hilo principal. Devuelve el valor releído. */
     @Synchronized
-    fun setVolume(value: Float): Float? = controls?.takeUnless { closed }?.let {
-        if (it.setVolume(value)) it.volume() else null
-    }
+    override fun setVolumeDb(db: Double): Double? = controls?.takeUnless { closed }?.setVolumeDb(db)
 
     @Synchronized
-    fun setMute(value: Boolean): Boolean? = controls?.takeUnless { closed }?.let {
+    override fun setMute(value: Boolean): Boolean? = controls?.takeUnless { closed }?.let {
         if (it.setMute(value)) it.muted() else null
     }
 
@@ -74,12 +80,13 @@ internal class UsbDirectSession(
         fun start(
             factory: IsoStreamFactory, config: IsoStreamConfig, alt: StreamingAlt,
             closeUsb: () -> Unit, controls: UsbFeatureControls? = null, rateVerified: Boolean = false,
+            deviceKey: OutputKey? = null,
         ): UsbDirectSession? {
             val stream = factory.create()
             var started = false
             try {
                 started = stream.start(config)
-                return if (started) UsbDirectSession(stream, alt, closeUsb, controls, rateVerified) else null
+                return if (started) UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey) else null
             } finally {
                 if (!started) stream.close()
             }
@@ -120,8 +127,12 @@ internal class UsbDirectOutput(
         val speed = linkSpeed(connection, device, raw, descriptors) ?: return UsbDirectOpenResult.Failure.START
         val quirk = UsbQuirks.bundled[device.vendorId, device.productId]
         if (quirk?.ignoreRates?.contains(rate) == true) return UsbDirectOpenResult.Failure.UNSUPPORTED
-        return startCompatibleAlt(connection, configuration, descriptors, rate, channels, bits, speed, quirk)
+        // El número de serie exige permiso (lo hay: se abrió el dispositivo); si el sistema lo niega se omite.
+        val key = OutputKey.usb(device.vendorId, device.productId, runCatching { device.serialNumber }.getOrNull())
+        return startCompatibleAlt(connection, configuration, descriptors, StreamRequest(rate, channels, bits, speed, key), quirk)
     }
+
+    private data class StreamRequest(val rate: Int, val channels: Int, val bits: Int, val highSpeed: Boolean, val key: OutputKey)
 
     private sealed interface ConfigurationChoice {
         data class Selected(val configuration: UsbConfiguration) : ConfigurationChoice
@@ -147,11 +158,13 @@ internal class UsbDirectOutput(
 
     private fun startCompatibleAlt(
         connection: UsbDeviceConnection, configuration: UsbConfiguration, descriptors: UsbAudioDevice,
-        rate: Int, channels: Int, bits: Int, speed: Boolean, quirk: UsbQuirk?,
+        request: StreamRequest, quirk: UsbQuirk?,
     ): UsbDirectOpenResult {
-        val compatible = descriptors.directAlts(rate, channels, bits).mapNotNull { alt ->
+        val rate = request.rate
+        val bits = request.bits
+        val compatible = descriptors.directAlts(rate, request.channels, bits).mapNotNull { alt ->
             if (quirk?.forceAltSetting != null && alt.altSetting != quirk.forceAltSetting) return@mapNotNull null
-            alt.streamConfig(connection.fileDescriptor, rate, speed)?.let { alt to it }
+            alt.streamConfig(connection.fileDescriptor, rate, request.highSpeed)?.let { alt to it }
         }
         if (compatible.isEmpty()) return UsbDirectOpenResult.Failure.UNSUPPORTED
         var rejectedRate = false
@@ -172,7 +185,7 @@ internal class UsbDirectOutput(
                     containerBytes = alt.subslotBytes,
                     hashValidBits = if (diagnosticHash) bits else 0,
                 )
-                UsbDirectSession.start(factory, settings, alt, closeUsb, controls, clock.verified)
+                UsbDirectSession.start(factory, settings, alt, closeUsb, controls, clock.verified, request.key)
             }
         }
         return when {

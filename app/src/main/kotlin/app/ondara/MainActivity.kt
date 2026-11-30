@@ -314,7 +314,10 @@ class MainActivity : ComponentActivity() {
             else -> 0
         }
         val direct = routes.usbDirect.value
-        if (direct.claimed && (steps != 0 || event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)) {
+        // Con volumen por hardware, la sesión de Media3 es remota y el sistema lleva las teclas al DAC (con su barra
+        // de volumen). Aquí solo se consumen si el DAC no tiene volumen, para no mover el volumen del teléfono, que no
+        // afecta al driver propio.
+        if (direct.claimed && direct.volumeRange == null && (steps != 0 || event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (steps != 0) routes.adjustUsbDirectVolume(steps)
                 else if (event.repeatCount == 0) direct.muted?.let { routes.setUsbDirectMute(!it) }

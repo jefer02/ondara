@@ -19,6 +19,7 @@ import app.ondara.core.data.SettingsCache
 import androidx.core.content.ContextCompat
 import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.UsbDirectState
+import app.ondara.core.domain.audio.engine.AudioEngineSettings
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.AudioRouteKind
 import app.ondara.core.model.BitPerfectState
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Salidas de audio, DAC USB y ruta bit a bit oficial de Android 14 (v6 `usb-dac`). Confinado al hilo principal.
@@ -58,6 +60,7 @@ import kotlinx.coroutines.launch
 class AudioRouteMonitorImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settings: SettingsCache,
+    private val engineSettings: AudioEngineSettings,
 ) : AudioRouteMonitor {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -74,48 +77,57 @@ class AudioRouteMonitorImpl @Inject constructor(
     override val usbAccess = dacAccess.state
     override val usbDirect = MutableStateFlow(UsbDirectState())
     private val directSession = AtomicReference<UsbDirectSession?>()
-    private var volumeJob: kotlinx.coroutines.Job? = null
-    private var volumeTarget: Float? = null
+
+    /** Volumen por hardware del DAC (curva, arranque seguro, coalescencia). Lo usa también `DacVolumePlayer`. */
+    internal val dacVolume = DacVolumeController(
+        io = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        remembered = { engineSettings.dacVolumes.value[it] },
+        safeDb = { engineSettings.configFor(it).safeStartVolumeDb },
+        remember = engineSettings::rememberDacVolume,
+    )
 
     internal val directTargets = dacAccess.directTarget
     internal val directTarget: UsbDirectTarget? get() = directTargets.value
     val directRequested: Boolean get() = settings.value.usbDirect && directTarget != null
     val cleanAudioRequested: Boolean get() = bitPerfectRequested || directRequested
 
+    /**
+     * Lo llama el sink USB desde el hilo de Media3. Una sesión nueva recibe el volumen **antes** de sonar (arranque
+     * seguro o el nivel actual si es el mismo DAC); los campos de volumen los mantiene [dacVolume].
+     */
     internal fun publishDirect(session: UsbDirectSession?, state: UsbDirectState) {
         val previous = directSession.getAndSet(session)
-        usbDirect.update { current ->
-            if (session != null && session === previous) state.copy(volume = current.volume, muted = current.muted) else state
-        }
+        if (session != null && session !== previous) dacVolume.attach(session)
+        if (session == null && previous != null) dacVolume.detach(previous)
+        usbDirect.value = state.withVolume(dacVolume.state.value.takeIf { session != null })
     }
 
+    private fun UsbDirectState.withVolume(volume: DacVolumeState?): UsbDirectState {
+        val range = volume?.control ?: return copy(volume = null, volumeDb = null, volumeRange = null, volumeStep = 0, volumeMaxStep = 0)
+        val db = volume.appliedDb
+        return copy(
+            volume = db?.let { ((it - range.minDb) / (range.maxDb - range.minDb)).toFloat().coerceIn(0f, 1f) },
+            muted = volume.muted,
+            volumeDb = db,
+            volumeRange = range,
+            volumeStep = volume.step,
+            volumeMaxStep = volume.maxStep,
+        )
+    }
+
+    /** Fracción de la barra de Ajustes → paso de la curva perceptual. */
     override fun setUsbDirectVolume(volume: Float) {
-        val session = directSession.get() ?: return
-        if (usbDirect.value.volume == null || !volume.isFinite()) return
-        val target = volume.coerceIn(0f, 1f)
-        volumeTarget = target
-        volumeJob?.cancel()
-        volumeJob = scope.launch {
-            val actual = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { session.setVolume(target) }.getOrNull() }
-            if (session === directSession.get()) usbDirect.update { it.copy(volume = actual) }
-            volumeTarget = null
-        }
+        if (!volume.isFinite()) return
+        dacVolume.setStep((volume.coerceIn(0f, 1f) * dacVolume.curve.maxStep).roundToInt())
     }
 
     override fun adjustUsbDirectVolume(steps: Int): Boolean {
         val state = usbDirect.value
-        val volume = volumeTarget ?: state.volume
-        if (state.claimed && volume != null) setUsbDirectVolume(volume + steps * USB_VOLUME_STEP)
+        if (state.claimed) dacVolume.adjust(steps)
         return state.claimed
     }
 
-    override fun setUsbDirectMute(muted: Boolean) {
-        val session = directSession.get() ?: return
-        scope.launch {
-            val actual = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { session.setMute(muted) }.getOrNull() }
-            if (session === directSession.get()) usbDirect.update { it.copy(muted = actual) }
-        }
-    }
+    override fun setUsbDirectMute(muted: Boolean) = dacVolume.setMuted(muted)
 
     override fun refreshUsbAccess() {
         if (usbDac.value == null) usbDac.value = dacAccess.hostDac()
@@ -155,6 +167,9 @@ class AudioRouteMonitorImpl @Inject constructor(
         refresh(announce = false)
         audio?.registerAudioDeviceCallback(callback, handler)
         if (bitPerfectSupported) registerMixerListener()
+        scope.launch {
+            dacVolume.state.collect { volume -> if (directSession.get() != null) usbDirect.update { it.withVolume(volume) } }
+        }
         scope.launch {
             combine(settings.state.map { it.usbBitPerfect to it.usbDirect }, directTargets) { preferences, target ->
                 preferences to target?.device
@@ -203,6 +218,7 @@ class AudioRouteMonitorImpl @Inject constructor(
         val retained = previousDac?.takeIf { (usbDirect.value.claimed || dac == null) && dacAccess.stillAttached() }
         val selected = retained ?: dac ?: dacAccess.hostDac()
         usbDac.value = selected
+        if (selected == null) dacVolume.forget()
         dacAccess.refresh(selected)
         if (announce && selected != null && previousDac?.id != selected.id) {
             Log.d("OndaraAudio", "DAC USB conectado: ${selected.name} ${selected.sampleRatesHz} ${selected.bitDepths}")
@@ -335,5 +351,3 @@ class AudioRouteMonitorImpl @Inject constructor(
 abstract class AudioRouteModule {
     @Binds abstract fun monitor(impl: AudioRouteMonitorImpl): AudioRouteMonitor
 }
-
-private const val USB_VOLUME_STEP = 0.05f

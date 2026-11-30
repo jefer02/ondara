@@ -1,5 +1,7 @@
 package app.ondara.playback.audio
 
+import app.ondara.core.domain.audio.engine.VolumeControl
+
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -178,13 +180,15 @@ class UsbDirectTest {
             data.size
         }
         val controls = checkNotNull(UsbFeatureControls.open(usb, alt))
-        assertEquals(0.5f, controls.volume())
-        assertTrue(controls.setVolume(0.5f))
+        assertEquals(VolumeControl.Hardware(-16.0, 0.0, 1.0, hasMute = true), controls.hardware)
+        assertEquals(-8.0, controls.volumeDb())
+        // −8,4 dB se cuantiza al paso de 1 dB del DAC: −8 dB = −2048 unidades, y devuelve lo releído.
+        assertEquals(-8.0, controls.setVolumeDb(-8.4))
         assertTrue(controls.setMute(true))
         val volume = UacRequest(0xA1, 0x82, 0x0200, 0x0300)
         assertEquals(
             listOf(volume, volume.copy(request = 0x83), volume.copy(request = 0x84), volume.copy(request = 0x81),
-                volume.copy(type = 0x21, request = 1), UacRequest(0x21, 1, 0x0100, 0x0300)),
+                volume.copy(type = 0x21, request = 1), volume.copy(request = 0x81), UacRequest(0x21, 1, 0x0100, 0x0300)),
             usb.calls,
         )
     }
@@ -201,14 +205,16 @@ class UsbDirectTest {
             }
         }
         val controls = checkNotNull(UsbFeatureControls.open(usb, alt))
-        assertEquals(0.5f, controls.volume())
-        assertTrue(controls.setVolume(0.5f))
+        assertEquals(-16.0, controls.hardware?.minDb)
+        assertEquals(-8.0, controls.volumeDb())
+        assertEquals(-8.0, controls.setVolumeDb(-8.0))
         assertTrue(controls.setMute(true))
         assertEquals(
             listOf(
                 UacRequest(0xA1, 2, 0x0200, 0x0702),
                 UacRequest(0xA1, 1, 0x0200, 0x0702),
                 UacRequest(0x21, 1, 0x0200, 0x0702),
+                UacRequest(0xA1, 1, 0x0200, 0x0702),
                 UacRequest(0x21, 1, 0x0100, 0x0702),
             ),
             usb.calls,
