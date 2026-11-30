@@ -23,12 +23,14 @@ class IsoPacketizer(sampleRateHz: Int, highSpeed: Boolean, interval: Int, privat
      * Ritmo como fracción exacta `rateNum / (packetsPerSecond · 2^16)` fotogramas por paquete: con el ritmo nominal
      * `rateNum = frecuencia · 2^16`, así que no hay error de redondeo acumulado (44 100 exactos por segundo).
      */
-    private var rateNum: Long = sampleRateHz.toLong() shl 16
+    private val nominal = sampleRateHz.toLong() shl 16
+    private var rateNum = nominal
     private val unit: Long = packetsPerSecond.toLong() shl 16
     private var accumulator: Long = 0
 
-    /** Ritmo actual en 16.16 fotogramas por paquete (para comparar con la realimentación). */
-    private val rate16: Long get() = rateNum / packetsPerSecond
+    val clockDriftPpm: Double get() = (rateNum - nominal) * 1e6 / nominal
+    var feedbackRejected: Long = 0
+        private set
 
     /** Fotogramas del siguiente paquete. */
     fun nextFrames(): Int {
@@ -43,11 +45,17 @@ class IsoPacketizer(sampleRateHz: Int, highSpeed: Boolean, interval: Int, privat
     /** Tamaño máximo de paquete necesario (para comprobar contra `wMaxPacketSize`). */
     fun maxPacketBytes(): Int = ((rateNum + unit - 1) / unit).toInt() * frameBytes
 
-    /** Realimentación del DAC asíncrono, ya convertida a 16.16 fotogramas por paquete. */
-    fun applyFeedback(framesPerPacket16: Long) {
-        // Se acepta solo ±1 % del nominal: un valor fuera de rango es ruido del bus.
-        val nominal = rate16
-        if (framesPerPacket16 in (nominal * 99 / 100)..(nominal * 101 / 100)) rateNum = framesPerPacket16 * packetsPerSecond
+    /** Filtra el ritmo dentro de ±1 % del nominal y del límite del endpoint. O(1). */
+    fun applyFeedback(framesPerPacket16: Long, maxPacketBytes: Int = Int.MAX_VALUE): Boolean {
+        val divisor = 100L * packetsPerSecond
+        if (framesPerPacket16 !in ((nominal * 99 + divisor - 1) / divisor)..(nominal * 101 / divisor) ||
+            framesPerPacket16 > ((maxPacketBytes / frameBytes).toLong() shl 16)
+        ) {
+            feedbackRejected++
+            return false
+        }
+        rateNum += (framesPerPacket16 * packetsPerSecond - rateNum) / 8
+        return true
     }
 
     companion object {
