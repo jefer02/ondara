@@ -559,3 +559,72 @@ Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, wo
       tipo de compilación `fluido` es como release (no depurable, aplica el perfil base) con la clave y el id de
       debug, así que se instala encima del APK de depuración. Un APK depurable hace que Compose vaya bastante más
       lento en gama baja.
+
+## Decisiones v7 (motor de salida de audio profesional)
+
+Reparto: Claude audita, diseña interfaces, revisa línea por línea (hilo de tiempo real, anillo, conversión de
+formato, dither, feedback isócrono), compila, prueba e integra; Codex (orquestador T3, worktree aislado) escribió
+el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las terminó Claude). Mediciones:
+`docs/audio/MEDICIONES_v7.md`; auditoría previa: `docs/audio/AUDITORIA_driver_v6.md`; informe: `docs/INFORME_v7.md`.
+
+```
+ decodificador (Media3) ──► DeviceAudioSink ─┬─► UsbDirectAudioSink ─┬─ BIT_PERFECT ─► IsoStream (usbfs, C++) ─► DAC
+   FLAC/ALAC/PCM/MP3…        (elige ruta)    │   (recorte gapless,   └─ PROCESSED ──► ResamplingIsoStream
+                                             │    hash, MD5 FLAC)          (libsoxr VHQ → limitador −1 dBTP → TPDF)
+                                             ├─► AudioTrack + mezclador bit-perfect de Android 14 (opción)
+                                             └─► AudioTrack del sistema (resto de salidas)
+ OutputPolicy (pura) decide el modo; SignalPathBuilder publica solo lo que el sink hace de verdad.
+```
+
+81. **usbfs propio, no libusb.** El motor isócrono (`:core:usbdriver`, C++) habla con el kernel por `ioctl` de
+    usbfs sobre el descriptor que da `UsbDeviceConnection`. libusb en Android acaba en esos mismos `ioctl` y
+    añadiría ~25 000 líneas, otra capa de hilos y su propio bucle de eventos. Se conservó el motor de v6 corregido
+    (auditoría): feedback anclado al nominal (±1 %, EMA 1/8, ppm publicadas), controles sin locks por número de
+    secuencia + `eventfd`, `SCHED_FIFO` o `nice −19`, ADPF desde un hilo auxiliar (puede entrar en Binder), UAC1,
+    UAC2 y UAC3 en su perfil compatible, Clock Selector, quirks en JSON. Hilo USB: sin asignaciones, locks, logs
+    ni JNI. Complejidad: O(n) por paquete, anillo SPSC O(1) por operación.
+82. **Principios de la salida.** (1) Bit a bit por defecto; (2) proceso en `double`; (3) como mucho **una**
+    conversión de frecuencia, la de Ondara (libsoxr VHQ), nunca la de Android encima; (4) dither TPDF solo cuando
+    se procesa o se pierde precisión; (5) nunca recortar: limitador true-peak ×4 a −1 dBTP siempre que haya
+    ganancia positiva **o** re-muestreo; (6) la UI solo afirma lo comprobado.
+83. **Política de ruta** (`OutputPolicy`, pura y probada). BIT_PERFECT si el DAC admite formato y frecuencia y no
+    hay procesamiento; DIRECT si se entrega sin Android pero no se puede afirmar bit a bit (float de profundidad
+    desconocida); PROCESSED cuando Ondara procesa (EQ, ganancia, SRC); SYSTEM para el resto. Si el DAC no admite
+    la frecuencia, `bestRate` elige el múltiplo entero de la **misma familia** (44,1 → 88,2, no 96) y si no, la
+    más alta. El preamp y ReplayGain se aplican por hardware (Feature Unit en dB, cuantizado a 1/256 dB) cuando el
+    DAC lo permite, sin romper el bit a bit; si no, se informa la pérdida en la ruta, nunca en silencio.
+84. **DSP nativo** (`:core:dsp`, C++, una llamada JNI por bloque desde el hilo de Media3, nunca desde el USB).
+    libsoxr 0.1.3 CR64 vendorizado (LGPL-2.1, FIFO preasignadas), VHQ con precisión 32 bits; limitador FIR
+    polifásico ×4 con margen cos(π/8), anticipación 1,5 ms y mínimo deslizante O(1) amortizado; TPDF con
+    xorshift128+ y conformado Lipshitz (44,1) / Shibata (48) de las tablas de SoX. Nulo bit a bit si la ruta es
+    neutra. Se eligió C++ frente a Kotlin para medir con `ctest` en el host y por coste en gama baja (2,5–3,5 % de
+    tiempo real en un Ryzen 3 de portátil). Corrección de revisión: el SRC no activaba el limitador.
+85. **Verificación bit-perfect por hash.** El hilo USB calcula xxHash64 de lo que **salió** en URB completadas
+    sin error, en forma canónica (int32 con los `validBits` de arriba), así que 16 bits en ranura de 24/32 da el
+    mismo hash que la fuente. Puntos de control exactos por fotograma publicados con un seqlock de un escritor;
+    `publishIfReached` cubre el punto final pedido con el anillo vacío. La posición se publica con release y se
+    lee con acquire: «N ya sonó y el hash no llegó a N» significa de verdad un hueco. `BitPerfectVerifier`
+    compara cada ~5 s y al final; MISMATCH es definitivo. Además, en FLAC, `FlacMd5Check` compara el MD5 de
+    STREAMINFO con el PCM decodificado, solo si la pista se escuchó entera desde el principio (si no, sin veredicto).
+86. **Gapless real en el controlador propio.** `GaplessTrim` aplica el retardo y el relleno del codificador
+    (equivalente a `TrimmingAudioProcessor` de Media3, que en la ruta de alta resolución no se aplica) con
+    aceptación parcial del anillo; probado con 200 troceos aleatorios. Pistas consecutivas del mismo formato
+    continúan la misma sesión USB sin vaciar ni cerrar; una discontinuidad real (> 200 ms, la tolerancia de
+    `DefaultAudioSink`) vacía el re-muestreador y reancla la posición.
+87. **Re-muestreo de Ondara en el controlador propio** (`ResamplingIsoStream`). Si el DAC rechaza la frecuencia
+    (UAC1: frecuencias declaradas; UAC2: `GET_RANGE` siguiendo los Clock Selector), se abre a `bestRate` con 24
+    bits (o 16), libsoxr VHQ + limitador + TPDF. La posición se informa en fotogramas **de la fuente** (la del DAC
+    escalada por el cociente) y no llega al total hasta que suenan las colas del SRC: si no, la pista acababa antes
+    de tiempo. La ruta pasa a PROCESSED con `LossReason.RATE_UNSUPPORTED` y la etiqueta lo dice («re-muestreado
+    por Ondara · 44,1 → 88,2 kHz / 24 bits»). Bloques de 1024 fotogramas; sin asignaciones tras construirse.
+88. **El controlador propio es la ruta USB por defecto** (`autoUseDriver = true`); el mezclador bit-perfect de
+    Android 14 (decisión 78) queda como opción (`useAndroidBitPerfectMixer`). Motivo: el propio verifica por hash,
+    hace gapless, controla el volumen del DAC en dB y funciona desde Android 8; el mezclador de Android no se
+    puede verificar desde la app y recrea el `AudioTrack` en cada cambio de formato. Sin permiso USB o si el DAC
+    falla al abrir, se vuelve a `AudioTrack` y la ruta lo dice.
+89. **Volumen del DAC** (`DacVolumeController`, `DacVolumePlayer`). Feature Unit en dB con arranque seguro
+    (no se sube nunca al conectar), coalescencia de órdenes, offset de preamp por hardware y recuerdo por DAC. Las
+    teclas de volumen del sistema llegan por la MediaSession como volumen remoto absoluto (`VolumeProviderCompat`).
+90. **Ruta de la señal honesta.** El sink USB publica `UsbRouteInfo` (códec, formato de la fuente, decisión,
+    transporte HS/FS y sincronía) y `AudioRouteMonitor.signalPath` la combina con el volumen confirmado por el DAC
+    y el estado de verificación. Nada se infiere que el sink no haga.
