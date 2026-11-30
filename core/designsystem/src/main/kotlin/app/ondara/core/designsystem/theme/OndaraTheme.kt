@@ -55,10 +55,10 @@ object OndaraTheme {
     val spec: ThemeSpec @Composable @ReadOnlyComposable get() = LocalThemeSpec.current
     val colors: OndaraColors @Composable @ReadOnlyComposable get() = LocalOndaraColors.current
 
-    /** Usa las superficies fijas de la app en el tema Ondara claro. */
+    /** Usa el fondo y las superficies fijas de la app en ambas apariencias de Ondara. */
     val brandBackground: Boolean
         @Composable @ReadOnlyComposable
-        get() = spec.id == ThemeStore.DEFAULT_ID && !colors.isDark
+        get() = spec.id == ThemeStore.DEFAULT_ID
 
     /** Colores finales para recursos rasterizados que se generan fuera del hilo principal. */
     val targetColors: OndaraColors @Composable @ReadOnlyComposable get() = LocalTargetColors.current ?: colors

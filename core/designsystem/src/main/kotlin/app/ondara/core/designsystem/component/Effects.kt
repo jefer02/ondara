@@ -188,7 +188,7 @@ private const val MESH_FOURTH_FOCUS_DIM = 0.8f
  */
 @Composable
 fun MeshGradientBackground(palette: ArtworkPalette, modifier: Modifier = Modifier, dim: Float = 0.45f) {
-    val light = OndaraTheme.brandBackground
+    val light = OndaraTheme.brandBackground && !OndaraTheme.targetColors.isDark
     val base = if (light) OndaraTheme.targetColors.background else OndaraTheme.colors.background
     // En modo ligero el fondo queda quieto: animarlo obliga a redibujar la pantalla entera en cada fotograma.
     val reduced = OndaraTheme.motion.reduced || OndaraTheme.lite

@@ -143,7 +143,7 @@ fun Modifier.pressable(
         )
 }
 
-/** Superficie opaca del tema. [elevation] aplica blanco, borde y relieve en Ondara claro. */
+/** Superficie opaca del tema. [elevation] aplica el color y el relieve de la apariencia de Ondara. */
 @Composable
 fun Surface(
     modifier: Modifier = Modifier,
@@ -156,10 +156,11 @@ fun Surface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val outline = OndaraTheme.colors.outline
-    val brand = elevation != null && OndaraTheme.brandBackground
-    val surface = if (brand) OndaraTheme.targetColors.surface else color
+    val brandLevel = elevation.takeIf { OndaraTheme.brandBackground }
+    val brand = brandLevel != null
+    val surface = brandLevel?.surfaceColor ?: color
     val ink = if (brand) OndaraTheme.targetColors.onBackground else contentColor
-    val layers = if (elevation != null && brand) Modifier.brandElevation(shape, elevation) else Modifier
+    val layers = if (brandLevel != null) Modifier.brandElevation(shape, brandLevel) else Modifier
     Box(
         modifier
             .then(layers)

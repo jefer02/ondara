@@ -1,5 +1,13 @@
 package app.ondara.core.designsystem.theme
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
+import app.ondara.core.designsystem.component.BRAND_DARK_NAV_HIGHLIGHT_ALPHA
+import app.ondara.core.designsystem.component.BrandDarkBackgroundBottom
+import app.ondara.core.designsystem.component.BrandDarkBackgroundTop
+import app.ondara.core.designsystem.component.BrandDarkCardSurface
+import app.ondara.core.designsystem.component.BrandDarkFloatingSurface
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -35,6 +43,21 @@ class AppearanceTest {
         assertTrue(ratio(light.onMuted, light.background) >= 4.5)
         assertTrue(ratio(light.accent, light.background) >= 4.5, "acento ${ratio(light.accent, light.background)}")
         assertTrue(ratio(light.onAccent, light.accent) >= 4.5)
+    }
+
+    @Test
+    fun `el fondo y las superficies elevadas de Ondara oscuro cumplen contraste AA`() {
+        val dark = theme("ondara").colors.dark
+        val accent = Color(ColorMath.parseHex(dark.accent))
+        val selected = accent.copy(alpha = BRAND_DARK_NAV_HIGHLIGHT_ALPHA).compositeOver(BrandDarkFloatingSurface)
+        val surfaces = listOf(BrandDarkBackgroundTop, BrandDarkBackgroundBottom, BrandDarkCardSurface, BrandDarkFloatingSurface, selected)
+        for (surface in surfaces) {
+            for (text in listOf(dark.onBackground, dark.onMuted, dark.accent)) {
+                val base = surface.toArgb()
+                val ratio = ColorMath.contrast(ColorMath.parseHex(text), base)
+                assertTrue(ratio >= ColorMath.AA_TEXT, "$text sobre ${ColorMath.toHex(base)}: $ratio")
+            }
+        }
     }
 
     @Test

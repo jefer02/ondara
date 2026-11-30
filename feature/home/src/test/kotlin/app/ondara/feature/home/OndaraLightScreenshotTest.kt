@@ -36,6 +36,7 @@ import app.ondara.core.designsystem.component.OndaraBackground
 import app.ondara.core.designsystem.component.OndaraNavigation
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.ArtworkPalette
+import app.ondara.core.designsystem.theme.ColorMode
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ThemeJson
 import app.ondara.core.designsystem.theme.withAppearance
@@ -91,7 +92,6 @@ class OndaraLightScreenshotTest {
     private val portadas = mutableMapOf<String, BitmapImage>()
     private var imageLoader: ImageLoader? = null
     private val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())
-        .withAppearance("LIGHT")
 
     @Before
     fun prepararCapturas() {
@@ -124,19 +124,35 @@ class OndaraLightScreenshotTest {
     }
 
     @Test
-    fun capturaFondoClaro() {
-        val artwork = Artwork.copy(dominant = Color.Magenta, vibrant = Color.Red, muted = Color.Black)
-        montarEscena(artwork) { OndaraBackground() }
-        val imagen = capturarRaiz()
-        assertEquals(Color.White.toArgb(), imagen.getPixel(imagen.width / 2, 0))
-        assertEquals(0xFFF1F5F6.toInt(), imagen.getPixel(imagen.width / 2, imagen.height - 1))
-        imagen.captureRoboImage("build/outputs/roborazzi/ondara_light_background.png")
-    }
+    fun capturaFondoClaro() = capturaFondo(Apariencia.CLARA)
 
     @Test
-    fun capturaTopPickClaro() {
+    fun capturaFondoOscuro() = capturaFondo(Apariencia.OSCURA)
+
+    @Test
+    fun capturaTopPickClaro() = capturaTopPick(Apariencia.CLARA)
+
+    @Test
+    fun capturaTopPickOscuro() = capturaTopPick(Apariencia.OSCURA)
+
+    @Test
+    fun capturaInicioClaro() = capturaInicio(Apariencia.CLARA)
+
+    @Test
+    fun capturaInicioOscuro() = capturaInicio(Apariencia.OSCURA)
+
+    private fun capturaFondo(apariencia: Apariencia) {
+        val artwork = Artwork.copy(dominant = Color.Magenta, vibrant = Color.Red, muted = Color.Black)
+        montarEscena(apariencia, artwork) { OndaraBackground() }
+        val imagen = capturarRaiz()
+        assertEquals(apariencia.fondoSuperior, imagen.getPixel(imagen.width / 2, 0))
+        assertEquals(apariencia.fondoInferior, imagen.getPixel(imagen.width / 2, imagen.height - 1))
+        imagen.captureRoboImage("build/outputs/roborazzi/ondara_${apariencia.sufijo}_background.png")
+    }
+
+    private fun capturaTopPick(apariencia: Apariencia) {
         val pick = mixDescubrir(listOf(Artwork.dominant, Artwork.vibrant, Artwork.muted).mapIndexed { index, color -> crearPortada(index, color) })
-        montarEscena {
+        montarEscena(apariencia) {
             OndaraBackground {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     TopPickCard(pick, {}, Modifier.width(CardWidth).testTag(CARD_TAG))
@@ -148,12 +164,11 @@ class OndaraLightScreenshotTest {
         val imagen = capturarRaiz()
         val sample = card.width / 3
         assertEquals(Artwork.dominant.toArgb(), imagen.getPixel((card.left + sample).roundToInt(), (card.top + sample).roundToInt()))
-        assertEquals(Color.White.toArgb(), imagen.getPixel(card.center.x.roundToInt(), card.bottom.roundToInt() - BASE_SAMPLE_INSET))
-        imagen.captureRoboImage("build/outputs/roborazzi/ondara_light_top_pick.png")
+        assertEquals(apariencia.superficie, imagen.getPixel(card.center.x.roundToInt(), card.bottom.roundToInt() - BASE_SAMPLE_INSET))
+        imagen.captureRoboImage("build/outputs/roborazzi/ondara_${apariencia.sufijo}_top_pick.png")
     }
 
-    @Test
-    fun capturaInicioClaro() {
+    private fun capturaInicio(apariencia: Apariencia) {
         val covers = HomeCoverColors.mapIndexed { index, color -> crearPortada(index, color, illustrated = true) }
         val songs = listOf("Mar abierto", "Luz de noviembre", "Órbita").mapIndexed { index, title ->
             Song("cancion-$index", title, listOf(ArtistRef("aurora", "Aurora")), thumbnailUrl = covers[index + COLLAGE_SIZE])
@@ -165,7 +180,7 @@ class OndaraLightScreenshotTest {
             personal = PersonalHome(topPicks = listOf(mixDescubrir(covers.take(COLLAGE_SIZE)))),
         )
         val player = PlayerState(queue = songs, currentIndex = 0, isPlaying = true)
-        montarEscena {
+        montarEscena(apariencia) {
             CompositionLocalProvider(LocalProfileBadge provides ProfileBadge(settings)) {
                 InicioConBarras(state, player)
             }
@@ -177,12 +192,13 @@ class OndaraLightScreenshotTest {
         compose.onNodeWithContentDescription("Buscar").assertIsDisplayed()
         val imagen = capturarRaiz()
         verificarPortadasDeInicio(imagen)
-        imagen.captureRoboImage("build/outputs/roborazzi/ondara_light_home.png")
+        imagen.captureRoboImage("build/outputs/roborazzi/ondara_${apariencia.sufijo}_home.png")
     }
 
-    private fun montarEscena(artwork: ArtworkPalette = Artwork, content: @Composable () -> Unit) {
+    private fun montarEscena(apariencia: Apariencia, artwork: ArtworkPalette = Artwork, content: @Composable () -> Unit) {
+        val theme = spec.withAppearance(apariencia.modo.name)
         compose.setContent {
-            OndaraTheme(spec, artwork, reduceMotion = true, animateColors = false, tier = PerformanceTier.FULL) {
+            OndaraTheme(theme, artwork, reduceMotion = true, animateColors = false, tier = PerformanceTier.FULL) {
                 CompositionLocalProvider(LocalMixCoverDispatcher provides Dispatchers.Unconfined, content = content)
             }
         }
@@ -246,6 +262,11 @@ class OndaraLightScreenshotTest {
         canvas.drawOval(-edge * 0.2f, edge * 0.63f, edge * 1.2f, edge * 1.34f, paint)
         paint.color = 0x52FFFFFF
         canvas.drawRect(edge * 0.66f, edge * 0.14f, edge * 0.69f, edge * 0.83f, paint)
+    }
+
+    private enum class Apariencia(val modo: ColorMode, val sufijo: String, val fondoSuperior: Int, val fondoInferior: Int, val superficie: Int) {
+        CLARA(ColorMode.LIGHT, "light", 0xFFFFFFFF.toInt(), 0xFFF1F5F6.toInt(), 0xFFFFFFFF.toInt()),
+        OSCURA(ColorMode.DARK, "dark", 0xFF0B232A.toInt(), 0xFF061519.toInt(), 0xFF12303A.toInt()),
     }
 
     private companion object {

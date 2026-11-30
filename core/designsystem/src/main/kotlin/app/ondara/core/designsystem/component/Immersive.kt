@@ -409,7 +409,7 @@ fun GlassCard(
 fun BottomFade(
     height: Dp,
     modifier: Modifier = Modifier,
-    color: Color = if (OndaraTheme.brandBackground) BrandBackgroundBottom else OndaraTheme.colors.background,
+    color: Color = if (OndaraTheme.brandBackground) brandBackgroundBottom(OndaraTheme.targetColors.isDark) else OndaraTheme.colors.background,
 ) {
     val brush = remember(color) {
         Brush.verticalGradient(0f to Color.Transparent, 0.75f to color.copy(alpha = 0.9f), 1f to color)

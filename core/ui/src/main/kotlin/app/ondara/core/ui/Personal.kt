@@ -140,7 +140,7 @@ fun AvatarButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val badge = LocalProfileBadge.current
     val colors = OndaraTheme.colors
     val brand = OndaraTheme.brandBackground
-    val surface = if (brand) OndaraTheme.targetColors.surface else colors.background
+    val surface = if (brand) BrandElevation.FLOATING.surfaceColor else colors.background
     val button = modifier.pressable(haptic = true, onClick = onClick)
         .semantics { contentDescription = if (badge.hasAccounts) "Cuenta" else "Cuenta, sin cuentas conectadas" }
         .size(OndaraTheme.spacing.touch)
@@ -164,7 +164,7 @@ fun AvatarButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 fun SourceBadge(source: PlaylistSource, modifier: Modifier = Modifier, size: Dp = 22.dp) {
     if (source == PlaylistSource.ONDARA) return
     val colors = OndaraTheme.colors
-    val background = if (OndaraTheme.brandBackground) OndaraTheme.targetColors.surface else colors.background.copy(alpha = 0.82f)
+    val background = if (OndaraTheme.brandBackground) BrandElevation.FLOATING.surfaceColor else colors.background.copy(alpha = 0.82f)
     Box(
         modifier.size(size).clip(CircleShape).background(background)
             .semantics { contentDescription = if (source == PlaylistSource.YOUTUBE) "De YouTube Music" else "De Spotify" },
@@ -211,7 +211,7 @@ fun TopPickCard(pick: TopPick, onClick: () -> Unit, modifier: Modifier = Modifie
     val image = playlist?.artworkUrls?.firstOrNull() ?: item.imageUrl()
     val palette = if (brandBackground) null else rememberArtworkPalette(image)
     val base = when {
-        brandBackground -> OndaraTheme.targetColors.surface
+        brandBackground -> BrandElevation.FLOATING.surfaceColor
         OndaraTheme.spec.ditherArtwork -> colors.surface
         palette != null -> lerp(palette.muted, colors.background, 0.65f)
         else -> colors.surfaceHigh
@@ -308,7 +308,7 @@ fun rememberImmersiveColors(imageUrl: String?): ImmersiveColors {
     val matte = OndaraTheme.materials.blur.value <= 0f
     val palette = rememberArtworkPalette(imageUrl)
     val dominant = palette?.dominant
-    val lightTint = if (dominant != null && !matte && OndaraTheme.brandBackground) {
+    val lightTint = if (dominant != null && !matte && OndaraTheme.brandBackground && !OndaraTheme.targetColors.isDark) {
         rememberLightArtworkTint(dominant, OndaraTheme.targetColors.background)
     } else null
     return remember(dominant, palette?.top, colors.background, colors.onBackground, colors.isDark, matte, lightTint) {

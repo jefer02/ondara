@@ -188,8 +188,9 @@ fun ScreenScaffold(
     }
     val chrome = LocalChromeState.current
     val brandBackground = OndaraTheme.brandBackground
+    val darkBrand = brandBackground && OndaraTheme.targetColors.isDark
     val haze = if (!brandBackground && materials.blur > 0.dp) remember { HazeState() } else null
-    val headerBackground = if (brandBackground) OndaraTheme.targetColors.surface else colors.background
+    val headerBackground = if (brandBackground) BrandElevation.FLOATING.surfaceColor else colors.background
     Box(modifier.fillMaxSize().padding(start = LocalStartInset.current)) {
         LazyColumn(
             state = listState,
@@ -258,9 +259,11 @@ fun ScreenScaffold(
                     ),
             )
             if (haze == null && materials.hairline) {
+                val edgeHeight = if (darkBrand) with(density) { 1f.toDp() } else 1.dp
+                val edgeColor = if (darkBrand) BrandDarkOutline else colors.outline.copy(alpha = 0.6f)
                 Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp)
-                        .graphicsLayer { alpha = (offset / scrimRange).coerceIn(0f, 1f) }.background(colors.outline.copy(alpha = 0.6f)),
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(edgeHeight)
+                        .graphicsLayer { alpha = (offset / scrimRange).coerceIn(0f, 1f) }.background(edgeColor),
                 )
             }
             Text(
@@ -335,7 +338,8 @@ private fun GlassPillNav(
     val colors = OndaraTheme.colors
     val motion = OndaraTheme.motion
     val opaque = OndaraTheme.brandBackground
-    val surface = if (opaque) OndaraTheme.targetColors.surface else colors.surface
+    val darkBrand = opaque && OndaraTheme.targetColors.isDark
+    val surface = if (opaque) BrandElevation.RESIZABLE.surfaceColor else colors.surface
     val navSpring: FiniteAnimationSpec<Float> = if (motion.reduced) tween(OndaraMotion.REDUCED_MS) else spring(0.8f, motion.stiffness)
     val searchSelected = selected == items.size
     // Con la búsqueda activa (o en una pantalla de detalle) la píldora recuerda la última pestaña.
@@ -366,7 +370,8 @@ private fun GlassPillNav(
         val starts = slots.runningFold(0.dp) { sum, width -> sum + width }
         val slot = slots[lastTab]
         val highlight = if (opaque) {
-            colors.accent.copy(alpha = BRAND_NAV_HIGHLIGHT_ALPHA).compositeOver(surface)
+            val alpha = if (darkBrand) BRAND_DARK_NAV_HIGHLIGHT_ALPHA else BRAND_NAV_HIGHLIGHT_ALPHA
+            colors.accent.copy(alpha = alpha).compositeOver(surface)
         } else colors.onBackground.copy(alpha = if (colors.isDark) 0.14f else 0.1f)
         GlassSurface(
             Modifier
@@ -449,6 +454,9 @@ private fun GlassPillNav(
                 contentAlignment = Alignment.Center,
                 opaque = opaque,
             ) {
+                if (searchSelected && darkBrand) {
+                    Spacer(Modifier.matchParentSize().background(highlight))
+                }
                 Icon(search.icon, null, tint = if (searchSelected) colors.accent else colors.onBackground, size = 22.dp)
             }
         }
@@ -608,8 +616,8 @@ fun OndaraSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: Str
 }
 
 /**
- * Hoja de vidrio **sin ventana propia**: se compone en la raíz de la app, como hermana de la fuente
- * de desenfoque, y por eso sí desenfoca de verdad lo que hay detrás (un `Dialog` no puede).
+ * Hoja **sin ventana propia**: se compone en la raíz de la app, como hermana de la fuente
+ * de desenfoque. En Ondara oscuro usa la superficie opaca de los controles flotantes.
  *
  * Entra con el spring del tema creciendo desde [origin] (p. ej. la esquina del avatar) y se cierra
  * arrastrando hacia abajo, tocando fuera o con [dismissRequests] (botón atrás, que gestiona el llamador).
@@ -679,6 +687,7 @@ fun GlassOverlaySheet(
                     }
                 },
             shape = OndaraTheme.shapes.large,
+            opaque = OndaraTheme.brandBackground && OndaraTheme.targetColors.isDark,
         ) {
             Column(Modifier.fillMaxWidth().padding(bottom = OndaraTheme.spacing.md)) {
                 Box(
@@ -733,9 +742,13 @@ fun OndaraDialog(
     }
 }
 
-internal val BrandBackgroundBottom = Color(0xFFF1F5F6)
+private val BrandLightBackgroundBottom = Color(0xFFF1F5F6)
+internal val BrandDarkBackgroundTop = Color(0xFF0B232A)
+internal val BrandDarkBackgroundBottom = Color(0xFF061519)
 
-/** Fondo fijo en Ondara claro. Los demás temas aplican su fondo y su grano. */
+internal fun brandBackgroundBottom(dark: Boolean): Color = if (dark) BrandDarkBackgroundBottom else BrandLightBackgroundBottom
+
+/** Fondo fijo en ambas apariencias de Ondara. Los demás temas aplican su fondo y su grano. */
 @Composable
 fun OndaraBackground(
     modifier: Modifier = Modifier,
@@ -743,7 +756,7 @@ fun OndaraBackground(
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     if (OndaraTheme.brandBackground) {
-        Box(modifier.fillMaxSize().brandBackground(), content = content)
+        Box(modifier.fillMaxSize().brandBackground(OndaraTheme.targetColors.isDark), content = content)
         return
     }
 
@@ -762,8 +775,10 @@ fun OndaraBackground(
     }
 }
 
-private fun Modifier.brandBackground(): Modifier = drawWithCache {
-    val brush = Brush.verticalGradient(listOf(Color.White, BrandBackgroundBottom))
+private fun Modifier.brandBackground(dark: Boolean): Modifier = drawWithCache {
+    // El petróleo gana luz detrás de la cabecera y profundidad bajo los controles flotantes.
+    val top = if (dark) BrandDarkBackgroundTop else Color.White
+    val brush = Brush.verticalGradient(listOf(top, brandBackgroundBottom(dark)))
     onDrawBehind { drawRect(brush) }
 }
 

@@ -96,7 +96,7 @@ fun MixCover(
     val key = CoverKey(
         id, artworkUrls.take(4), base.toArgb().takeIf { surface == null }, ink, OndaraTheme.spec.id,
         editorial = editorial,
-        shaded = surface != null && OndaraTheme.brandBackground && !OndaraTheme.lite,
+        shaded = surface != null && OndaraTheme.brandBackground && !OndaraTheme.targetColors.isDark && !OndaraTheme.lite,
     )
     val bitmap by produceState<Bitmap?>(null, key, dispatcher) {
         value = null
