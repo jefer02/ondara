@@ -37,10 +37,10 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | Ola | Tarea | Responsable | Estado |
 |---|---|---|---|
 | 0 | auditoría + interfaces | Claude | hecha (f8324ad) |
-| 1 | driver-nucleo | Codex | en curso |
+| 1 | driver-nucleo | Codex (6 commits) + Claude | hecha (cd89595, 080d984) — Codex llegó al límite de uso; la terminó Claude Code |
 | 1 | dsp-limpio | Codex | en curso |
 | 2 | driver-bitperfect | — | pendiente |
-| 2 | driver-volumen-hw | — | pendiente |
+| 2 | driver-volumen-hw | Claude (Codex sin cupo hasta las 14:21) | hecha (9114736) |
 | 3 | salidas-internas | — | pendiente |
 | 3 | ajustes-motor | — | pendiente |
 | 4 | verificacion-audio | — | pendiente |
@@ -51,6 +51,19 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
   arranque seguro y `SignalPathBuilder`. 18 tests JVM en verde.
 - 58945ee: `AudioEngineSettings` + `AudioEngineSettingsStore` (`files/audio_engine.json`), configuración por salida.
 - Briefs listos: `v7-driver-volumen-hw`, `v7-driver-bitperfect`, `v7-salidas-internas`.
+
+## driver-nucleo: reparto
+- Codex: feedback anclado al nominal + EMA y ppm, controles sin lock por eventfd, ADPF en hilo auxiliar, stats,
+  xxHash64 canónico (C++ y Kotlin), UAC3 compatible, Clock Selector, relectura UAC1, quirks JSON (TEAC UD-301 de
+  ALSA), corpus de 6 descriptores, estrés SPSC 10⁷ bytes y 10⁶ paquetes sin error acumulado.
+- Claude: revisión línea por línea; corregido que una URB con error dejaba de contar para la posición (el final de
+  pista se habría quedado esperando); hash verificado contra una implementación de referencia de XXH64; README de
+  tiempo real; refactor para detekt; integración.
+
+## driver-volumen-hw (Claude)
+Feature Unit en dB, `DacVolumeController` (arranque seguro, coalescencia, offset de preamp por hardware, recuerdo
+por DAC), `DacVolumePlayer` (sesión remota → `VolumeProviderCompat` absoluto, comprobado en el bytecode de Media3
+1.11.1), 8 tests nuevos.
 
 ## Siguiente paso exacto
 Revisar los resultados de la ola 1 (driver-nucleo, dsp-limpio), integrarlos en la rama, compilar y pasar tests.
