@@ -70,7 +70,29 @@ Notas:
 - DAC sin la frecuencia de la fuente: abre a la mejor de la misma familia (44,1 → 88,2 kHz), la posición sigue en
   fotogramas de la fuente y la pista no termina hasta que suenan las colas del SRC.
 
-## 5. Pendiente de medir en dispositivo
+## 5. DSD → PCM (`:core:dsp`, `dsd_measurements`, 4 ctest)
+
+Entrada: modulador sigma-delta de 2.º orden a 2,8224 MHz empaquetado en DoP v1.1 estéreo; salida float a 88,2 kHz.
+
+| Medición | Valor | Criterio | Estado |
+|---|---:|---|---|
+| 1 kHz a −6 dBFS (DSD64): error de ganancia | 0,00 dB | < 0,05 dB | OK |
+| 1 kHz a −6 dBFS (DSD128) | 0,00 dB | < 0,05 dB | OK |
+| Rechazo de un tono a 24 / 30 / 40 kHz | −100,9 / −115,4 / −137,3 dB | ≤ −100 dB | OK |
+| Patrón de silencio DSD 0x69 (RMS) | −335,5 dBFS | < −100 dBFS | OK |
+
+Extractor DSF/DFF y empaquetado DoP: 5 tests JVM con archivos sintéticos (marcadores alternos, orden de bits de
+DSF, desentrelazado de DFF, rechazo de DST, búsqueda por unidad).
+
+## 6. Salidas internas y controlador propio (tests JVM)
+
+- `InternalOutputs` (9): directo solo con confirmación del sistema, SRC propio a la frecuencia del mezclador,
+  bypass real con todo neutro, Bluetooth nunca directo ni bit a bit, sin SRC hacia un enlace desconocido.
+- `CleanDspStage` (3): 60 casos de troceo y aceptación parcial aleatorios con colas del SRC y recorte gapless exactos;
+  marcas de tiempo continuas a la frecuencia de salida; seek sin recorte inicial.
+- Reajuste del DAC (3): seek con la misma sesión, cambio de frecuencia sin liberar el USB, fallo → una liberación.
+
+## 7. Pendiente de medir en dispositivo
 
 Ver la lista de pruebas manuales de `docs/INFORME_v7.md`: hash VERIFIED con un DAC real, deriva del reloj (ppm) y
 carga del hilo USB, latencia de cambio de frecuencia, salida directa/AAudio en altavoz y cable.

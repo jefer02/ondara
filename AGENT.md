@@ -628,3 +628,31 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
 90. **Ruta de la señal honesta.** El sink USB publica `UsbRouteInfo` (códec, formato de la fuente, decisión,
     transporte HS/FS y sincronía) y `AudioRouteMonitor.signalPath` la combina con el volumen confirmado por el DAC
     y el estado de verificación. Nada se infiere que el sink no haga.
+91. **Salidas internas (altavoz, cable, Bluetooth)** (`InternalOutputs`, `InternalOutputRoute`, `CleanDspStage`).
+    Solo se alcanzan a través de Android: lo que Ondara controla es que, si hay que re-muestrear, lo haga **una vez**
+    su SRC hacia la frecuencia del mezclador (`PROPERTY_OUTPUT_SAMPLE_RATE`) o del enlace Bluetooth (solo si el
+    dispositivo declara una única frecuencia; si no, no se fuerza un SRC que Android repetiría), con limitador y
+    salida float sin dither. Con todo neutro no se arma nada (bypass real). DIRECTO solo si
+    `getDirectPlaybackSupport` (API 33+) o `isDirectPlaybackSupported` (29–32) lo confirman para el formato que se
+    entrega. Bluetooth nunca es directo ni bit a bit; el códec BT no tiene API pública sin permisos de sistema →
+    «Códec gestionado por el sistema». **Por qué una etapa delante del sink y no un `AudioProcessor`**: en Media3
+    1.11, con salida float y entrada de alta resolución, `DefaultAudioSink` no aplica procesadores propios, y en la
+    ruta entera todo pasa antes por `ToInt16PcmAudioProcessor` (comprobado en el bytecode). La etapa hace su propio
+    recorte gapless y, entre pistas, vacía las colas del SRC hacia el sink antes de reconfigurar. Límites: con EQ o
+    «saltar silencios» sigue la ruta de v5 (EQ en 16 bits y mezclador de Android) y la ruta lo dice; un cambio de
+    salida a mitad de pista no se re-decide hasta la siguiente pista; AAudio exclusivo no está implementado.
+92. **Cambio de formato y seek sin soltar el DAC** (`UsbDirectSession.retune`). Otra frecuencia o profundidad:
+    se detiene el flujo, alt 0, ajuste nuevo de la misma interfaz, reloj, espera del quirk y flujo nuevo, sin
+    cerrar la conexión ni liberar interfaces (se ahorra abrir, reclamar y releer descriptores). Seek: `flush` del
+    motor (posición y hash se reinician en el hilo USB con una generación nueva) y la misma sesión. El DAC se
+    suelta solo al pasar a Android, al reiniciar o al liberar el reproductor. Si el reajuste falla, el USB se
+    libera una vez y se reabre desde cero. El hueco del cambio **no está medido** (sin DAC).
+93. **DSD** (`DsdExtractor`, `DsdToPcm`). DSF y DFF (sin DST) se extraen como DoP v1.1 (24 bits a DSD/16,
+    marcadores 0x05/0xFA, orden de bits de DSF corregido) con un `DopMarker` en `Format.metadata`, que Media3
+    conserva hasta el sink: **una pista DoP nunca suena como PCM**. El controlador propio la lleva bit a bit (nunca
+    la re-muestrea ni le aplica frecuencia fija); con «DSD → PCM» en los ajustes, o si el DAC no admite 24 bits a
+    la frecuencia DoP, pasa a la ruta de Android, que la convierte en C++: FIR por tablas ÷8, medias bandas ÷2 y
+    FIR Kaiser de 301 tomas → 88,2 kHz (≥ 100,9 dB de rechazo desde 24 kHz, medido), encadenado con el único SRC
+    de Ondara si el mezclador va a otra frecuencia. El 0 dB SACD sale a −6 dBFS (sin recorte posible). DSD nativo
+    (formato RAW de UAC2) no está implementado: se usa DoP. Un DAC sin decodificador DoP reproduciría ruido:
+    por eso existe el modo «Convertir a PCM» por DAC.
