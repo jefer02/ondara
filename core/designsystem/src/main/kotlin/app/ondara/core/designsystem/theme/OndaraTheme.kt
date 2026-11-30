@@ -55,6 +55,11 @@ object OndaraTheme {
     val spec: ThemeSpec @Composable @ReadOnlyComposable get() = LocalThemeSpec.current
     val colors: OndaraColors @Composable @ReadOnlyComposable get() = LocalOndaraColors.current
 
+    /** Ondara claro conserva el tono de la portada en tintes casi blancos. */
+    val lightArtworkTints: Boolean
+        @Composable @ReadOnlyComposable
+        get() = spec.id == ThemeStore.DEFAULT_ID && !colors.isDark
+
     /** Colores finales para recursos rasterizados que se generan fuera del hilo principal. */
     val targetColors: OndaraColors @Composable @ReadOnlyComposable get() = LocalTargetColors.current ?: colors
     val type: OndaraTypography @Composable @ReadOnlyComposable get() = LocalOndaraTypography.current
@@ -76,7 +81,7 @@ object OndaraTheme {
     /** Paleta de la portada actual, o una neutra del tema. */
     val artwork: ArtworkPalette
         @Composable @ReadOnlyComposable
-        get() = LocalArtworkPalette.current ?: ArtworkPalette.from(LocalOndaraColors.current)
+        get() = LocalArtworkPalette.current ?: ArtworkPalette.from(if (lightArtworkTints) targetColors else colors)
 }
 
 /** `true` si el usuario desactivó las animaciones del sistema (ajustes de accesibilidad). */

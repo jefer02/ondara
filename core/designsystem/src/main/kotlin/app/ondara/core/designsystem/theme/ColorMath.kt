@@ -11,6 +11,12 @@ object ColorMath {
     const val AA_TEXT = 4.5
     const val AA_LARGE = 3.0
 
+    private const val RGB_MAX = 255f
+    private const val LIGHT_TINT_LIGHTNESS = 0.97f
+    private const val MIN_ARTWORK_CHROMA = 0.04f
+    private const val LIGHT_TINT_MIN_SATURATION = 0.24f
+    private const val LIGHT_TINT_MAX_SATURATION = 0.36f
+
     fun parseHex(hex: String): Int {
         val h = hex.trim().removePrefix("#")
         return when (h.length) {
@@ -89,6 +95,25 @@ object ColorMath {
         val mx = max(r, max(g, b))
         val mn = min(r, min(g, b))
         return if (mx == 0f) 0f else (mx - mn) / mx
+    }
+
+    /** Tinte HSL casi blanco para superficies claras. Usa [neutral] si la portada apenas tiene croma. O(1). */
+    fun lightArtworkTint(artwork: Int, neutral: Int): Int {
+        val red = artwork shr 16 and 0xFF
+        val green = artwork shr 8 and 0xFF
+        val blue = artwork and 0xFF
+        val minChannel = minOf(red, green, blue)
+        val range = maxOf(red, green, blue) - minChannel
+        val chroma = range / RGB_MAX
+        if (chroma < MIN_ARTWORK_CHROMA) return neutral
+
+        val saturation = LIGHT_TINT_MIN_SATURATION + chroma * (LIGHT_TINT_MAX_SATURATION - LIGHT_TINT_MIN_SATURATION)
+        val tintRange = (1f - abs(2f * LIGHT_TINT_LIGHTNESS - 1f)) * saturation * RGB_MAX
+        val tintMin = LIGHT_TINT_LIGHTNESS * RGB_MAX - tintRange / 2f
+
+        // Las posiciones relativas de los canales determinan el tono HSL y se conservan al reescalarlos.
+        fun tint(channel: Int) = (tintMin + (channel - minChannel) * tintRange / range).roundToInt()
+        return (0xFF shl 24) or (tint(red) shl 16) or (tint(green) shl 8) or tint(blue)
     }
 
     /**

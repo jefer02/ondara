@@ -36,4 +36,41 @@ class AppearanceTest {
         assertTrue(ratio(light.accent, light.background) >= 4.5, "acento ${ratio(light.accent, light.background)}")
         assertTrue(ratio(light.onAccent, light.accent) >= 4.5)
     }
+
+    @Test
+    fun `una portada oscura y apagada produce un tinte casi blanco con el mismo tono`() {
+        val light = theme("ondara").colors.light!!
+        val tint = ColorMath.lightArtworkTint(ColorMath.parseHex("#35433C"), ColorMath.parseHex(light.background))
+        val red = tint shr 16 and 0xFF
+        val green = tint shr 8 and 0xFF
+        val blue = tint and 0xFF
+        // La semisuma del mayor y menor canal da L en HSL. El azul queda a mitad entre ambos.
+        assertEquals(0.97, (red + green) / 510.0, 0.002)
+        assertTrue(red < blue && blue < green)
+        assertEquals((red + green) / 2.0, blue.toDouble(), 1.0)
+    }
+
+    @Test
+    fun `las portadas casi neutras conservan el neutro de cada superficie`() {
+        val light = theme("ondara").colors.light!!
+        for (surface in listOf(light.background, light.surface)) {
+            val neutral = ColorMath.parseHex(surface)
+            for (artwork in listOf("#202020", "#2A302C")) {
+                assertEquals(neutral, ColorMath.lightArtworkTint(ColorMath.parseHex(artwork), neutral))
+            }
+        }
+    }
+
+    @Test
+    fun `los tintes claros mantienen AA para el texto de Ondara`() {
+        val light = theme("ondara").colors.light!!
+        val neutral = ColorMath.parseHex(light.background)
+        for (artwork in listOf("#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#00FFFF", "#FF00FF", "#35433C", "#000000")) {
+            val tint = ColorMath.lightArtworkTint(ColorMath.parseHex(artwork), neutral)
+            for (text in listOf(light.onBackground, light.onMuted, light.accent)) {
+                val contrast = ColorMath.contrast(ColorMath.parseHex(text), tint)
+                assertTrue(contrast >= ColorMath.AA_TEXT, "$artwork con $text: $contrast")
+            }
+        }
+    }
 }

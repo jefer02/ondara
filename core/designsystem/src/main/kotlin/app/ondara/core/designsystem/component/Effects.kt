@@ -6,6 +6,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
@@ -57,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.theme.ArtworkPalette
+import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
 import app.ondara.core.designsystem.theme.LocalLiteMode
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -170,6 +173,9 @@ private class MeshShader {
     val brush = ShaderBrush(shader)
 }
 
+private const val MESH_COLOR_TRANSITION_MS = 800
+private const val MESH_FOURTH_FOCUS_DIM = 0.8f
+
 /**
  * Fondo "mesh gradient" animado, firma visual de Ondara.
  *
@@ -178,19 +184,24 @@ private class MeshShader {
  *
  * Los colores salen de la portada y transicionan en 800 ms al cambiar de canción. Todo se anima
  * en la fase de dibujo (uniforms), sin recomponer. Con "reducir animaciones" el fondo queda estático.
+ * En Ondara claro los focos se derivan en HSL; [dim] se aplica a la mezcla de los demás temas y modos.
  */
 @Composable
 fun MeshGradientBackground(palette: ArtworkPalette, modifier: Modifier = Modifier, dim: Float = 0.45f) {
-    val base = OndaraTheme.colors.background
+    val light = OndaraTheme.lightArtworkTints
+    val base = if (light) OndaraTheme.targetColors.background else OndaraTheme.colors.background
     // En modo ligero el fondo queda quieto: animarlo obliga a redibujar la pantalla entera en cada fotograma.
     val reduced = OndaraTheme.motion.reduced || OndaraTheme.lite
     val blur = OndaraTheme.blurEffects
-    fun shade(c: Color) = androidx.compose.ui.graphics.lerp(c, base, dim)
-    val spec = tween<Color>(800)
-    val c0 by animateColorAsState(shade(palette.dominant), spec, label = "mesh0")
-    val c1 by animateColorAsState(shade(palette.vibrant), spec, label = "mesh1")
-    val c2 by animateColorAsState(shade(palette.muted), spec, label = "mesh2")
-    val c3 by animateColorAsState(androidx.compose.ui.graphics.lerp(palette.dominant, base, 0.8f), spec, label = "mesh3")
+    val lightTints = if (light) remember(palette.dominant, palette.vibrant, palette.muted, base) {
+        fun tint(color: Color) = Color(ColorMath.lightArtworkTint(color.toArgb(), base.toArgb()))
+        Triple(tint(palette.dominant), tint(palette.vibrant), tint(palette.muted))
+    } else null
+    val spec = if (light && reduced) snap<Color>() else tween<Color>(MESH_COLOR_TRANSITION_MS)
+    val c0 by animateColorAsState(lightTints?.first ?: lerp(palette.dominant, base, dim), spec, label = "mesh0")
+    val c1 by animateColorAsState(lightTints?.second ?: lerp(palette.vibrant, base, dim), spec, label = "mesh1")
+    val c2 by animateColorAsState(lightTints?.third ?: lerp(palette.muted, base, dim), spec, label = "mesh2")
+    val c3 by animateColorAsState(if (light) base else lerp(palette.dominant, base, MESH_FOURTH_FOCUS_DIM), spec, label = "mesh3")
     var time by remember { mutableFloatStateOf(0f) }
     if (!reduced) {
         LaunchedEffect(Unit) {

@@ -186,8 +186,8 @@ fun PlaylistCover(
 }
 
 /**
- * Tarjeta grande vertical de "Top Picks" (≈ 70 % del ancho): portada arriba y una base con el color
- * dominante de la portada, con la etiqueta ("Porque escuchaste X") y el título.
+ * Tarjeta grande vertical de "Top Picks" (≈ 70 % del ancho): portada arriba y una base teñida
+ * con la paleta de la portada, con la etiqueta ("Porque escuchaste X") y el título.
  */
 @Composable
 fun TopPickCard(pick: TopPick, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -196,8 +196,10 @@ fun TopPickCard(pick: TopPick, onClick: () -> Unit, modifier: Modifier = Modifie
     val playlist = (item as? MusicItem.PlaylistItem)?.playlist
     val image = playlist?.artworkUrls?.firstOrNull() ?: item.imageUrl()
     val palette = rememberArtworkPalette(image)
+    val light = OndaraTheme.lightArtworkTints
     val base = when {
         OndaraTheme.spec.ditherArtwork -> colors.surface
+        light -> rememberLightArtworkTint(palette?.muted, OndaraTheme.targetColors.surface)
         palette != null -> lerp(palette.muted, colors.background, 0.65f)
         else -> colors.surfaceHigh
     }
@@ -216,7 +218,8 @@ fun TopPickCard(pick: TopPick, onClick: () -> Unit, modifier: Modifier = Modifie
                 Artwork(image, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720)
             }
             // Funde la portada con la base de color.
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp).background(Brush.verticalGradient(listOf(Color.Transparent, base))))
+            val clear = if (light) base.copy(alpha = 0f) else Color.Transparent
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp).background(Brush.verticalGradient(listOf(clear, base))))
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.lg).padding(top = OndaraTheme.spacing.xs, bottom = OndaraTheme.spacing.lg)) {
             Label(app.ondara.core.model.distinctPickLabel(pick.label, item.titleText()), color = onBase)
@@ -265,8 +268,8 @@ fun <T : Any> Carousel(
 data class ImmersiveColors(val page: Color, val content: Color, val artworkTop: Color = page)
 
 /**
- * Deriva el color de fondo de una página inmersiva del color dominante de su imagen: se mezcla con
- * el fondo del tema para que no deslumbre, y el texto se fuerza a AA (búsqueda binaria, O(log 1/ε)).
+ * Deriva el fondo de una página inmersiva del color dominante de su imagen. Ondara claro usa un
+ * tinte HSL. El texto se fuerza a AA (búsqueda binaria, O(log 1/ε)).
  * En los temas mate (sin blur) la página conserva el fondo del tema.
  */
 @Composable
@@ -275,10 +278,22 @@ fun rememberImmersiveColors(imageUrl: String?): ImmersiveColors {
     val matte = OndaraTheme.materials.blur.value <= 0f
     val palette = rememberArtworkPalette(imageUrl)
     val dominant = palette?.dominant
-    return remember(dominant, palette?.top, colors.background, colors.onBackground, matte) {
-        val page = if (dominant == null || matte) colors.background else lerp(dominant, colors.background, if (colors.isDark) 0.42f else 0.6f)
+    val lightTint = if (dominant != null && !matte && OndaraTheme.lightArtworkTints) {
+        rememberLightArtworkTint(dominant, OndaraTheme.targetColors.background)
+    } else null
+    return remember(dominant, palette?.top, colors.background, colors.onBackground, colors.isDark, matte, lightTint) {
+        val page = when {
+            lightTint != null -> lightTint
+            dominant == null || matte -> colors.background
+            else -> lerp(dominant, colors.background, if (colors.isDark) 0.42f else 0.6f)
+        }
         ImmersiveColors(page, Color(ColorMath.ensureContrast(colors.onBackground.toArgb(), page.toArgb())), palette?.top ?: page)
     }
+}
+
+@Composable
+private fun rememberLightArtworkTint(artwork: Color?, neutral: Color): Color = remember(artwork, neutral) {
+    if (artwork == null) neutral else Color(ColorMath.lightArtworkTint(artwork.toArgb(), neutral.toArgb()))
 }
 
 /**
