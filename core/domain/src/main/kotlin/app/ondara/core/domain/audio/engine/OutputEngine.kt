@@ -94,6 +94,8 @@ data class OutputCapabilities(
     /** Frecuencia del mezclador o del enlace Bluetooth, si el destino la impone. */
     val nativeSampleRateHz: Int? = null,
     val deviceName: String? = null,
+    /** Contenedores enteros que ofrece el destino (en USB: uno por ajuste alternativo). Vacío = se deduce de [maxIntegerBits]. */
+    val integerContainers: Set<SampleEncoding> = emptySet(),
 )
 
 sealed interface OpenResult {
