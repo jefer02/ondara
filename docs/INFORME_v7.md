@@ -77,7 +77,23 @@ tomado de ALSA) y el corpus de 6 descriptores son de fuentes públicas, no de pr
 
 ## 5. Altavoz, cable y Bluetooth en el teléfono de prueba
 
-_(se completa al integrar `salidas-internas`)_. Sin teléfono no se pudo leer la frecuencia ni el códec reales.
+**No hubo teléfono de prueba**, así que no se pudo leer la frecuencia ni el códec reales. Esto es lo que hace el
+código (decisión 91):
+
+- **Altavoz y cable**:
+  - Si `getDirectPlaybackSupport` (API 33+) o `isDirectPlaybackSupported` (29–32) confirman salida directa para el
+    formato de la fuente, la ruta es «Directo».
+  - Si no, el SRC de Ondara (libsoxr VHQ) lleva la señal a la frecuencia del mezclador
+    (`PROPERTY_OUTPUT_SAMPLE_RATE`, normalmente 48 kHz). Usa limitador y salida float, así que el SRC de Android no
+    actúa.
+  - Con la fuente ya a esa frecuencia y sin preamp, no se procesa nada.
+- **Bluetooth**: nunca es directo ni bit a bit.
+  - Si el dispositivo declara una única frecuencia de enlace, Ondara re-muestrea hacia ella. Si no, no fuerza un
+    SRC que Android repetiría.
+  - El códec no se puede leer sin permisos de sistema: se muestra «Códec gestionado por el sistema».
+  - El botón «Opciones de Bluetooth» explica que el códec y LDAC se eligen en las opciones de desarrollador.
+- **DSD por estas salidas**: se convierte a PCM a 88,2 kHz con un filtro de ≥ 100 dB y, si hace falta, pasa por el
+  mismo SRC único.
 
 ## 6. Presupuesto de tokens
 
@@ -102,8 +118,8 @@ _(se completa al final)_
 4. Poner un preamp de +6 dB:
    - con ganancia por hardware: se aplica en el DAC y se conserva el bit a bit;
    - si no: aparece el aviso de que se pierde el bit‑perfect y la ruta pasa a «Procesado» con limitador.
-5. Desconectar el DAC en plena canción. No debe haber cierre de la app y la reproducción sigue (o se pausa, según
-   el ajuste) por la salida del teléfono.
+5. Desconectar el DAC en plena canción. La app no debe cerrarse y la reproducción debe pausarse, como al quitar
+   unos auriculares; no debe seguir sonando por el altavoz. Al pulsar reproducir, suena por la salida del teléfono.
 6. Altavoz y auriculares Bluetooth en modo «Procesado HQ». La ruta muestra el SRC de Ondara a la frecuencia de la
    salida, el limitador y el dither, y no debe oírse recorte con un máster caliente.
 7. Reproducir un FLAC de 44,1 kHz en un DAC que no admita 44,1. La ruta debe decir «re-muestreado por Ondara ·
