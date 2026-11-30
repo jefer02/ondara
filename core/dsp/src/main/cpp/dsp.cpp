@@ -13,11 +13,9 @@ static bool valid(Encoding e, int bits) {
          bits <= (e == Encoding::INT24_IN_32 ? 24 : bytes(e) * 8);
 }
 bool DspChain::configure(const DspConfig &config) {
-  c = config;
+  const auto &c = config;
   if (c.inRate < 8000 || c.outRate < 8000 || c.inRate > 768000 ||
-      c.outRate > 768000 ||
-      std::max(c.inRate, c.outRate) > 16 * std::min(c.inRate, c.outRate) ||
-      c.channels < 1 || c.channels > 32 ||
+      c.outRate > 768000 || c.channels < 1 || c.channels > 32 ||
       !valid(c.inEncoding, c.inValidBits) ||
       !valid(c.outEncoding, c.outValidBits) ||
       !(c.ceilingDbtp >= -3 && c.ceilingDbtp <= -.1 && c.releaseMs >= 50 &&
@@ -27,6 +25,7 @@ bool DspChain::configure(const DspConfig &config) {
     return false;
   if (!src.configure(c.inRate, c.outRate, c.channels, c.srcQuality))
     return false;
+  this->c = config;
   gain.factor = linear(c.preGainDb);
   volume.configure(c.volumeDb);
   enabled = c.preGainDb > 0 || c.limiterEnabled;
@@ -80,14 +79,26 @@ int DspChain::finish(double *data, int n, uint8_t *out, bool flushing) {
   int written = 0;
   for (int i = 0; i < n; ++i) {
     double *x = data + i * c.channels;
-    bool changed = fromEq || gain.factor != 1 || c.inRate != c.outRate ||
+    bool changed = gain.factor != 1 || c.inRate != c.outRate ||
                    c.outValidBits < c.inValidBits ||
                    (c.inEncoding == Encoding::FLOAT32 &&
                     c.outEncoding != Encoding::FLOAT32);
+    // Un bloque double puede proceder de un EQ en bypass. Conserva el PCM que
+    // ya cae exactamente en la rejilla del destino.
+    if (fromEq && !changed && !flushing) {
+      for (int ch = 0; ch < c.channels && !changed; ++ch) {
+        if (c.outEncoding == Encoding::FLOAT32)
+          changed = double(float(x[ch])) != x[ch];
+        else {
+          double scaled = std::ldexp(x[ch], c.outValidBits - 1);
+          changed = std::round(scaled) != scaled || x[ch] >= 1 || x[ch] < -1;
+        }
+      }
+    }
     if (volume.active())
       changed |= volume.apply(x, c.channels);
     if (enabled) {
-      changed |= limiter.apply(x);
+      changed = limiter.apply(x, changed);
       if (!flushing)
         tail = std::min(tail + 1, limiter.latencyFrames());
       if (!limiter.ready())
@@ -95,7 +106,7 @@ int DspChain::finish(double *data, int n, uint8_t *out, bool flushing) {
     }
     bool noise = c.outEncoding != Encoding::FLOAT32 &&
                  c.dither != Dither::OFF &&
-                 (c.dither != Dither::AUTO || changed || (enabled && altered));
+                 (c.dither != Dither::AUTO || changed);
     altered |= changed || noise;
     for (int ch = 0; ch < c.channels; ++ch) {
       quant.write(x[ch], ch, noise, out);
@@ -117,12 +128,15 @@ int DspChain::process(const uint8_t *pcm, const double *dbl, int n,
     return n;
   }
   fromEq = dbl != nullptr;
+  auto rawDouble = reinterpret_cast<const uint8_t *>(dbl);
   int written = 0, produced = 0;
   for (int pos = 0; pos < n;) {
-    int frames = std::min(256, n - pos);
+    int frames =
+        std::min({256, n - pos, int(int64_t(4096) * c.inRate / c.outRate)});
     for (int i = 0; i < frames * c.channels; ++i) {
       if (dbl) {
-        std::memcpy(&input[i], dbl++, sizeof(double));
+        std::memcpy(&input[i], rawDouble, sizeof(double));
+        rawDouble += sizeof(double);
       } else {
         input[i] = decode(pcm, c.inEncoding, c.inValidBits);
         pcm += inSize;
@@ -135,8 +149,8 @@ int DspChain::process(const uint8_t *pcm, const double *dbl, int n,
       int limit =
           int((int64_t(pos + frames) * c.outRate + c.inRate - 1) / c.inRate);
       samples = converted.data();
-      count = src.process(input.data(), frames, samples,
-                          std::min(4096, limit - produced));
+      count = src.processBlock(input.data(), frames, samples,
+                               std::min(4096, limit - produced));
       if (count < 0)
         return -1;
     }

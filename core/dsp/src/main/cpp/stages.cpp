@@ -8,6 +8,9 @@ constexpr double pi = 3.14159265358979323846;
 double linear(double db) { return std::pow(10., db / 20.); }
 Resampler::~Resampler() { soxr_delete(handle); }
 bool Resampler::configure(int inRate, int outRate, int ch, Quality q) {
+  if (inRate < 8000 || outRate < 8000 || inRate > 768000 || outRate > 768000 ||
+      ch < 1 || ch > 32)
+    return false;
   soxr_delete(handle);
   handle = nullptr;
   channels = ch;
@@ -18,6 +21,8 @@ bool Resampler::configure(int inRate, int outRate, int ch, Quality q) {
   auto quality = soxr_quality_spec(q == Quality::HIGH ? SOXR_HQ : SOXR_VHQ,
                                    SOXR_LINEAR_PHASE | SOXR_DOUBLE_PRECISION |
                                        SOXR_HI_PREC_CLOCK);
+  if (q == Quality::VERY_HIGH)
+    quality.precision = 32;
   quality.passband_end = .99;
   auto io = soxr_io_spec(SOXR_FLOAT64_I, SOXR_FLOAT64_I);
   auto runtime = soxr_runtime_spec(1);
@@ -27,7 +32,8 @@ bool Resampler::configure(int inRate, int outRate, int ch, Quality q) {
 }
 // O(n·t); limita la ocupación de las FIFO incluso con bloques externos largos.
 int Resampler::process(const double *in, int frames, double *out, int cap) {
-  if (frames < 0 || cap < 0 || cap < int64_t(frames) * dest / source)
+  if (frames < 0 || cap < 0 || !source ||
+      int64_t(cap) * source < int64_t(frames) * dest)
     return -1;
   if (!handle) {
     std::memmove(out, in, size_t(frames) * channels * sizeof(double));
@@ -35,20 +41,28 @@ int Resampler::process(const double *in, int frames, double *out, int cap) {
   }
   int done = 0;
   for (int pos = 0; pos < frames;) {
-    int n = std::min(256, frames - pos);
+    int n = std::min({256, frames - pos, int(int64_t(4096) * source / dest)});
     int limit = int((int64_t(pos + n) * dest + source - 1) / source);
-    size_t got = 0;
-    if (soxr_process(handle, in + size_t(pos) * channels, n, nullptr,
-                     out + size_t(done) * channels,
-                     std::min({4096, cap - done, limit - done}), &got))
+    int got = processBlock(in + size_t(pos) * channels, n,
+                           out + size_t(done) * channels,
+                           std::min(4096, limit - done));
+    if (got < 0)
       return -1;
-    done += int(got);
+    done += got;
     pos += n;
   }
   return done;
 }
+int Resampler::processBlock(const double *in, int n, double *out, int cap) {
+  size_t got = 0;
+  if (soxr_process(handle, in, n, nullptr, out, cap, &got))
+    return -1;
+  return int(got);
+}
 int Resampler::drain(double *out, int cap) {
   size_t got = 0;
+  if (cap <= 0)
+    return 0;
   if (handle &&
       soxr_process(handle, nullptr, 0, nullptr, out, std::min(cap, 4096), &got))
     return -1;
@@ -91,6 +105,7 @@ void TruePeakLimiter::configure(int rate, int ch, double db, double ms) {
   ceiling = linear(db);
   release = -std::expm1(-1000. / (rate * ms));
   history.resize(ch * 2 * taps);
+  changedHistory.resize(latency + 1);
   delay.resize((latency + 1) * ch);
   queue.resize(window + 2);
   for (int p = 1; p < 4; ++p) {
@@ -108,14 +123,16 @@ void TruePeakLimiter::configure(int rate, int ch, double db, double ms) {
 }
 void TruePeakLimiter::reset() {
   std::fill(history.begin(), history.end(), 0);
+  std::fill(changedHistory.begin(), changedHistory.end(), 0);
   std::fill(delay.begin(), delay.end(), 0);
   frame = head = count = 0;
   gain = minimum = 1;
 }
 // O(c·4·t). Histórico duplicado para productos contiguos. Deque O(1)
 // amortizado.
-bool TruePeakLimiter::apply(double *x) {
+bool TruePeakLimiter::apply(double *x, bool changed) {
   int h = frame % taps, slot = frame % (latency + 1);
+  changedHistory[slot] = changed;
   double peak = 0;
   for (int c = 0; c < channels; ++c) {
     double *row = history.data() + c * 2 * taps;
@@ -131,7 +148,9 @@ bool TruePeakLimiter::apply(double *x) {
     delay[slot * channels + c] = x[c];
   }
   // Margen de reconstrucción para los máximos entre fases del detector ×4.
-  double need = peak > ceiling ? ceiling * .95 / peak : 1.;
+  constexpr double betweenPhases = 0.9238795325112867; // cos(π/8)
+  double estimatedPeak = peak / betweenPhases;
+  double need = estimatedPeak > ceiling ? ceiling / estimatedPeak : 1.;
   int size = int(queue.size());
   if (count && queue[head].index < frame - window) {
     head = (head + 1) % size;
@@ -144,6 +163,10 @@ bool TruePeakLimiter::apply(double *x) {
   double target = queue[head].gain;
   gain = target < gain ? std::max(target, gain - 1. / window)
                        : gain + release * (target - gain);
+  // Una cola exponencial por debajo de la resolución PCM32 ya puede volver al
+  // bypass.
+  if (target == 1 && 1 - gain < 1e-12)
+    gain = 1;
   minimum = std::min(minimum, gain);
   int read = (slot + 1) % (latency + 1);
   for (int c = 0; c < channels; ++c) {
@@ -152,7 +175,7 @@ bool TruePeakLimiter::apply(double *x) {
       x[c] *= gain;
   }
   ++frame;
-  return gain != 1;
+  return gain != 1 || changedHistory[read];
 }
 double TruePeakLimiter::reduction() const { return -20 * std::log10(minimum); }
 // xorshift128+, O(1); 53 bits significativos por uniforme.

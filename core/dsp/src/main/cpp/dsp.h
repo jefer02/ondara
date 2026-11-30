@@ -22,6 +22,8 @@ struct DspConfig {
 int bytes(Encoding);
 double linear(double db);
 class Resampler {
+  friend class DspChain;
+  int processBlock(const double *, int, double *, int);
   soxr_t handle = nullptr;
   int channels = 0, source = 0, dest = 0;
 
@@ -60,6 +62,7 @@ class TruePeakLimiter {
     double gain;
   };
   std::vector<Entry> queue;
+  std::vector<uint8_t> changedHistory;
   std::vector<double> history, delay;
   int channels = 0, window = 0, latency = 0, head = 0, count = 0;
   int64_t frame = 0;
@@ -68,7 +71,7 @@ class TruePeakLimiter {
 public:
   void configure(int rate, int ch, double ceilingDb, double releaseMs);
   void reset();
-  bool apply(double *x);
+  bool apply(double *x, bool changed);
   double reduction() const;
   int latencyFrames() const { return latency; }
   bool ready() const { return frame > latency; }
@@ -78,6 +81,7 @@ class Ditherer {
   double uniform();
 
 public:
+  Ditherer() { reset(); }
   void reset() {
     a = 0xe92f7f48d313979bULL;
     b = 0x103dc8f7aa281cb9ULL;
