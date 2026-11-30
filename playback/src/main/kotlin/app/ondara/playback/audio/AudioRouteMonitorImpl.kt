@@ -128,6 +128,15 @@ class AudioRouteMonitorImpl @Inject constructor(
     @Volatile
     private var usbRoute: UsbRouteInfo? = null
 
+    /**
+     * Ruta de las salidas internas para el reproductor principal. Publica solo si el controlador USB no tiene la
+     * ruta (sus datos mandan mientras tiene el DAC).
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal fun internalRoute(): InternalOutputRoute = InternalOutputRoute(audio, { route.value }, engineSettings) { result ->
+        if (usbRoute == null) publishRoute(result?.decision, result?.report)
+    }
+
     /** Configuración del motor por salida (para recrear la cadena si cambia la del DAC conectado). */
     internal val engineConfigs get() = engineSettings.configs
 

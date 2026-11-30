@@ -322,7 +322,12 @@ class PlayerFactory @Inject constructor(
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
                 val direct = if (handleAudioFocus) usbDirectSink() else null
-                return DeviceAudioSink(sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested }) {
+                // Solo el reproductor principal decide y publica la ruta de las salidas internas.
+                val internal = if (handleAudioFocus) routes.internalRoute() else null
+                return DeviceAudioSink(
+                    sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested },
+                    internal = internal?.let { route -> route::plan },
+                ) {
                     !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence)
                 }
             }

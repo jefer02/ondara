@@ -5,12 +5,17 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
+import app.ondara.core.dsp.DspChainConfig
+import app.ondara.playback.audio.CleanDspStage
+import app.ondara.playback.audio.DspPort
 import app.ondara.playback.audio.FlacReference
+import app.ondara.playback.audio.HqPlan
 import app.ondara.playback.audio.UsbDirectAudioSink
 import app.ondara.playback.audio.UsbPcm
 import java.nio.ByteBuffer
@@ -20,6 +25,9 @@ import java.nio.ByteBuffer
  * configurar cada pista: la de alta resolución **solo** para PCM de más de 16 bits (FLAC/ALAC/WAV de 24 bits,
  * float) sin EQ ni saltar silencios; todo lo demás (YouTube, MP3, AAC, Opus a 16 bits) va por la ruta procesada,
  * idéntica a la de v5. O(1).
+ *
+ * v7: en altavoz, cable y Bluetooth, [internal] decide la ruta de cada pista; si la cadena de Ondara tiene trabajo
+ * (SRC hacia el mezclador o el enlace, ganancia), una [CleanDspStage] va delante del sink float de alta resolución.
  */
 @UnstableApi
 internal class DeviceAudioSink(
@@ -27,8 +35,14 @@ internal class DeviceAudioSink(
     private val processed: AudioSink,
     private val direct: UsbDirectAudioSink? = null,
     private val directRequested: () -> Boolean = { false },
+    private val internal: ((Format, Int?, String?, Boolean) -> HqPlan?)? = null,
+    private val dspChain: (DspChainConfig) -> DspPort? = DspPort::native,
     private val needsProcessing: () -> Boolean,
 ) : AudioSink {
+    /** Etapa HQ activa delante de [highResolution] (ruta PROCESSED de una salida interna), o `null`. */
+    private var stage: CleanDspStage? = null
+    private val writeActive: (ByteBuffer, Long) -> Boolean = { out, timeUs -> active.handleBuffer(out, timeUs, 1) }
+
     private var active = processed
     private var configuration: Configuration? = null
     private var pending: Configuration? = null
@@ -61,7 +75,7 @@ internal class DeviceAudioSink(
         decodedSourceBits = null
         decodedFlac = null
         decodedCodec = null
-        if (active === direct || directRequested()) {
+        if (active === direct || stage != null || directRequested()) {
             pending = next
         } else {
             select(next)
@@ -79,18 +93,36 @@ internal class DeviceAudioSink(
                 return
             }
         }
-        configureAndroid(next.sink)
+        configureAndroid(next)
     }
 
-    private fun configureAndroid(config: AudioSink.AudioSinkConfig) {
-        val next = sinkFor(config.format)
-        if (next !== active) {
+    private fun configureAndroid(next: Configuration) {
+        closeStage()
+        val format = next.sink.format
+        val processing = needsProcessing()
+        val plan = internal?.invoke(format, next.sourceBits, next.codec, processing)
+        val chain = plan?.let { dspChain(it.dsp) }
+        val target = if (chain != null) highResolution else sinkFor(format)
+        if (target !== active) {
             active.pause()
             active.flush()
-            active = next
+            active = target
         }
-        active.configure(config)
+        if (plan != null && chain != null) {
+            stage = CleanDspStage(
+                chain, plan.dsp.input.frameBytes, plan.dsp.output.frameBytes, format.sampleRate, plan.outputRateHz,
+                encoderDelay = if (next.resumed) 0 else format.encoderDelay, encoderPadding = format.encoderPadding,
+            )
+            active.configure(AudioSink.AudioSinkConfig.Builder(floatFormat(format.channelCount, plan.outputRateHz)).build())
+        } else {
+            active.configure(next.sink)
+        }
         if (playing) active.play()
+    }
+
+    private fun closeStage() {
+        stage?.close()
+        stage = null
     }
 
     override fun configure(format: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
@@ -112,7 +144,12 @@ internal class DeviceAudioSink(
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int): Boolean {
         pending?.let { next ->
             if (continueDirect(next)) return@let
-            if (configuration != null && active.hasPendingData()) {
+            val hq = stage
+            if (hq != null) {
+                // Pista siguiente por Android: las colas del SRC van al sink, que sigue sin hueco (gapless).
+                if (!hq.drain(writeActive)) return false
+                closeStage()
+            } else if (configuration != null && active.hasPendingData()) {
                 active.playToEndOfStream()
                 if (active.hasPendingData()) return false
             }
@@ -124,6 +161,7 @@ internal class DeviceAudioSink(
             initialPosition = buffer.position()
             androidPresentationTimeUs = presentationTimeUs
         }
+        stage?.let { return finishBuffer(it.handle(buffer, androidPresentationTimeUs, writeActive)) }
         if (active === direct) {
             val consumed = direct.failure == null && direct.handleBuffer(buffer, presentationTimeUs, count)
             if (direct.failure == null || consumed) return finishBuffer(consumed)
@@ -148,7 +186,7 @@ internal class DeviceAudioSink(
         val frameBytes = checkNotNull(UsbPcm.from(config.format)).bytes * config.format.channelCount
         val frames = (buffer.position() - initialPosition) / frameBytes
         androidPresentationTimeUs = presentationTimeUs + frames.toLong() * C.MICROS_PER_SECOND / config.format.sampleRate
-        configureFromBuffer(config.format) { configureAndroid(config) }
+        configureFromBuffer(config.format) { configureAndroid(checkNotNull(configuration)) }
         listener?.onPositionDiscontinuity()
     }
 
@@ -165,9 +203,13 @@ internal class DeviceAudioSink(
         return consumed
     }
 
-    override fun playToEndOfStream() = active.playToEndOfStream()
-    override fun isEnded() = active.isEnded
-    override fun hasPendingData() = active.hasPendingData()
+    override fun playToEndOfStream() {
+        if (stage?.drain(writeActive) == false) return
+        active.playToEndOfStream()
+    }
+
+    override fun isEnded() = stage?.hasPending != true && active.isEnded
+    override fun hasPendingData() = stage?.hasPending == true || active.hasPendingData()
     override fun play() {
         playing = true
         active.play()
@@ -180,6 +222,7 @@ internal class DeviceAudioSink(
     override fun flush() {
         val reselect = active === direct || pending != null || directRequested()
         active.flush()
+        stage?.flush()
         if (reselect) {
             pending = pending ?: configuration?.copy(resumed = true)
             configuration = null
@@ -191,11 +234,13 @@ internal class DeviceAudioSink(
         flush()
         both { reset() }
         direct?.reset()
+        closeStage()
         pending = null
         active = processed
     }
 
     override fun release() {
+        closeStage()
         both { release() }
         direct?.release()
     }
@@ -228,6 +273,14 @@ internal class DeviceAudioSink(
     override fun setOffloadDelayPadding(delay: Int, padding: Int) = both { setOffloadDelayPadding(delay, padding) }
     override fun setVolume(volume: Float) = both { setVolume(volume) }
 }
+
+/** Lo que entrega la etapa HQ al sink float: Media3 lo pasa tal cual a un `AudioTrack` float. */
+private fun floatFormat(channels: Int, sampleRate: Int): Format = Format.Builder()
+    .setSampleMimeType(MimeTypes.AUDIO_RAW)
+    .setPcmEncoding(androidx.media3.common.C.ENCODING_PCM_FLOAT)
+    .setChannelCount(channels)
+    .setSampleRate(sampleRate)
+    .build()
 
 /** PCM de alta resolución: lo único que justifica la ruta float sin procesadores. */
 private val HIGH_RESOLUTION = setOf(
