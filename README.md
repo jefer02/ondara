@@ -79,6 +79,11 @@ Metrolist; cada archivo lo indica en su cabecera con el archivo de origen.
 | [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) | Dependencia: descifrado de firmas y extracción de streams. |
 | [LRCLIB](https://lrclib.net) | API pública de letras sincronizadas. |
 | KuGou | Letras KRC; el esquema de decodificación (XOR de 16 bytes + zlib) es conocimiento público de la comunidad. |
+| [libsoxr](https://sourceforge.net/projects/soxr/) 0.1.3 (LGPL-2.1+) | **Código incluido** en `core/dsp/src/main/cpp/third_party/soxr` (motor CR64, FIFO preasignadas): re-muestreo VHQ de fase lineal del motor v7. Fuentes, avisos y reglas de compilación incluidos para reconstruir y reenlazar `libondara_dsp.so` (ver `README.ondara.md`). |
+| [FFmpeg](https://ffmpeg.org) (LGPL-2.1+) vía [jellyfin-media3-ffmpeg-decoder](https://github.com/jellyfin/jellyfin-androidx-media) | Dependencia: decodificadores de respaldo (ALAC, Opus, etc.) cuando el teléfono no los trae. |
+| [AutoEq](https://github.com/jaakkopasanen/AutoEq) (MIT) | Perfiles de ecualización de auriculares del ecualizador. |
+| Tablas de dither de [SoX](https://github.com/chirlu/sox) (GPL-2.0+/LGPL) | Coeficientes de conformado de ruido Lipshitz (44,1 kHz) y Shibata (48 kHz). |
+| libusb | **No se usa.** El controlador USB Audio de v6/v7 habla con el kernel por usbfs (URB isócronas) directamente; ver `docs/audio/AUDITORIA_driver_v6.md`. |
 | [Haze](https://github.com/chrisbanes/haze) (Apache-2.0) | Dependencia: desenfoque de fondo para las capas de vidrio. |
 | [Reorderable](https://github.com/Calvin-LL/Reorderable) (Apache-2.0) | Dependencia: arrastrar para reordenar la cola. |
 | Tipografías (SIL OFL) | Space Grotesk, Inter, JetBrains Mono, Doto, Fraunces, Unbounded, Fredoka y Nunito (tema Tinta). |
