@@ -77,6 +77,7 @@ class NativeDspChain : AutoCloseable {
     val alteredSamples get() = handle != 0L && nativeAltered(handle)
     val limiterGainReductionDb get() = if (handle == 0L) 0.0 else nativeReduction(handle)
 
+    @Suppress("LongParameterList") // frontera JNI: un solo cruce al configurar, sin arrays que fijar
     private external fun nativeCreate(ir: Int, or: Int, ch: Int, ie: Int, ib: Int, oe: Int, ob: Int,
         gain: Double, vol: Double, limit: Boolean, ceiling: Double, release: Double, noise: Int, quality: Int): Long
     private external fun nativeProcess(h: Long, i: ByteBuffer, pos: Int, n: Int, o: ByteBuffer, offset: Int,
