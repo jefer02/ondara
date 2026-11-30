@@ -66,7 +66,7 @@ internal fun BentoPlayerLayout(
                 }
                 Surface(Modifier.fillMaxWidth().bentoEntry(2, true),
                     shape = OndaraTheme.shapes.large, color = colors.blockPrimary, contentColor = colors.onBlock, hairline = false) {
-                    Progress(state.player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(spacing.lg), foreground = colors.onBlock, quality = state.streamInfo)
+                    Progress(state.player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(spacing.lg), foreground = colors.onBlock, quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
                 }
                 Surface(Modifier.fillMaxWidth().bentoEntry(3, true),
                     shape = OndaraTheme.shapes.large, color = colors.blockMuted, contentColor = colors.onBlockMuted, hairline = false) {

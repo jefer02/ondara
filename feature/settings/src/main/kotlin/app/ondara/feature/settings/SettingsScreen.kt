@@ -197,10 +197,10 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 icon = OndaraIcons.Library,
                 onClick = { onNavigate(Nav.Servers) })
         }
-        item(key = "usb-output", contentType = "setting") {
-            SettingRow("Salida USB", subtitle = "DAC USB conectado y bit-perfect (Android 14+)",
+        item(key = "audio-engine", contentType = "setting") {
+            SettingRow("Motor de audio", subtitle = state.audioEngineSummary,
                 icon = OndaraIcons.Equalizer,
-                onClick = { onNavigate(Nav.UsbOutput) })
+                onClick = { onNavigate(Nav.AudioEngine) })
         }
         item(key = "audio-effects", contentType = "setting") {
             SettingRow("Ecualizador y efectos", subtitle = "Curva por salida de audio, AutoEQ, espacialidad y efectos",

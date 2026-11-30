@@ -169,7 +169,7 @@ internal fun FullPlayer(
                     )
                 }
 
-                Progress(player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(horizontal = spacing.xxl), quality = state.streamInfo)
+                Progress(player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(horizontal = spacing.xxl), quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
 
                 with(sharedScope) {
                     PlayerTransport(player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
@@ -349,6 +349,7 @@ internal fun Progress(
     player: PlayerState, positionFlow: Flow<Long>, onSeek: (Float) -> Unit, modifier: Modifier = Modifier,
     foreground: Color = OndaraTheme.colors.onMuted,
     quality: AudioQualityInfo? = null,
+    onSignalPath: (() -> Unit)? = null,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle(0L)
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -375,5 +376,12 @@ internal fun Progress(
         }
     }
     val song = player.current
-    if (showInfo && song != null) AudioInfoSheet(song, quality) { showInfo = false }
+    if (showInfo && song != null) {
+        AudioInfoSheet(song, quality, onSignalPath?.let { open ->
+            {
+                showInfo = false
+                open()
+            }
+        }) { showInfo = false }
+    }
 }

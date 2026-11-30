@@ -3,6 +3,7 @@ package app.ondara.feature.settings
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.model.PerformanceStatus
 import app.ondara.core.domain.PerformanceGovernor
+import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.ImportRepository
@@ -15,6 +16,8 @@ import app.ondara.core.ui.Nav
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
@@ -23,6 +26,7 @@ data class SettingsUiState(
     val accounts: AccountsState = AccountsState(),
     /** Texto de progreso de una operación larga (importación, backup) o null. */
     val busy: String? = null,
+    val audioEngineSummary: String = "Sin reproducción",
 )
 
 sealed interface SettingsEvent {
@@ -46,8 +50,16 @@ class SettingsViewModel @Inject constructor(
     private val backup: BackupRepository,
     governor: PerformanceGovernor,
     private val accounts: AccountRepository,
+    routes: AudioRouteMonitor,
 ) : MviViewModel<SettingsUiState, SettingsEvent, SettingsEffect>(SettingsUiState()) {
     init {
+        viewModelScope.launch {
+            combine(routes.route, routes.signalPath, routes.routeDecision, routes.usbDirect) { route, path, decision, usb ->
+                val name = route?.kind?.outputKind()?.title() ?: route?.name
+                val signal = signalPathUi(path, decision, usb.onRoute(route))
+                listOfNotNull(name, signal.headline).joinToString(" · ")
+            }.distinctUntilChanged().collect { summary -> setState { copy(audioEngineSummary = summary) } }
+        }
         viewModelScope.launch { governor.status.collect { setState { copy(performance = it) } } }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(accounts = it) } } }
         viewModelScope.launch { repository.settings.collect { setState { copy(settings = it) } } }
