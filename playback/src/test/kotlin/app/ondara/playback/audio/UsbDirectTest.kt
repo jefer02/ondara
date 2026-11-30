@@ -1,0 +1,394 @@
+package app.ondara.playback.audio
+
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.audio.AudioSink
+import app.ondara.core.domain.UsbDirectState
+import app.ondara.core.usbaudio.IsoStream
+import app.ondara.core.usbaudio.IsoStreamConfig
+import app.ondara.core.usbaudio.IsoStreamFactory
+import app.ondara.core.usbaudio.IsoStreamStats
+import app.ondara.core.usbaudio.UacDescriptors
+import app.ondara.playback.DeviceAudioSink
+import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class UsbDirectTest {
+    @Test
+    fun `la ampliación conserva las muestras con signo y el 24 en 32 recupera el mismo PCM`() {
+        val pcm16 = bytes(0xFF, 0x7F, 0x00, 0x80, 0xFF, 0xFF)
+        val pcm24 = bytes(0, 0xFF, 0x7F, 0, 0x00, 0x80, 0, 0xFF, 0xFF)
+        val pcm32 = bytes(0, 0, 0xFF, 0x7F, 0, 0, 0x00, 0x80, 0, 0, 0xFF, 0xFF)
+        assertArrayEquals(pcm24, convert(pcm16, UsbPcm.INT16, 3, 24))
+        assertArrayEquals(pcm32, convert(pcm16, UsbPcm.INT16, 4, 32))
+        assertArrayEquals(pcm32, convert(pcm24, UsbPcm.INT24, 4, 24))
+        assertArrayEquals(pcm24, convert(pcm32, UsbPcm.INT32, 3, 24))
+    }
+
+    @Test
+    fun `float de un FLAC de 24 bits llega exacto al DAC sin dither`() {
+        // Muestras de 24 bits (−2^23, 1, 2^23 − 1) tal como las entrega el decodificador en float.
+        val ints = intArrayOf(-(1 shl 23), 1, (1 shl 23) - 1)
+        val floats = ByteBuffer.allocate(ints.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        ints.forEach { floats.putFloat(it / (1 shl 23).toFloat()) }
+        val out = ByteBuffer.allocate(ints.size * 3)
+        val exact = repackUsbPcm(ByteBuffer.wrap(floats.array()).order(ByteOrder.LITTLE_ENDIAN), out, UsbPcm.FLOAT, ints.size, 3, 24)
+        assertTrue(exact)
+        assertArrayEquals(bytes(0, 0, 0x80, 1, 0, 0, 0xFF, 0xFF, 0x7F), out.array())
+        // Un valor con más precisión que 24 bits ya no es exacto (se aplica dither).
+        val fine = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.3f).array()
+        assertFalse(repackUsbPcm(ByteBuffer.wrap(fine).order(ByteOrder.LITTLE_ENDIAN), ByteBuffer.allocate(3), UsbPcm.FLOAT, 1, 3, 24))
+    }
+
+    @Test
+    fun `float fuera de rango satura a 24 o 32 bits`() {
+        val pcm = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putFloat(-2f).putFloat(2f).array()
+        assertArrayEquals(bytes(0, 0, 0x80, 0xFF, 0xFF, 0x7F), convert(pcm, UsbPcm.FLOAT, 3, 24))
+        assertArrayEquals(bytes(0, 0, 0, 0x80, 0xFF, 0xFF, 0xFF, 0x7F), convert(pcm, UsbPcm.FLOAT, 4, 32))
+    }
+
+    @Test
+    fun `el parser toma los perfiles de la configuración activa`() {
+        val raw = configuration(1, UAC1) + configuration(2, UAC2)
+        assertEquals(1, UacDescriptors.parse(raw, 1).alts.size)
+        assertEquals(2, UacDescriptors.parse(raw, 2).alts.size)
+        assertTrue(UacDescriptors.parse(raw, 3).alts.isEmpty())
+    }
+
+    @Test
+    fun `UAC1 filtra frecuencia y canales y construye una configuración full speed`() {
+        val alt = UacDescriptors.parse(UAC1).run {
+            assertTrue(directAlts(96_000, 2, 16).isEmpty())
+            assertTrue(directAlts(48_000, 1, 16).isEmpty())
+            assertTrue(directAlts(48_000, 2, 24).isEmpty())
+            directAlts(48_000, 2, 16).single()
+        }
+        assertEquals(IsoStreamConfig(7, 1, 192, false, 1, 48_000, 4), alt.streamConfig(7, 48_000, false))
+        val requests = recordingTransfer { request, data ->
+            if (request.type == 0x22) assertArrayEquals(bytes(0x80, 0xBB, 0), data)
+            data.size
+        }
+        assertTrue(requests.setRate(alt, 48_000))
+        assertEquals(listOf(UacRequest(0x22, 1, 0x0100, 1)), requests.calls)
+    }
+
+    @Test
+    fun `UAC2 elige el perfil más pequeño y cuenta las transacciones de high speed`() {
+        val descriptors = UacDescriptors.parse(UAC2)
+        val alt = descriptors.directAlts(96_000, 2, 24).first()
+        assertEquals(1, alt.altSetting)
+        assertEquals(2, descriptors.directAlts(96_000, 2, 32).single().altSetting)
+        assertNull(alt.streamConfig(7, 96_000, false))
+        assertEquals(IsoStreamConfig(7, 1, 1024, true, 1, 96_000, 6, 0x81, 4), alt.streamConfig(7, 96_000, true))
+    }
+
+    @Test
+    fun `UAC2 usa el reloj del terminal y comprueba el valor devuelto`() {
+        val alt = UacDescriptors.parse(UAC2).alts.first()
+        var rate = 48_000
+        var locked = false
+        val requests = recordingTransfer { request, data ->
+            val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            when (request.type to request.request) {
+                0xA1 to 2 -> {
+                    buffer.putShort(1)
+                    buffer.putInt(48_000).putInt(96_000).putInt(48_000)
+                    buffer.position()
+                }
+                0xA1 to 1 -> { buffer.putInt(rate); Int.SIZE_BYTES }
+                0x21 to 1 -> {
+                    if (!locked) rate = buffer.int
+                    Int.SIZE_BYTES
+                }
+                else -> -1
+            }
+        }
+        assertTrue(requests.setRate(alt, 96_000))
+        val get = UacRequest(0xA1, 1, 0x0100, 0x2902)
+        assertEquals(listOf(get, get.copy(request = 2), get.copy(type = 0x21), get), requests.calls)
+        requests.calls.clear()
+        assertFalse(requests.setRate(alt, 44_100))
+        assertEquals(listOf(get, get.copy(request = 2)), requests.calls)
+        requests.calls.clear()
+        locked = true
+        assertFalse(requests.setRate(alt, 48_000))
+        assertEquals(listOf(get, get.copy(request = 2), get.copy(type = 0x21), get), requests.calls)
+    }
+
+    @Test
+    fun `Feature Unit UAC1 consulta el rango y escribe volumen y mute en el canal maestro`() {
+        val alt = UacDescriptors.parse(UAC1).alts.single()
+        val usb = recordingTransfer { request, data ->
+            val value = when (request.request) {
+                0x82 -> -4096
+                0x83 -> 0
+                0x84 -> 256
+                else -> -2048
+            }
+            if (request.type == 0xA1) {
+                ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putShort(value.toShort())
+            }
+            data.size
+        }
+        val controls = checkNotNull(UsbFeatureControls.open(usb, alt))
+        assertEquals(0.5f, controls.volume())
+        assertTrue(controls.setVolume(0.5f))
+        assertTrue(controls.setMute(true))
+        val volume = UacRequest(0xA1, 0x82, 0x0200, 0x0300)
+        assertEquals(
+            listOf(volume, volume.copy(request = 0x83), volume.copy(request = 0x84), volume.copy(request = 0x81),
+                volume.copy(type = 0x21, request = 1), UacRequest(0x21, 1, 0x0100, 0x0300)),
+            usb.calls,
+        )
+    }
+
+    @Test
+    fun `Feature Unit UAC2 usa RANGE y CUR para volumen y mute`() {
+        val alt = UacDescriptors.parse(UAC2).alts.first()
+        val usb = recordingTransfer { request, data ->
+            val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            when (request) {
+                UacRequest(0xA1, 2, 0x0200, 0x0702) -> buffer.putShort(1).putShort(-4096).putShort(0).putShort(256).position()
+                UacRequest(0xA1, 1, 0x0200, 0x0702) -> buffer.putShort(-2048).position()
+                else -> data.size
+            }
+        }
+        val controls = checkNotNull(UsbFeatureControls.open(usb, alt))
+        assertEquals(0.5f, controls.volume())
+        assertTrue(controls.setVolume(0.5f))
+        assertTrue(controls.setMute(true))
+        assertEquals(
+            listOf(
+                UacRequest(0xA1, 2, 0x0200, 0x0702),
+                UacRequest(0xA1, 1, 0x0200, 0x0702),
+                UacRequest(0x21, 1, 0x0200, 0x0702),
+                UacRequest(0x21, 1, 0x0100, 0x0702),
+            ),
+            usb.calls,
+        )
+    }
+
+    @Test
+    fun `el estado espera PCM en el bus y distingue entero de float`() {
+        for (encoding in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
+            val native = FakeStream()
+            var state = UsbDirectState()
+            val sink = directSink({ native }, { state = it })
+            sink.play()
+            assertTrue(sink.start(config(encoding), if (encoding == C.ENCODING_PCM_FLOAT) null else 16))
+            val sample = ByteBuffer.wrap(ByteArray(if (encoding == C.ENCODING_PCM_FLOAT) 8 else 4))
+            assertTrue(sink.handleBuffer(sample, 1000L, 1))
+            assertNull(state.formatLabel)
+            native.played = 1
+            assertEquals(1020L, sink.getCurrentPositionUs(false))
+            assertEquals("Controlador propio: directo al DAC · 48 kHz / 24 bits", state.formatLabel)
+            assertEquals(encoding != C.ENCODING_PCM_FLOAT, state.bitPerfect)
+            sink.pause()
+            assertNull(state.formatLabel)
+            sink.flush()
+            assertTrue(native.closed)
+            assertFalse(state.claimed)
+        }
+    }
+
+    @Test
+    fun `el fallo de arranque usa Android con el buffer intacto`() {
+        var state = UsbDirectState()
+        val android = RecordingSink()
+        val native = FakeStream(started = false)
+        val sink = DeviceAudioSink(android.sink, android.sink, directSink({ native }, { state = it }), { true }) { false }
+        sink.configure(config())
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(8)), 1000L, 1))
+        assertEquals(0 to 1000L, android.buffer)
+        assertTrue(native.closed)
+        assertFalse(state.claimed)
+        assertTrue(state.failure.orEmpty().contains("iniciar"))
+    }
+
+    @Test
+    fun `un fallo con escritura parcial pasa a Android solo el resto del buffer`() {
+        val native = FakeStream(writeLimit = 6)
+        var state = UsbDirectState()
+        val android = RecordingSink()
+        val sink = DeviceAudioSink(android.sink, android.sink, directSink({ native }, { state = it }), { true }) { false }
+        sink.decodedSourceBits = 16
+        sink.configure(config())
+        sink.play()
+        val pcm = ByteBuffer.wrap(ByteArray(8))
+        assertFalse(sink.handleBuffer(pcm, 1000L, 1))
+        assertEquals(4, pcm.position())
+        native.failed = true
+        assertTrue(sink.handleBuffer(pcm, 1000L, 1))
+        assertEquals(4 to 1020L, android.buffer)
+        assertTrue(native.closed)
+        assertTrue(state.failure.orEmpty().contains("conexión"))
+    }
+
+    @Test
+    fun `un anillo lleno conserva la posición de entrada y reintenta la misma conversión`() {
+        val native = FakeStream(writeLimit = 0)
+        val sink = directSink({ native }) {}
+        sink.play()
+        assertTrue(sink.start(config(), 16))
+        val pcm = ByteBuffer.wrap(bytes(0xFF, 0x7F, 0, 0x80))
+        assertFalse(sink.handleBuffer(pcm, 1000L, 1))
+        assertEquals(0, pcm.position())
+        native.writeLimit = 6
+        assertTrue(sink.handleBuffer(pcm, 1000L, 1))
+        assertArrayEquals(bytes(0, 0xFF, 0x7F, 0, 0, 0x80), native.samples.toByteArray())
+    }
+
+    @Test
+    fun `el cambio de frecuencia espera al último fotograma y el final devuelve el DAC`() {
+        val first = FakeStream()
+        val second = FakeStream()
+        val streams = ArrayDeque(listOf(first, second))
+        val android = RecordingSink()
+        val sink = DeviceAudioSink(android.sink, android.sink, directSink(streams::removeFirst) {}, { true }) { false }
+        sink.play()
+        sink.configure(config())
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(4)), 1000L, 1))
+        sink.configure(config(rate = 96_000))
+        val next = ByteBuffer.wrap(ByteArray(4))
+        assertFalse(sink.handleBuffer(next, 2000L, 1))
+        assertFalse(first.closed)
+        assertEquals(0, next.position())
+        first.played = 1
+        assertTrue(sink.handleBuffer(next, 2000L, 1))
+        assertTrue(first.closed)
+        assertEquals(96_000, second.config?.sampleRateHz)
+        sink.playToEndOfStream()
+        assertFalse(sink.isEnded)
+        second.played = 1
+        sink.playToEndOfStream()
+        assertTrue(sink.isEnded)
+        assertTrue(second.closed)
+    }
+
+    private fun directSink(open: () -> IsoStream, publish: (UsbDirectState) -> Unit) = UsbDirectAudioSink(
+        supports = { _, _ -> true },
+        open = { pcm, _ ->
+            val alt = UacDescriptors.parse(UAC2).alts.first()
+            val config = checkNotNull(alt.streamConfig(7, pcm.sampleRate, true))
+            val session = UsbDirectSession.start(IsoStreamFactory(open), config, alt, {})
+            session?.let { UsbDirectOpenResult.Started(it) } ?: UsbDirectOpenResult.Failure.START
+        },
+        publish = { _, state -> publish(state) },
+        connected = { true },
+    )
+
+    private fun configuration(id: Int, descriptors: ByteArray): ByteArray {
+        val length = descriptors.size + 9
+        return bytes(9, 2, length and 0xff, length shr Byte.SIZE_BITS, 2, id, 0, 0x80, 50) + descriptors
+    }
+
+    private fun config(encoding: Int = C.ENCODING_PCM_16BIT, rate: Int = 48_000): AudioSink.AudioSinkConfig =
+        AudioSink.AudioSinkConfig.Builder(
+            Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(rate).setChannelCount(2).setPcmEncoding(encoding).build(),
+        ).build()
+
+    private fun convert(input: ByteArray, pcm: UsbPcm, width: Int, bits: Int): ByteArray {
+        val samples = input.size / pcm.bytes
+        val output = ByteBuffer.allocate(samples * width)
+        repackUsbPcm(ByteBuffer.wrap(input), output, pcm, samples, width, bits)
+        return output.array()
+    }
+
+    private fun recordingTransfer(handler: (UacRequest, ByteArray) -> Int) = object : UsbControlTransfer {
+        val calls = mutableListOf<UacRequest>()
+
+        override fun transfer(request: UacRequest, data: ByteArray): Int {
+            calls += request
+            return handler(request, data)
+        }
+    }
+
+    private class RecordingSink {
+        var buffer: Pair<Int, Long>? = null
+        val sink = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
+            when (method.name) {
+                "handleBuffer" -> {
+                    val data = args[0] as ByteBuffer
+                    buffer = data.position() to args[1] as Long
+                    data.position(data.limit())
+                    true
+                }
+                "hasPendingData" -> false
+                else -> null
+            }
+        } as AudioSink
+    }
+
+    private class FakeStream(
+        var writeLimit: Int = Int.MAX_VALUE,
+        private val started: Boolean = true,
+    ) : IsoStream {
+        var played = 0L
+        var failed = false
+        var closed = false
+        var config: IsoStreamConfig? = null
+        val samples = mutableListOf<Byte>()
+
+        override fun start(config: IsoStreamConfig): Boolean {
+            this.config = config
+            return started
+        }
+
+        override fun write(data: ByteBuffer): Int {
+            val accepted = minOf(writeLimit, data.remaining())
+            repeat(accepted) { samples += data.get() }
+            return accepted
+        }
+        override fun bufferedBytes() = 0
+        override fun playedFrames() = played
+        override fun pause() = Unit
+        override fun resume() = Unit
+        override fun flush() { played = 0L }
+        override fun stats() = IsoStreamStats()
+        override fun isFailed() = failed
+        override fun close() { closed = true }
+    }
+
+    private companion object {
+        fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+
+        val UAC1 = bytes(
+            9, 4, 0, 0, 0, 1, 1, 0, 0,
+            12, 0x24, 2, 1, 1, 1, 0, 2, 3, 0, 0, 0,
+            10, 0x24, 6, 3, 1, 1, 3, 0, 0, 0,
+            9, 0x24, 3, 4, 1, 3, 0, 3, 0,
+            9, 4, 1, 1, 1, 1, 2, 0, 0,
+            7, 0x24, 1, 1, 1, 1, 0,
+            11, 0x24, 2, 1, 2, 2, 16, 1, 0x80, 0xBB, 0,
+            9, 5, 1, 9, 192, 0, 1, 0, 0,
+            7, 0x25, 1, 1, 0, 0, 0,
+        )
+
+        val UAC2 = bytes(
+            9, 4, 2, 0, 0, 1, 1, 0x20, 0,
+            8, 0x24, 0x0A, 0x27, 3, 3, 0, 0,
+            8, 0x24, 0x0A, 0x29, 3, 3, 0, 0,
+            17, 0x24, 2, 5, 1, 1, 0, 0x29, 2, 3, 0, 0, 0, 0, 0, 0, 0,
+            18, 0x24, 6, 7, 5, 0x0F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            12, 0x24, 3, 8, 1, 3, 0, 7, 0x29, 0, 0, 0,
+            9, 4, 3, 1, 2, 1, 2, 0x20, 0,
+            16, 0x24, 1, 5, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0,
+            6, 0x24, 2, 1, 3, 24,
+            7, 5, 1, 5, 0, 0x0A, 1,
+            7, 5, 0x81, 0x11, 4, 0, 4,
+            9, 4, 3, 2, 2, 1, 2, 0x20, 0,
+            16, 0x24, 1, 5, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0,
+            6, 0x24, 2, 1, 4, 32,
+            7, 5, 1, 5, 0, 2, 1,
+            7, 5, 0x81, 0x11, 4, 0, 4,
+        )
+    }
+}

@@ -31,6 +31,7 @@ import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.QueueShuffler
+import app.ondara.core.model.BitPerfectState
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.PlaybackContext
@@ -125,14 +126,22 @@ class PlayerControllerImpl @Inject constructor(
         routes.onMixerChanged = { rebuildAudioChain() }
         scope.launch {
             // Entrar o salir de la ruta limpia exige recrear la cadena (otro sink, sin EQ ni saltar silencios).
-            combine(settings.state.map { it.usbBitPerfect }, routes.usbDac.map { it != null }) { _, _ -> routes.bitPerfectRequested }
-                .distinctUntilChanged().drop(1).collect {
-                    applySettings(settings.value)
-                    applyAudioAttributes(p)
-                    rebuildAudioChain()
-                }
+            combine(settings.state, routes.usbDac, routes.directTargets) { prefs, _, _ ->
+                Triple(routes.cleanAudioRequested, routes.directRequested, prefs.usbDirect)
+            }.distinctUntilChanged().drop(1).collect { (_, requested, enabled) ->
+                applySettings(settings.value)
+                applyAudioAttributes(p)
+                // El sink conserva los buffers del decodificador al pasar a Android tras una desconexión.
+                if (requested || !enabled || !routes.usbDirect.value.claimed) rebuildAudioChain()
+            }
         }
-        scope.launch { combine(routes.bitPerfect, routes.route, routes.outputSampleRateHz) { _, _, _ -> }.collect { updateStreamInfo() } }
+        scope.launch {
+            val directFormat = routes.usbDirect.map { it.sampleRateHz to it.bitPerfect }.distinctUntilChanged()
+            combine(routes.bitPerfect, routes.route, routes.outputSampleRateHz, directFormat) { _, _, _, _ -> }.collect { updateStreamInfo() }
+        }
+        scope.launch {
+            routes.usbDirect.map { it.claimed }.distinctUntilChanged().collect { p.setHandleAudioBecomingNoisy(!it) }
+        }
     }
 
     /** Segundo reproductor: solo suena la cola de la canción saliente durante un crossfade. */
@@ -183,6 +192,7 @@ class PlayerControllerImpl @Inject constructor(
             val ended = player.playbackState == Player.STATE_ENDED
             val item = if (ended && player.mediaItemCount > 0) player.getMediaItemAt(0) else player.currentMediaItem
             item?.let { if (ended) touch(it.mediaId, "play") else PerfLog.begin(it.mediaId, "play") }
+            ensureService()
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             if (ended) player.seekTo(0, 0)
             player.play()
@@ -479,14 +489,20 @@ class PlayerControllerImpl @Inject constructor(
         val stream = factory.streamSelection(item.mediaId)?.stream
         val local = item.mediaId.startsWith(Song.LOCAL_PREFIX)
         val info = format?.toStreamInfo(stream, local)?.withProvider(factory.providerSelection(item.mediaId)?.candidate?.quality)
-            ?.copy(output = routes.route.value, outputSampleRateHz = routes.outputSampleRateHz.value, bitPerfect = routes.bitPerfect.value)
+            ?.let(::withOutputRoute)
         _streamInfo.value = info
         if (local && info != null) qualityJob = scope.launch {
             val row = localTracks.get(item.mediaId) ?: return@launch
             if (player.currentMediaItem?.mediaId == item.mediaId) {
-                _streamInfo.value = info.copy(bitDepth = row.bits ?: info.bitDepth, channels = row.channels ?: info.channels,
-                    sampleRateHz = row.frequency ?: info.sampleRateHz, bitrate = row.bitrate ?: info.bitrate,
-                    dsdConverted = row.codec == "DSD" && info.codec == "PCM")
+                _streamInfo.value = withOutputRoute(
+                    info.copy(
+                        bitDepth = row.bits ?: info.bitDepth,
+                        channels = row.channels ?: info.channels,
+                        sampleRateHz = row.frequency ?: info.sampleRateHz,
+                        bitrate = row.bitrate ?: info.bitrate,
+                        dsdConverted = row.codec == "DSD" && info.codec == "PCM",
+                    ),
+                )
             }
         }
         if (player.isPlaying && !loggedStream && info != null) {
@@ -495,13 +511,28 @@ class PlayerControllerImpl @Inject constructor(
         }
     }
 
+    private fun withOutputRoute(info: StreamInfo): StreamInfo {
+        val direct = routes.usbDirect.value
+        val rate = direct.sampleRateHz
+        return if (rate != null) {
+            val exact = direct.bitPerfect && !info.dsdConverted
+            info.copy(
+                output = routes.usbDac.value,
+                outputSampleRateHz = rate,
+                bitPerfect = if (exact) BitPerfectState.USB_DIRECT_BIT_PERFECT else BitPerfectState.DIRECT,
+            )
+        } else {
+            info.copy(output = routes.route.value, outputSampleRateHz = routes.outputSampleRateHz.value, bitPerfect = routes.bitPerfect.value)
+        }
+    }
+
     private fun applyVolume() {
         // Bit a bit: volumen digital 1,0 (sin normalización); el volumen lo lleva el DAC o el sistema.
-        player.volume = if (routes.bitPerfectRequested) 1f else normalizationGain * fadeGain
+        player.volume = if (routes.cleanAudioRequested) 1f else normalizationGain * fadeGain
     }
 
     private fun applySettings(s: UserSettings) {
-        val clean = routes.bitPerfectRequested
+        val clean = routes.cleanAudioRequested
         val skip = s.skipSilence && !clean
         val changed = player.skipSilenceEnabled != skip
         player.skipSilenceEnabled = skip
@@ -530,7 +561,7 @@ class PlayerControllerImpl @Inject constructor(
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
     private fun applyOffload(s: UserSettings) {
         // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
-        val mode = if (!routes.bitPerfectRequested && !effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
+        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -543,7 +574,7 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Pide al sistema que espacialice (Android 12L+) salvo que el usuario lo desactive. */
     private fun applyAudioAttributes(p: ExoPlayer) {
-        val spatial = effects.state.value.spatial.systemSpatializer && !routes.bitPerfectRequested
+        val spatial = effects.state.value.spatial.systemSpatializer && !routes.cleanAudioRequested
         val behavior = if (spatial) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
         if (p.audioAttributes.spatializationBehavior == behavior) return
         p.setAudioAttributes(p.audioAttributes.buildUpon().setSpatializationBehavior(behavior).build(), true)
@@ -555,7 +586,7 @@ class PlayerControllerImpl @Inject constructor(
      * curva de igual potencia. Sin crossfade, ExoPlayer ya encadena las pistas sin huecos (gapless).
      */
     /** Bit a bit: un solo AudioTrack; el crossfade mezclaría dos pistas. */
-    private fun crossfadeSeconds() = if (routes.bitPerfectRequested) 0 else settings.value.crossfadeSeconds
+    private fun crossfadeSeconds() = if (routes.cleanAudioRequested) 0 else settings.value.crossfadeSeconds
 
     private suspend fun crossfadeLoop() {
         while (scope.isActive) {
@@ -578,7 +609,7 @@ class PlayerControllerImpl @Inject constructor(
             player.seekToNextMediaItem()
             val total = remaining.coerceAtLeast(500)
             val start = System.currentTimeMillis()
-            while (true) {
+            while (!routes.cleanAudioRequested) {
                 val t = (System.currentTimeMillis() - start).toFloat() / total
                 if (t >= 1f) break
                 fadeGain = Gain.fadeIn(t)
@@ -591,6 +622,11 @@ class PlayerControllerImpl @Inject constructor(
             outgoing.stop()
             outgoing.clearMediaItems()
         }
+    }
+
+    internal fun onPlaybackServiceDestroyed() {
+        serviceRequested = false
+        if (routes.usbDirect.value.claimed) player.stop()
     }
 
     private fun ensureService() {

@@ -45,7 +45,7 @@ data class AudioQualityInfo(
 /** Compatibilidad con el nombre de v5. */
 typealias StreamInfo = AudioQualityInfo
 
-/** Estado real de la ruta de salida. Solo [BIT_PERFECT] se muestra como tal, y solo con confirmación del sistema. */
+/** Estado real de la ruta de salida. */
 enum class BitPerfectState {
     /** Android 14+ confirmó `MIXER_BEHAVIOR_BIT_PERFECT` con el formato exacto de la pista. */
     BIT_PERFECT,
@@ -58,6 +58,9 @@ enum class BitPerfectState {
 
     /** No hay forma de saberlo (lo normal fuera de Android 14+ con DAC USB). */
     UNVERIFIABLE,
+
+    /** El controlador propio confirmó PCM entero sin transformación de las muestras. */
+    USB_DIRECT_BIT_PERFECT,
 }
 
 enum class AudioRouteKind { SPEAKER, WIRED, BLUETOOTH, USB_DAC, OTHER }

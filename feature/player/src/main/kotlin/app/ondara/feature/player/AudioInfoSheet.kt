@@ -104,7 +104,8 @@ private fun routeLabel(kind: AudioRouteKind) = when (kind) {
 
 internal fun bitPerfectLabel(state: BitPerfectState) = when (state) {
     BitPerfectState.BIT_PERFECT -> "Activo (confirmado por el sistema)"
-    BitPerfectState.DIRECT -> "Salida directa (sin confirmar bit a bit)"
+    BitPerfectState.DIRECT -> "Directo al DAC"
+    BitPerfectState.USB_DIRECT_BIT_PERFECT -> "Bit a bit (controlador propio)"
     BitPerfectState.RESAMPLED -> "No: el sistema re-muestrea"
     BitPerfectState.UNVERIFIABLE -> "No verificable"
 }

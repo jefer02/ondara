@@ -60,7 +60,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         // El reproductor es del proceso (lo comparte la UI): solo se libera la sesión.
         session?.release()
-        // Sin servicio no hay reproducción: el mezclador bit a bit no debe quedarse reservado.
+        controller.onPlaybackServiceDestroyed()
         routes.release()
         session = null
         scope.cancel()

@@ -74,6 +74,7 @@ data class UserSettings(
     val usbBitPerfect: Boolean = false,
     /** Layout elegido por id de tema. Sin entrada se usa el layout definido por el tema. */
     val playerLayoutByTheme: Map<String, String> = emptyMap(),
+    val usbDirect: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

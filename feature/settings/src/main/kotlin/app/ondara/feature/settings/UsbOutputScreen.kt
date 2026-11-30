@@ -1,13 +1,16 @@
 package app.ondara.feature.settings
 
+import android.content.pm.ApplicationInfo
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.OndaraSwitch
+import app.ondara.core.designsystem.component.OndaraValueSlider
 import app.ondara.core.designsystem.component.ScreenScaffold
 import app.ondara.core.designsystem.component.SectionTitle
 import app.ondara.core.designsystem.component.SettingRow
@@ -18,6 +21,7 @@ import app.ondara.core.domain.AudioEffectsController
 import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.UsbAccessStatus
+import app.ondara.core.domain.UsbDirectState
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.BitPerfectState
 import app.ondara.core.model.QualityBadge
@@ -31,6 +35,7 @@ import kotlinx.coroutines.launch
 internal data class UsbOutputUiState(
     val supported: Boolean = false,
     val enabled: Boolean = false,
+    val directEnabled: Boolean = false,
     val dac: AudioOutputRoute? = null,
     val state: BitPerfectState = BitPerfectState.UNVERIFIABLE,
     val note: String? = null,
@@ -41,6 +46,9 @@ internal data class UsbOutputUiState(
 
 internal sealed interface UsbOutputEvent {
     data class Toggle(val enabled: Boolean) : UsbOutputEvent
+    data class ToggleDirect(val enabled: Boolean) : UsbOutputEvent
+    data class Volume(val value: Float) : UsbOutputEvent
+    data class Mute(val value: Boolean) : UsbOutputEvent
     data class RequestUsbAccess(val routeId: Int) : UsbOutputEvent
 }
 
@@ -51,35 +59,40 @@ internal class UsbOutputViewModel @Inject constructor(
     effects: AudioEffectsController,
 ) : MviViewModel<UsbOutputUiState, UsbOutputEvent, Nothing>(UsbOutputUiState(supported = routes.bitPerfectSupported)) {
     val usbAccess = routes.usbAccess
+    val usbDirect = routes.usbDirect
 
     init {
         viewModelScope.launch {
             combine(routes.usbDac, routes.bitPerfect, routes.bitPerfectNote, routes.outputSampleRateHz) { dac, state, note, rate ->
-                UsbOutputUiState(routes.bitPerfectSupported, false, dac, state, note, rate)
-            }.collect { next -> setState { next.copy(enabled = enabled, affected = affected) } }
+                UsbOutputUiState(supported = routes.bitPerfectSupported, dac = dac, state = state, note = note, outputSampleRateHz = rate)
+            }.collect { next -> setState { next.copy(enabled = enabled, directEnabled = directEnabled, affected = affected) } }
         }
         viewModelScope.launch {
             combine(settings.settings, effects.state) { prefs, fx ->
-                prefs.usbBitPerfect to buildList {
+                Triple(prefs.usbBitPerfect, prefs.usbDirect, buildList {
                     if (fx.enabled) add("Ecualizador")
                     if (prefs.normalizeVolume) add("Normalización de volumen")
                     if (fx.spatial.systemSpatializer) add("Espacialidad del sistema")
                     if (prefs.skipSilence) add("Saltar silencios")
                     if (prefs.crossfadeSeconds > 0) add("Crossfade")
-                }
-            }.collect { (enabled, affected) -> setState { copy(enabled = enabled, affected = affected) } }
+                })
+            }.collect { (enabled, directEnabled, affected) -> setState { copy(enabled = enabled, directEnabled = directEnabled, affected = affected) } }
         }
     }
 
     override fun onEvent(event: UsbOutputEvent) {
         when (event) {
             is UsbOutputEvent.Toggle -> viewModelScope.launch { settings.update { it.copy(usbBitPerfect = event.enabled) } }
+            is UsbOutputEvent.ToggleDirect -> viewModelScope.launch { settings.update { it.copy(usbDirect = event.enabled) } }
+            is UsbOutputEvent.Volume -> routes.setUsbDirectVolume(event.value)
+            is UsbOutputEvent.Mute -> routes.setUsbDirectMute(event.value)
             is UsbOutputEvent.RequestUsbAccess -> routes.requestUsbAccess(event.routeId)
         }
     }
 
     companion object {
         fun stateLabel(state: BitPerfectState): String = when (state) {
+            BitPerfectState.USB_DIRECT_BIT_PERFECT -> "Bit a bit (controlador propio)"
             BitPerfectState.BIT_PERFECT -> "Bit-perfect activo (confirmado por Android)"
             BitPerfectState.DIRECT -> "Salida directa, sin confirmación bit a bit"
             BitPerfectState.RESAMPLED -> "El sistema re-muestrea: no es bit-perfect"
@@ -94,12 +107,19 @@ internal class UsbOutputViewModel @Inject constructor(
     }
 }
 
-/** Ajustes › Audio › Salida USB (v6, REF 9‑B): DAC conectado, capacidades y ruta bit a bit oficial de Android 14. */
+internal const val DIRECT_USB_TITLE = "Controlador USB propio (experimental)"
+internal const val DIRECT_USB_EXPLANATION =
+    "Mientras Ondara usa el DAC, Android, otras apps, llamadas y notificaciones no sonarán por él. " +
+        "Usa el volumen del DAC o el control de Ondara cuando esté disponible. El PCM sale al 100 %."
+
+/** Ajustes › Audio › Salida USB. */
 @Composable
 fun UsbOutputScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
     val vm: UsbOutputViewModel = hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val usbAccess by vm.usbAccess.collectAsStateWithLifecycle()
+    val direct by vm.usbDirect.collectAsStateWithLifecycle()
+    val debuggable = LocalContext.current.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     val dac = state.dac
     val spacing = OndaraTheme.spacing
     val text = Modifier.padding(horizontal = spacing.screen, vertical = spacing.xs)
@@ -133,13 +153,15 @@ fun UsbOutputScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
                 icon = OndaraIcons.Note,
             ) { OndaraSwitch(state.enabled, { vm.onEvent(UsbOutputEvent.Toggle(it)) }, enabled = state.supported) }
         }
-        if (!state.supported) item(key = "exclusive-output") {
-            Text(
-                "Antes de Android 14, la salida exclusiva requiere un controlador USB propio, aún no disponible en Ondara.",
-                modifier = text, style = OndaraTheme.type.body, color = OndaraTheme.colors.onMuted,
-            )
+        item(key = "direct-switch") {
+            SettingRow(DIRECT_USB_TITLE, subtitle = DIRECT_USB_EXPLANATION, icon = OndaraIcons.Equalizer) {
+                OndaraSwitch(state.directEnabled, { vm.onEvent(UsbOutputEvent.ToggleDirect(it)) })
+            }
         }
-        if (state.supported && state.enabled) item(key = "state") {
+        if (state.directEnabled) item(key = "direct-state") {
+            UsbDirectDetails(direct, usbAccess.status, debuggable, vm::onEvent)
+        }
+        if (state.supported && state.enabled && !direct.claimed) item(key = "state") {
             SettingRow(
                 UsbOutputViewModel.stateLabel(state.state),
                 subtitle = state.note ?: state.outputSampleRateHz?.let { "Mezclador a ${QualityBadge.formatKhz(it)} kHz" },
@@ -148,10 +170,9 @@ fun UsbOutputScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
         item(key = "explain-title") { SectionTitle("Qué cambia") }
         item(key = "explain") {
             Text(
-                "Con bit-perfect, Android entrega las muestras al DAC tal cual (Android 14 o superior, si el DAC lo admite " +
-                    "con el formato de la pista). Para no alterarlas se desactivan el ecualizador, la normalización de " +
-                    "volumen, la velocidad, la espacialidad, saltar silencios y el crossfade, y el volumen lo controla el DAC. " +
-                    "Al cambiar a una pista con otra frecuencia hay un corte breve mientras se reconfigura la salida.",
+                "Las rutas bit a bit y USB directa desactivan el ecualizador, la normalización de volumen, la velocidad, " +
+                    "la espacialidad, saltar silencios y el crossfade. El controlador propio convierte PCM flotante " +
+                    "a entero con dither. Al cambiar de frecuencia puede haber un corte breve.",
                 modifier = text, style = OndaraTheme.type.body, color = OndaraTheme.colors.onMuted,
             )
         }
@@ -159,5 +180,42 @@ fun UsbOutputScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
             Text("Ahora tienes encendido: ${state.affected.joinToString(", ")}.", modifier = text,
                 style = OndaraTheme.type.body, color = OndaraTheme.colors.onMuted)
         }
+    }
+}
+
+@Composable
+private fun UsbDirectDetails(
+    state: UsbDirectState,
+    access: UsbAccessStatus,
+    debuggable: Boolean,
+    onEvent: (UsbOutputEvent) -> Unit,
+) {
+    val title = state.formatLabel ?: when {
+        state.failure != null -> "Salida de Android"
+        state.claimed -> "DAC reservado por Ondara"
+        access == UsbAccessStatus.GRANTED -> "Se configurará al reproducir"
+        else -> "Conecta y autoriza el DAC"
+    }
+    val label = state.formatLabel?.let {
+        if (state.bitPerfect) "Bit a bit (controlador propio)" else "Directo al DAC"
+    }
+    SettingRow(title, subtitle = state.failure ?: label)
+    if (state.claimed) {
+        val volume = state.volume
+        if (volume == null) {
+            SettingRow("Volumen digital al 100 %", subtitle = "El DAC no ofrece un control de volumen USB utilizable. Ajusta el volumen en el equipo.")
+        } else {
+            SettingRow("Volumen del DAC", subtitle = "${(volume * 100).toInt()} % del rango del DAC")
+            OndaraValueSlider(
+                volume, { onEvent(UsbOutputEvent.Volume(it)) }, 0f..1f,
+                Modifier.padding(horizontal = OndaraTheme.spacing.screen), description = "Volumen del DAC",
+            )
+        }
+        state.muted?.let { muted ->
+            SettingRow("Silenciar DAC") { OndaraSwitch(muted, { onEvent(UsbOutputEvent.Mute(it)) }) }
+        }
+    }
+    if (debuggable && (state.claimed || state.failure != null)) {
+        SettingRow("Diagnóstico USB", subtitle = "Underruns: ${state.underruns} · Errores URB: ${state.errors}")
     }
 }

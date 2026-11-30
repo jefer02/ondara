@@ -3,12 +3,15 @@ package app.ondara.playback
 import android.media.AudioDeviceInfo
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
+import app.ondara.playback.audio.UsbDirectAudioSink
+import app.ondara.playback.audio.UsbPcm
 import java.nio.ByteBuffer
 
 /**
@@ -19,9 +22,22 @@ import java.nio.ByteBuffer
  */
 @UnstableApi
 internal class DeviceAudioSink(
-    private val highResolution: AudioSink, private val processed: AudioSink, private val needsProcessing: () -> Boolean,
+    private val highResolution: AudioSink,
+    private val processed: AudioSink,
+    private val direct: UsbDirectAudioSink? = null,
+    private val directRequested: () -> Boolean = { false },
+    private val needsProcessing: () -> Boolean,
 ) : AudioSink {
     private var active = processed
+    private var configuration: Configuration? = null
+    private var pending: Configuration? = null
+    private var bufferInFlight: ByteBuffer? = null
+    private var initialPosition = 0
+    private var androidPresentationTimeUs = C.TIME_UNSET
+    private var listener: AudioSink.Listener? = null
+    var decodedSourceBits: Int? = null
+
+    private data class Configuration(val sink: AudioSink.AudioSinkConfig, val sourceBits: Int?)
 
     private fun sinkFor(format: Format): AudioSink =
         if (!needsProcessing() && format.pcmEncoding in HIGH_RESOLUTION) highResolution else processed
@@ -30,6 +46,30 @@ internal class DeviceAudioSink(
     private inline fun both(set: AudioSink.() -> Unit) { highResolution.set(); processed.set() }
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
+        val next = Configuration(config, decodedSourceBits)
+        decodedSourceBits = null
+        if (active === direct || directRequested()) {
+            pending = next
+        } else {
+            select(next)
+        }
+    }
+
+    private fun select(next: Configuration) {
+        val previous = active
+        configuration = next
+        if (direct != null && directRequested()) {
+            previous.flush()
+            if (playing) direct.play() else direct.pause()
+            if (direct.start(next.sink, next.sourceBits)) {
+                active = direct
+                return
+            }
+        }
+        configureAndroid(next.sink)
+    }
+
+    private fun configureAndroid(config: AudioSink.AudioSinkConfig) {
         val next = sinkFor(config.format)
         if (next !== active) {
             active.pause()
@@ -46,30 +86,110 @@ internal class DeviceAudioSink(
         configure(config.build())
     }
 
-    override fun supportsFormat(format: Format) = sinkFor(format).supportsFormat(format)
-    override fun getFormatSupport(format: Format) = sinkFor(format).getFormatSupport(format)
+    override fun supportsFormat(format: Format) = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
+    override fun getFormatSupport(format: Format): Int {
+        val android = sinkFor(format).getFormatSupport(format)
+        val usb = direct?.takeIf { directRequested() }?.getFormatSupport(format) ?: AudioSink.SINK_FORMAT_UNSUPPORTED
+        return maxOf(android, usb)
+    }
     override fun getFormatOffloadSupport(format: Format) = processed.getFormatOffloadSupport(format)
     override fun getAudioCapabilities() = active.audioCapabilities
     override fun getCurrentPositionUs(sourceEnded: Boolean) = active.getCurrentPositionUs(sourceEnded)
     override fun handleDiscontinuity() = active.handleDiscontinuity()
-    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int) =
-        active.handleBuffer(buffer, presentationTimeUs, count)
+    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int): Boolean {
+        pending?.let { next ->
+            if (configuration != null && active.hasPendingData()) {
+                active.playToEndOfStream()
+                if (active.hasPendingData()) return false
+            }
+            pending = null
+            configureFromBuffer(next.sink.format) { select(next) }
+        }
+        if (bufferInFlight !== buffer) {
+            bufferInFlight = buffer
+            initialPosition = buffer.position()
+            androidPresentationTimeUs = presentationTimeUs
+        }
+        if (active === direct) {
+            val consumed = direct.failure == null && direct.handleBuffer(buffer, presentationTimeUs, count)
+            if (direct.failure == null || consumed) return finishBuffer(consumed)
+            fallBack(buffer, presentationTimeUs)
+        }
+        return finishBuffer(active.handleBuffer(buffer, androidPresentationTimeUs, count))
+    }
+
+    private fun fallBack(buffer: ByteBuffer, presentationTimeUs: Long) {
+        val config = checkNotNull(configuration).sink
+        val frameBytes = checkNotNull(UsbPcm.from(config.format)).bytes * config.format.channelCount
+        val frames = (buffer.position() - initialPosition) / frameBytes
+        androidPresentationTimeUs = presentationTimeUs + frames.toLong() * C.MICROS_PER_SECOND / config.format.sampleRate
+        configureFromBuffer(config.format) { configureAndroid(config) }
+        listener?.onPositionDiscontinuity()
+    }
+
+    private inline fun configureFromBuffer(format: Format, block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: AudioSink.ConfigurationException) {
+            throw AudioSink.InitializationException("No se pudo configurar la salida de Android", 0, format, false, failure)
+        }
+    }
+
+    private fun finishBuffer(consumed: Boolean): Boolean {
+        if (consumed) bufferInFlight = null
+        return consumed
+    }
+
     override fun playToEndOfStream() = active.playToEndOfStream()
     override fun isEnded() = active.isEnded
     override fun hasPendingData() = active.hasPendingData()
-    override fun play() { playing = true; active.play() }
-    override fun pause() { playing = false; active.pause() }
-    override fun flush() = active.flush()
-    override fun reset() = both { reset() }
-    override fun release() = both { release() }
-    override fun setListener(listener: AudioSink.Listener) = both { setListener(listener) }
+    override fun play() {
+        playing = true
+        active.play()
+    }
+
+    override fun pause() {
+        playing = false
+        active.pause()
+    }
+    override fun flush() {
+        val reselect = active === direct || pending != null || directRequested()
+        active.flush()
+        if (reselect) {
+            pending = pending ?: configuration
+            configuration = null
+        }
+        bufferInFlight = null
+    }
+
+    override fun reset() {
+        flush()
+        both { reset() }
+        direct?.reset()
+        pending = null
+        active = processed
+    }
+
+    override fun release() {
+        both { release() }
+        direct?.release()
+    }
+
+    override fun setListener(listener: AudioSink.Listener) {
+        this.listener = listener
+        both { setListener(listener) }
+        direct?.setListener(listener)
+    }
     override fun setPlayerId(playerId: PlayerId?) = both { setPlayerId(playerId) }
     override fun setClock(clock: Clock) = both { setClock(clock) }
     override fun setPlaybackParameters(parameters: PlaybackParameters) = both { playbackParameters = parameters }
     override fun getPlaybackParameters() = active.playbackParameters
     override fun setSkipSilenceEnabled(enabled: Boolean) = both { skipSilenceEnabled = enabled }
     override fun getSkipSilenceEnabled() = active.skipSilenceEnabled
-    override fun setAudioAttributes(attributes: AudioAttributes) = both { setAudioAttributes(attributes) }
+    override fun setAudioAttributes(attributes: AudioAttributes) {
+        both { setAudioAttributes(attributes) }
+        direct?.setAudioAttributes(attributes)
+    }
     override fun getAudioAttributes() = active.audioAttributes
     override fun setAudioSessionId(id: Int) = both { setAudioSessionId(id) }
     override fun setAuxEffectInfo(info: AuxEffectInfo) = both { setAuxEffectInfo(info) }

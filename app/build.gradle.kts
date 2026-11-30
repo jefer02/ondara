@@ -82,6 +82,7 @@ dependencies {
     implementation(project(":source:resolver"))
     implementation(project(":source:lyrics"))
     implementation(project(":playback"))
+    implementation(project(":core:usbdriver"))
     implementation(project(":feature:home"))
     implementation(project(":feature:search"))
     implementation(project(":feature:library"))

@@ -16,7 +16,9 @@ import app.ondara.core.domain.UsbAccessStatus
 import app.ondara.core.domain.UsbDacAccessState
 import app.ondara.core.domain.UsbPcmCapabilities
 import app.ondara.core.model.AudioOutputRoute
+import app.ondara.core.model.AudioRouteKind
 import app.ondara.core.usbaudio.UacDescriptors
+import app.ondara.core.usbaudio.UsbAudioDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,16 +32,8 @@ import kotlinx.coroutines.withContext
  * [UsbManager.requestPermission] o al aceptar abrir la app desde `USB_DEVICE_ATTACHED`. El aviso de
  * grabación aparece si el dispositivo también ofrece captura y la app carece de `RECORD_AUDIO`.
  *
- * El permiso permite abrir el dispositivo y comunicarse con sus interfaces. Por sí solo no cambia
- * la ruta, el mezclador, el volumen ni el audio. Un controlador como el de USB Audio Player PRO
- * envía audio por transferencias isócronas y evita el mezclador de Android. Sin re-muestreo ni
- * atenuación digital (ganancia unitaria), el volumen lo controla el DAC si dispone de ese control.
- * Eso puede sonar más fuerte si el mezclador antes atenuaba la señal.
- *
- * `UsbRequest` solo admite transferencias bulk e interrupt. Un controlador propio necesitaría
- * código nativo (NDK y usbfs o libusb), gestionar interfaces, reloj y transferencias isócronas.
- * Aquí solo se leen descriptores, sin reclamar interfaces. La salida bit a bit de Ondara usa
- * los atributos del mezclador de Android 14+ y depende de la confirmación del sistema.
+ * El permiso permite leer descriptores sin reclamar la interfaz. El controlador propio usa la misma
+ * selección autorizada y reclama la interfaz en [UsbDirectOutput] solo al reproducir.
  *
  * La selección y el estado se actualizan en el hilo principal. La lectura USB se hace en IO.
  */
@@ -49,6 +43,8 @@ internal class UsbDacAccess(private val context: Context, private val scope: Cor
     private val action = "${context.packageName}.USB_DAC_PERMISSION"
     private val mutableState = MutableStateFlow(UsbDacAccessState())
     val state = mutableState.asStateFlow()
+    private val mutableDirectTarget = MutableStateFlow<UsbDirectTarget?>(null)
+    val directTarget = mutableDirectTarget.asStateFlow()
 
     private var route: AudioOutputRoute? = null
     private var device: UsbDevice? = null
@@ -77,11 +73,26 @@ internal class UsbDacAccess(private val context: Context, private val scope: Cor
         }
     }
 
+    fun stillAttached(): Boolean {
+        val selected = device ?: return false
+        return manager?.deviceList?.get(selected.deviceName) == selected
+    }
+
+    /** Da acceso a un DAC unívoco aunque Android no publique un AudioDeviceInfo para él. O(d × i × e). */
+    fun hostDac(): AudioOutputRoute? {
+        val selected = manager?.deviceList?.values?.filter(UsbDevice::hasAudioOutput)?.singleOrNull() ?: return null
+        return AudioOutputRoute(-selected.deviceId, AudioRouteKind.USB_DAC, selected.productName ?: "DAC USB")
+    }
+
     fun refresh(dac: AudioOutputRoute?) {
+        val previousRoute = route
         route = dac
         val devices = if (dac != null || pending != null) manager?.deviceList.orEmpty() else emptyMap()
         pending?.let { if (it.deviceName !in devices) pending = null }
-        val selected = dac?.let { findDevice(it, devices.values) }
+        val selected = dac?.let {
+            device?.takeIf { known -> previousRoute?.id == it.id && devices[known.deviceName] == known }
+                ?: findDevice(it, devices.values)
+        }
         val status = usbPermissionStatus(
             available = selected != null,
             granted = selected != null && manager?.hasPermission(selected) == true,
@@ -90,13 +101,15 @@ internal class UsbDacAccess(private val context: Context, private val scope: Cor
         )
         val next = UsbDacAccessState(dac?.id, status)
         if (next == state.value.copy(capabilities = null) && selected == device) return
+        mutableDirectTarget.value = null
         device = selected
         readJob?.cancel()
         mutableState.value = next
         if (selected != null && status == UsbAccessStatus.GRANTED) {
             readJob = scope.launch {
-                val capabilities = withContext(Dispatchers.IO) { readCapabilities(selected) }
-                mutableState.value = next.copy(capabilities = capabilities)
+                val descriptors = withContext(Dispatchers.IO) { readDescriptors(selected) }
+                mutableDirectTarget.value = UsbDirectTarget(selected, descriptors)
+                mutableState.value = next.copy(capabilities = descriptors?.capabilities())
             }
         }
     }
@@ -127,17 +140,22 @@ internal class UsbDacAccess(private val context: Context, private val scope: Cor
         return if (named.isEmpty()) outputs.singleOrNull() else named.singleOrNull()
     }
 
-    private fun readCapabilities(device: UsbDevice): UsbPcmCapabilities? = runCatching {
+    private fun readDescriptors(device: UsbDevice): UsbAudioDevice? = runCatching {
         val connection = manager?.openDevice(device) ?: return null
-        val raw = try {
-            connection.rawDescriptors
+        try {
+            val config = connection.activeConfiguration(device) ?: return null
+            val raw = connection.rawDescriptors ?: return null
+            UacDescriptors.parse(raw, config.id)
         } finally {
             connection.close()
-        } ?: return null
-        val pcm = UacDescriptors.parse(raw).alts.filter { it.pcm }
-        val bits = pcm.maxOfOrNull { it.bitResolution } ?: return null
-        UsbPcmCapabilities(bits, pcm.mapNotNull { it.maxSampleRateHz }.maxOrNull())
+        }
     }.onFailure { Log.w(TAG, "No se pudieron leer los descriptores del DAC USB", it) }.getOrNull()
+
+    private fun UsbAudioDevice.capabilities(): UsbPcmCapabilities? {
+        val pcm = alts.filter { it.pcm }
+        val bits = pcm.maxOfOrNull { it.bitResolution } ?: return null
+        return UsbPcmCapabilities(bits, pcm.mapNotNull { it.maxSampleRateHz }.maxOrNull())
+    }
 
     private companion object {
         const val TAG = "OndaraUsb"

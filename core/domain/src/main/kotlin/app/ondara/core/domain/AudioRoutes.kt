@@ -2,6 +2,7 @@ package app.ondara.core.domain
 
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.BitPerfectState
+import app.ondara.core.model.QualityBadge
 import kotlinx.coroutines.flow.StateFlow
 
 enum class UsbAccessStatus { UNAVAILABLE, CAN_REQUEST, REQUESTING, DENIED, GRANTED }
@@ -14,6 +15,26 @@ data class UsbDacAccessState(
     val status: UsbAccessStatus = UsbAccessStatus.UNAVAILABLE,
     val capabilities: UsbPcmCapabilities? = null,
 )
+
+/** Formato y diagnóstico del flujo isócrono propio. El formato se publica al confirmar PCM en el bus. */
+data class UsbDirectState(
+    val claimed: Boolean = false,
+    val sampleRateHz: Int? = null,
+    val bitDepth: Int? = null,
+    val bitPerfect: Boolean = false,
+    val volume: Float? = null,
+    val muted: Boolean? = null,
+    val underruns: Long = 0,
+    val errors: Long = 0,
+    val failure: String? = null,
+) {
+    val formatLabel: String?
+        get() {
+            val rate = sampleRateHz ?: return null
+            val bits = bitDepth ?: return null
+            return "Controlador propio: directo al DAC · ${QualityBadge.formatKhz(rate)} kHz / $bits bits"
+        }
+}
 
 /**
  * Salidas de audio y DAC USB (v6). Lo implementa `:playback` con `AudioDeviceCallback` + `UsbManager`, y en
@@ -39,6 +60,16 @@ interface AudioRouteMonitor {
     val bitPerfectSupported: Boolean
 
     val usbAccess: StateFlow<UsbDacAccessState>
+
+    val usbDirect: StateFlow<UsbDirectState>
+
+    /** Volumen normalizado al rango que declara la Feature Unit. */
+    fun setUsbDirectVolume(volume: Float)
+
+    /** Devuelve si la ruta propia debe consumir la tecla de volumen. */
+    fun adjustUsbDirectVolume(steps: Int): Boolean
+
+    fun setUsbDirectMute(muted: Boolean)
 
     /** Revalida un permiso que Android pudo conceder al abrir la app desde el selector USB. */
     fun refreshUsbAccess()

@@ -2,6 +2,7 @@ package app.ondara
 
 import android.hardware.display.DisplayManager
 import android.Manifest
+import android.view.KeyEvent
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -139,6 +140,7 @@ data class AppUiState(
     val onboardingDone: Boolean? = null,
     val perfOverlay: Boolean = false,
     val usbBitPerfect: Boolean = false,
+    val usbDirect: Boolean = false,
 )
 
 @HiltViewModel
@@ -165,6 +167,7 @@ class AppViewModel @Inject constructor(
             onboardingDone = prefs.onboardingDone,
             perfOverlay = prefs.perfOverlay,
             usbBitPerfect = prefs.usbBitPerfect,
+            usbDirect = prefs.usbDirect,
         )
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState(themes.default))
 
@@ -199,6 +202,10 @@ class AppViewModel @Inject constructor(
 
     fun enableUsbBitPerfect() {
         viewModelScope.launch { settings.update { it.copy(usbBitPerfect = true) } }
+    }
+
+    fun enableUsbDirect() {
+        viewModelScope.launch { settings.update { it.copy(usbDirect = true) } }
     }
 
     /** Redirect de OAuth de Spotify (`ondara://spotify-callback?...`). */
@@ -298,6 +305,23 @@ class MainActivity : ComponentActivity() {
         if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE && requestedOrientation != wanted) {
             requestedOrientation = wanted
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val steps = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> 0
+        }
+        val direct = routes.usbDirect.value
+        if (direct.claimed && (steps != 0 || event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (steps != 0) routes.adjustUsbDirectVolume(steps)
+                else if (event.repeatCount == 0) direct.muted?.let { routes.setUsbDirectMute(!it) }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -409,8 +433,16 @@ private fun AppScaffold(
             governor.dismissLiteNotice()
         }
     }
+    val direct by routes.usbDirect.collectAsStateWithLifecycle()
+    LaunchedEffect(direct.failure) {
+        direct.failure?.let { snackbar?.show("$it. Usando la salida de Android.") }
+    }
+    val usbAtFullVolume = direct.sampleRateHz != null && direct.volume == null
+    LaunchedEffect(usbAtFullVolume) {
+        if (usbAtFullVolume) snackbar?.show("USB directo al 100 %. Ajusta el volumen en el DAC.")
+    }
     if (state.onboardingDone == true) {
-        UsbDacNotice(routes, state.usbBitPerfect, viewModel::enableUsbBitPerfect) {
+        UsbDacNotice(routes, state.usbBitPerfect, state.usbDirect, viewModel::enableUsbBitPerfect, viewModel::enableUsbDirect) {
             navController.navigate(UsbOutputRoute) { launchSingleTop = true }
         }
     }

@@ -31,10 +31,16 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.media.AudioFormat
+import android.media.MediaCrypto
 import android.media.MediaFormat
+import android.os.Build
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Format
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.extractor.FlacStreamMetadata
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.Renderer
@@ -51,11 +57,20 @@ import app.ondara.playback.audio.EffectsHub
 import app.ondara.playback.audio.OndaraEffectsProcessor
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
+import app.ondara.core.usbaudio.IsoStreamFactory
+import app.ondara.playback.audio.UsbDirectAudioSink
+import app.ondara.playback.audio.UsbDirectOpenResult
+import app.ondara.playback.audio.UsbDirectOutput
+import app.ondara.playback.audio.UsbDirectTarget
+import app.ondara.playback.audio.UsbPcm
+import app.ondara.playback.audio.directAlts
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Optional
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.sqrt
@@ -170,6 +185,7 @@ class PlayerFactory @Inject constructor(
     private val effects: EffectsHub,
     private val servers: ServerRepository,
     private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
+    private val isoStreamFactory: Optional<IsoStreamFactory>,
 ) {
     internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream)
 
@@ -303,8 +319,9 @@ class PlayerFactory @Inject constructor(
                     .setEnableFloatOutput(highResolution)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
-                return DeviceAudioSink(sink(true), sink(false)) {
-                    !routes.bitPerfectRequested && (effects.wantsProcessor || settings.value.skipSilence)
+                val direct = if (handleAudioFocus) usbDirectSink() else null
+                return DeviceAudioSink(sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested }) {
+                    !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence)
                 }
             }
 
@@ -319,7 +336,8 @@ class PlayerFactory @Inject constructor(
                 )
                 val index = out.indexOfFirst { it is MediaCodecAudioRenderer }
                 if (index >= 0) out[index] = LosslessFloatAudioRenderer(
-                    context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink,
+                    context, IntegerPcmCodecAdapterFactory(codecAdapterFactory), mediaCodecSelector,
+                    enableDecoderFallback, eventHandler, eventListener, audioSink, { handleAudioFocus && routes.directRequested },
                 )
             }
         }
@@ -335,6 +353,23 @@ class PlayerFactory @Inject constructor(
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
     }
+
+    private fun usbDirectSink(): UsbDirectAudioSink {
+        val output = isoStreamFactory.orElse(null)?.let { UsbDirectOutput(context, it) }
+        var opened: UsbDirectTarget? = null
+        return UsbDirectAudioSink(
+            supports = { format, bits ->
+                routes.directTarget?.descriptors?.directAlts(format.sampleRate, format.channelCount, bits)?.isNotEmpty() == true
+            },
+            open = { format, bits ->
+                val target = routes.directTarget
+                opened = target
+                target?.let { output?.open(it, format.sampleRate, format.channelCount, bits) } ?: UsbDirectOpenResult.Failure.START
+            },
+            publish = routes::publishDirect,
+            connected = { routes.directTarget?.device == opened?.device && opened != null },
+        )
+    }
 }
 
 internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}"
@@ -346,8 +381,9 @@ internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}
  */
 @OptIn(UnstableApi::class)
 private class LosslessFloatAudioRenderer(
-    context: Context, factory: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory, selector: MediaCodecSelector,
-    fallback: Boolean, handler: android.os.Handler, listener: AudioRendererEventListener, sink: AudioSink,
+    context: Context, factory: MediaCodecAdapter.Factory, selector: MediaCodecSelector,
+    fallback: Boolean, handler: android.os.Handler, listener: AudioRendererEventListener, private val sink: AudioSink,
+    private val directRequested: () -> Boolean,
 ) : MediaCodecAudioRenderer(context, factory, selector, fallback, handler, listener, sink) {
     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float): MediaFormat {
         val media = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
@@ -357,10 +393,68 @@ private class LosslessFloatAudioRenderer(
         return media
     }
 
+    override fun getMediaCodecConfiguration(
+        codecInfo: MediaCodecInfo, format: Format, crypto: MediaCrypto?, codecOperatingRate: Float,
+    ): MediaCodecAdapter.Configuration {
+        val configuration = super.getMediaCodecConfiguration(codecInfo, format, crypto, codecOperatingRate)
+        val bits = format.integerSourceBits() ?: return configuration
+        if (!directRequested() || bits <= UsbPcm.INT16.bits || format.sampleMimeType == MimeTypes.AUDIO_RAW) return configuration
+        val encoding = when {
+            codecInfo.name in PLATFORM_FLOAT_FLAC_DECODERS -> AudioFormat.ENCODING_PCM_FLOAT
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> AudioFormat.ENCODING_PCM_FLOAT
+            bits <= UsbPcm.INT24.bits -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+            else -> AudioFormat.ENCODING_PCM_32BIT
+        }
+        configuration.mediaFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, encoding)
+        return configuration
+    }
+
+    override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+        (sink as? DeviceAudioSink)?.decodedSourceBits = format.integerSourceBits()
+        super.onOutputFormatChanged(format, mediaFormat)
+    }
+
     private companion object {
+        val PLATFORM_FLOAT_FLAC_DECODERS = setOf("c2.android.flac.decoder", "OMX.google.flac.decoder")
         val LOSSLESS_MIMES = setOf(MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC, MimeTypes.AUDIO_RAW, "audio/x-flac")
     }
 }
+
+/** Algunos decodificadores solo aceptan float para audio de alta resolución. */
+@OptIn(UnstableApi::class)
+private class IntegerPcmCodecAdapterFactory(private val delegate: MediaCodecAdapter.Factory) : MediaCodecAdapter.Factory {
+    override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter {
+        val media = configuration.mediaFormat
+        val encoding = if (media.containsKey(MediaFormat.KEY_PCM_ENCODING)) media.getInteger(MediaFormat.KEY_PCM_ENCODING) else C.ENCODING_INVALID
+        return try {
+            delegate.createAdapter(configuration)
+        } catch (failure: IOException) {
+            retryFloat(configuration, encoding, failure)
+        } catch (failure: RuntimeException) {
+            retryFloat(configuration, encoding, failure)
+        }
+    }
+
+    private fun retryFloat(configuration: MediaCodecAdapter.Configuration, encoding: Int, failure: Exception): MediaCodecAdapter {
+        if (encoding != AudioFormat.ENCODING_PCM_24BIT_PACKED && encoding != AudioFormat.ENCODING_PCM_32BIT) throw failure
+        configuration.mediaFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
+        return delegate.createAdapter(configuration)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun Format.integerSourceBits(): Int? {
+    if (sampleMimeType == MimeTypes.AUDIO_RAW) return UsbPcm.from(this)?.takeUnless { it == UsbPcm.FLOAT }?.bits
+    if (sampleMimeType != MimeTypes.AUDIO_FLAC && sampleMimeType != "audio/x-flac") return null
+    val header = initializationData.firstOrNull()?.takeIf { it.size >= FLAC_HEADER_LENGTH } ?: return null
+    if (header[0] != 'f'.code.toByte() || header[1] != 'L'.code.toByte() ||
+        header[2] != 'a'.code.toByte() || header[3] != 'C'.code.toByte()
+    ) return null
+    return FlacStreamMetadata(header, FLAC_STREAMINFO_OFFSET).bitsPerSample
+}
+
+private const val FLAC_STREAMINFO_OFFSET = 8
+private const val FLAC_HEADER_LENGTH = FLAC_STREAMINFO_OFFSET + 34
 
 /** Prefijo de los ids de canción de servidores y extensiones (`srv.<servidor>:<id>`). */
 internal const val SERVER_PREFIX = "srv."

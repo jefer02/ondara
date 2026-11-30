@@ -16,14 +16,16 @@ import app.ondara.core.domain.UsbAccessStatus
 import app.ondara.core.domain.UsbDacAccessState
 import java.math.BigDecimal
 
-internal const val USB_ACCESS_EXPLANATION = "Permite el acceso USB para leer las capacidades de audio que declara el DAC."
+internal const val USB_ACCESS_EXPLANATION = "Permite el acceso USB para leer las capacidades del DAC y usar el controlador propio si lo activas."
 
 /** Ofrece la lectura USB y, si Android la admite, la configuración de salida bit a bit. */
 @Composable
 fun UsbDacNotice(
     routes: AudioRouteMonitor,
     bitPerfectEnabled: Boolean,
+    directEnabled: Boolean,
     onEnableBitPerfect: () -> Unit,
+    onEnableDirect: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val connectedDac by routes.usbDac.collectAsStateWithLifecycle()
@@ -51,6 +53,20 @@ fun UsbDacNotice(
             OndaraButton(
                 "Activar salida bit a bit",
                 onClick = { if (routes.usbDac.value?.id == dac.id) onEnableBitPerfect() },
+                style = ButtonStyle.TONAL,
+            )
+        }
+        if (!directEnabled) {
+            Text(DIRECT_USB_EXPLANATION, color = OndaraTheme.colors.onMuted)
+            OndaraButton(
+                "Activar controlador USB propio",
+                onClick = {
+                    if (routes.usbDac.value?.id == dac.id) {
+                        onEnableDirect()
+                        if (canRequest) routes.requestUsbAccess(dac.id)
+                        dismissed = true
+                    }
+                },
                 style = ButtonStyle.TONAL,
             )
         }
