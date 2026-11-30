@@ -48,7 +48,11 @@ private fun UsbControlTransfer.setEndpointRate(alt: StreamingAlt, rate: Int): Ra
     }
     val command = UacRequest(CLASS_ENDPOINT, SET_CUR, FREQUENCY shl Byte.SIZE_BITS, alt.endpoint.address)
     if (!write(command, UAC1_RATE_BYTES, rate)) return null
-    val value = read(command, UAC1_RATE_BYTES, GET_CUR_UAC1) ?: return RateResult(false)
+    val response = ByteArray(UAC1_RATE_BYTES)
+    val received = transfer(command.copy(type = CLASS_ENDPOINT or INPUT, request = GET_CUR_UAC1), response)
+    if (received <= 0) return RateResult(false)
+    if (received != response.size) return null
+    val value = response.foldIndexed(0) { i, v, byte -> v or ((byte.toInt() and 0xff) shl (8 * i)) }
     return RateResult(true).takeIf { value == rate }
 }
 
@@ -64,7 +68,6 @@ private fun UsbControlTransfer.setClockRate(control: UacPlaybackControl, rate: I
             if (flags and READABLE == 0) return false
             val command = entity(control, id, FREQUENCY)
             val current = read(command, Int.SIZE_BYTES)
-            if (current == rate && !alternative) return true
             val supported = ranges(command, Int.SIZE_BYTES)
             if (supported?.any { it.accepts(rate) } == false || (alternative && supported == null)) return false
             if (current == rate) return true
@@ -77,9 +80,11 @@ private fun UsbControlTransfer.setClockRate(control: UacPlaybackControl, rate: I
         if (configure(source, alternative)) return true
         for ((index, candidate) in sources.withIndex()) {
             val pin = index + 1
-            if (pin != active && configure(candidate, true) &&
-                write(selector, 1, pin) && read(selector, 1) == pin
-            ) return true
+            if (pin == active || !configure(candidate, true) || !write(selector, 1, pin)) continue
+            if (read(selector, 1) == pin) return true
+            // Si falla la confirmación, intenta recuperar el pin que se leyó al entrar.
+            write(selector, 1, active)
+            return false
         }
         return false
     }

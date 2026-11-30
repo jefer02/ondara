@@ -82,6 +82,44 @@ class UsbDirectTest {
     }
 
     @Test
+    fun `UAC1 distingue lectura ausente de respuesta incorrecta`() {
+        val alt = UacDescriptors.parse(UAC1).alts.single()
+        for (received in listOf(-1, 2, 3)) {
+            val transfer = UsbControlTransfer { request, data -> if (request.type == 0x22) data.size else received }
+            assertEquals(if (received < 0) RateResult(false) else null, transfer.setRate(alt, 48000))
+        }
+    }
+
+    @Test
+    fun `UAC2 conmuta y verifica el selector cuando RANGE excluye la frecuencia`() {
+        val original = UacDescriptors.parse(UAC2).alts.first()
+        val control = checkNotNull(original.control)
+        val alt = original.copy(control = control.copy(terminalClockId = 42, clockSelectors = mapOf(42 to listOf(39, 41))))
+        for (canSwitch in listOf(true, false)) {
+            var active = 1
+            val usb = recordingTransfer { request, data ->
+                val entity = request.index ushr 8
+                val rate = if (entity == 39) 48000 else 96000
+                val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+                when {
+                    entity == 42 && request.type == 0x21 -> {
+                        if (canSwitch) active = data[0].toInt()
+                        1
+                    }
+                    entity == 42 -> buffer.put(active.toByte()).position()
+                    request.request == 2 -> buffer.putShort(1).putInt(rate).putInt(rate).putInt(0).position()
+                    else -> buffer.putInt(rate).position()
+                }
+            }
+            assertEquals(if (canSwitch) RateResult(true) else null, usb.setRate(alt, 96000))
+            val set = UacRequest(0x21, 1, 0x100, 0x2a02)
+            val index = usb.calls.indexOf(set)
+            assertTrue(index >= 0)
+            assertEquals(set.copy(type = 0xa1), usb.calls[index + 1])
+        }
+    }
+
+    @Test
     fun `UAC2 elige el perfil más pequeño y cuenta las transacciones de high speed`() {
         val descriptors = UacDescriptors.parse(UAC2)
         val alt = descriptors.directAlts(96_000, 2, 24).first()
