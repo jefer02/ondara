@@ -39,10 +39,10 @@ v5 (Kotlin, `double`) quedan delante; ReplayGain y preamp son una ganancia escal
 | 0 | auditoría + interfaces | Claude | hecha (f8324ad) |
 | 1 | driver-nucleo | Codex (6 commits) + Claude | hecha (cd89595, 080d984) — Codex llegó al límite de uso; la terminó Claude Code |
 | 1 | dsp-limpio | Codex (5 commits) + Claude | hecha (b3b4cd9) — Codex llegó al límite en `dsp-limpio`; la terminó Claude Code |
-| 2 | driver-bitperfect | Claude (verificación, gapless, ruta) + Codex (resto, desde las 14:21) | hecho: hash, MD5 FLAC, recorte gapless, sesión continua entre pistas, ruta de la señal; SRC propio (ff342ad) y mezclador de Android 14 como opción (ce699c1); Codex: DSD/DoP y cambio de frecuencia sin soltar la conexión (en curso) |
+| 2 | driver-bitperfect | Claude | hecha: hash, MD5 FLAC, gapless, SRC propio (ff342ad), mezclador de Android 14 como opción (ce699c1), cambio de frecuencia y seek sin soltar el DAC (d184d7d), DSD/DoP y DSD→PCM (ead922a) — Codex llegó al límite en `driver-bitperfect` (sin escribir nada); la terminó Claude Code |
 | 2 | driver-volumen-hw | Claude (Codex sin cupo hasta las 14:21) | hecha (9114736) |
-| 3 | salidas-internas | Codex (gpt-6.2-sol / high) | en curso (lanzada 11:4x tras volver a probar Codex) |
-| 3 | ajustes-motor | — | pendiente |
+| 3 | salidas-internas | Claude | hecha (7b93469) — Codex llegó al límite en `salidas-internas` (sin escribir nada); la terminó Claude Code |
+| 3 | ajustes-motor | Codex (gpt-6.2-sol / medium) | en curso (lanzada 12:25 al volver a probar Codex) |
 | 4 | verificacion-audio | Claude | MEDICIONES_v7.md (host) escrito; falta lo de la ola 3 |
 
 ## Hecho por Claude mientras corre la ola 1
@@ -86,8 +86,19 @@ por DAC), `DacVolumePlayer` (sesión remota → `VolumeProviderCompat` absoluto,
   < −214 dBc; banda eliminada ≤ −204,8 dBc; dither sin correlación (|r| < 0,003); 3,5 % de tiempo real; 0
   asignaciones en `process`.
 
+## salidas-internas y resto de driver-bitperfect (Claude, 11:53–12:24)
+- Media3 1.11 no aplica procesadores propios con salida float y entrada de alta resolución, y en la ruta entera todo
+  pasa por `ToInt16PcmAudioProcessor` (bytecode). Por eso la ruta HQ interna es una etapa (`CleanDspStage`) delante
+  del sink float, con su propio recorte gapless, no un `AudioProcessor`.
+- `InternalOutputs` (dominio, 9 tests), `InternalOutputRoute` (mezclador, salida directa, sin códec BT),
+  `CleanDspStage` (3 tests: 60 troceos aleatorios con colas y recorte, marcas de tiempo, seek).
+- `UsbDirectSession.retune` + seek sin soltar el DAC (3 tests).
+- DSD: `DsdExtractor` (DSF/DFF → DoP, 5 tests), `DsdToPcm` C++ (4 ctest: ganancia 0,00 dB, ≥ 100,9 dB desde
+  24 kHz, silencio −335 dBFS, DSD128), protección DoP en el controlador propio.
+- APK debug compila; `libondara_dsp.so` arm64 con los 5 símbolos JNI de DSD y alineación de 16 KiB.
+
 ## Siguiente paso exacto
-1. Al llegar cada notificación (`salidas-internas`, `driver-bitperfect`): revisar línea por línea, compilar con
-   Gradle (uno a la vez), integrar. Si fallan por el límite: reanudar una vez y, si no, terminarlas Claude.
-2. Después: `ajustes-motor` (brief listo) con Codex.
-3. Final: AGENT.md «Decisiones v7», DESIGN.md, créditos, INFORME_v7, borrar worktrees, APK.
+1. Al llegar la notificación de `ajustes-motor`: revisar, compilar (Gradle uno a la vez), Roborazzi, integrar. Si
+   falla por el límite: reanudar una vez y, si no, terminarla Claude.
+2. Final: AGENT.md 91–, DESIGN.md (pantalla Motor de audio), INFORME_v7 (secciones 2, 5, 6), borrar worktrees,
+   APK final.
