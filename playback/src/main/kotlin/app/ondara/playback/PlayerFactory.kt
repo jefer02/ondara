@@ -64,6 +64,7 @@ import app.ondara.playback.audio.UsbDirectOpenResult
 import app.ondara.playback.audio.UsbDirectOutput
 import app.ondara.playback.audio.UsbDirectTarget
 import app.ondara.playback.audio.UsbPcm
+import app.ondara.playback.audio.UsbRouteInfo
 import app.ondara.playback.audio.directAlts
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -369,6 +370,7 @@ class PlayerFactory @Inject constructor(
             },
             publish = routes::publishDirect,
             connected = { routes.directTarget?.device == opened?.device && opened != null },
+            route = routes::publishUsbRoute,
         )
     }
 }
@@ -414,6 +416,7 @@ private class LosslessFloatAudioRenderer(
         (sink as? DeviceAudioSink)?.let {
             it.decodedSourceBits = format.integerSourceBits()
             it.decodedFlac = if (format.sampleMimeType in FLAC_MIMES) FlacReference.parse(format.initializationData.firstOrNull()) else null
+            it.decodedCodec = UsbRouteInfo.codecName(format.sampleMimeType)
         }
         super.onOutputFormatChanged(format, mediaFormat)
     }

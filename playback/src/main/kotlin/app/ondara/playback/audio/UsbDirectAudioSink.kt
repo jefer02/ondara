@@ -26,6 +26,8 @@ internal class UsbDirectAudioSink(
     private val publish: (UsbDirectSession?, UsbDirectState) -> Unit,
     private val connected: () -> Boolean,
     private val nowNs: () -> Long = System::nanoTime,
+    /** Base de la «Ruta de la señal» al abrir el DAC; `null` al soltarlo. */
+    private val route: (UsbRouteInfo?) -> Unit = {},
 ) : AudioSink {
     private var session: UsbDirectSession? = null
     private var format: Format? = null
@@ -61,6 +63,7 @@ internal class UsbDirectAudioSink(
      */
     fun start(
         config: AudioSink.AudioSinkConfig, decodedSourceBits: Int?, flac: FlacReference? = null, trimStart: Boolean = true,
+        codec: String? = null,
     ): Boolean {
         configure(config)
         sourceBits = decodedSourceBits
@@ -84,6 +87,7 @@ internal class UsbDirectAudioSink(
         flacCheck = flac?.takeIf { it.channels == config.format.channelCount && it.bitsPerSample <= pcm.bits }?.let { FlacMd5Check(pcm, it) }
         if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
         publish(opened, UsbDirectState(claimed = true))
+        route(UsbRouteInfo.of(codec, source.sampleRate, source.channelCount, pcm, decodedSourceBits, opened))
         return true
     }
 
@@ -243,6 +247,7 @@ internal class UsbDirectAudioSink(
     }
 
     private fun close(state: UsbDirectState = UsbDirectState()) {
+        if (session != null) route(null)
         session?.let { usbCall(it::close) }
         session = null
         verifier = null

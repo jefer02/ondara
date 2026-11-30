@@ -342,6 +342,38 @@ class UsbDirectTest {
     }
 
     @Test
+    fun `publica la ruta de la señal al abrir el DAC y la retira al soltarlo`() {
+        val routes = mutableListOf<UsbRouteInfo?>()
+        val native = FakeStream()
+        val sink = UsbDirectAudioSink(
+            supports = { _, _ -> true },
+            open = { pcm, bits ->
+                val alt = UacDescriptors.parse(UAC2).alts.first()
+                val config = checkNotNull(alt.streamConfig(7, pcm.sampleRate, true)).copy(containerBytes = alt.subslotBytes)
+                UsbDirectSession.start(IsoStreamFactory { native }, config, alt, {})?.let { UsbDirectOpenResult.Started(it) }
+                    ?: UsbDirectOpenResult.Failure.START
+            },
+            publish = { _, _ -> },
+            connected = { true },
+            route = { routes += it },
+        )
+        sink.play()
+        assertTrue(sink.start(config(), 16, codec = "FLAC"))
+        val info = checkNotNull(routes.single())
+        val report = info.report("DAC de prueba", hardwareDb = -18.5, BitPerfectVerification.VERIFIED)
+        assertEquals(
+            "FLAC 16 bits / 48 kHz → Driver USB de Ondara → USB 2.0 isócrono asíncrono → DAC de prueba 24/48 · " +
+                "Volumen por hardware −18,5 dB · Bit-perfect verificado ✓",
+            app.ondara.core.domain.audio.engine.SignalPathBuilder.summary(report),
+        )
+        sink.flush()
+        assertNull(routes.last())
+        // Float sin profundidad conocida: no se afirma bit a bit.
+        assertTrue(sink.start(config(C.ENCODING_PCM_FLOAT), null))
+        assertEquals(app.ondara.core.domain.audio.engine.OutputMode.DIRECT, routes.last()?.decision?.mode)
+    }
+
+    @Test
     fun `de extremo a extremo el hash de lo que sale por USB confirma o desmiente el bit-perfect`() {
         for (corrupt in listOf(false, true)) {
             val native = HashingIsoStream()

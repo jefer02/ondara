@@ -104,12 +104,31 @@ class AudioRouteMonitorImpl @Inject constructor(
         if (session != null && session !== previous) dacVolume.attach(session)
         if (session == null && previous != null) dacVolume.detach(previous)
         usbDirect.value = state.withVolume(dacVolume.state.value.takeIf { session != null })
+        refreshUsbPath()
     }
 
     /** Lo llama la ruta activa (sink USB o salida interna) al decidir cada pista; `null, null` al soltarla. */
     internal fun publishRoute(decision: RouteDecision?, path: SignalPathReport?) {
         routeDecision.value = decision
         signalPath.value = path
+    }
+
+    @Volatile
+    private var usbRoute: UsbRouteInfo? = null
+
+    /** El sink USB abrió (o soltó) el DAC para una pista. */
+    internal fun publishUsbRoute(info: UsbRouteInfo?) {
+        val previous = usbRoute
+        usbRoute = info
+        if (info != null) refreshUsbPath() else if (previous != null) publishRoute(null, null)
+    }
+
+    /** Recompone la ruta con el volumen por hardware y la verificación actuales. O(1). */
+    private fun refreshUsbPath() {
+        val info = usbRoute ?: return
+        val state = usbDirect.value
+        val hardwareDb = state.volumeDb.takeIf { state.volumeRange != null && state.muted != true }
+        publishRoute(info.decision, info.report(usbDac.value?.name, hardwareDb, state.verification))
     }
 
     private fun UsbDirectState.withVolume(volume: DacVolumeState?): UsbDirectState {
@@ -178,7 +197,12 @@ class AudioRouteMonitorImpl @Inject constructor(
         audio?.registerAudioDeviceCallback(callback, handler)
         if (bitPerfectSupported) registerMixerListener()
         scope.launch {
-            dacVolume.state.collect { volume -> if (directSession.get() != null) usbDirect.update { it.withVolume(volume) } }
+            dacVolume.state.collect { volume ->
+                if (directSession.get() != null) {
+                    usbDirect.update { it.withVolume(volume) }
+                    refreshUsbPath()
+                }
+            }
         }
         scope.launch {
             combine(settings.state.map { it.usbBitPerfect to it.usbDirect }, directTargets) { preferences, target ->

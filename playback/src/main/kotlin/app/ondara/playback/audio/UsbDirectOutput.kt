@@ -46,6 +46,8 @@ internal class UsbDirectSession(
     override val deviceKey: OutputKey? = null,
     /** El hilo USB hashea lo que sale por el bus: se puede verificar bit a bit (ver [BitPerfectVerifier]). */
     val hashesOutput: Boolean = false,
+    /** Enlace USB 2.0 high-speed (para la ruta de la señal). */
+    val highSpeed: Boolean = false,
 ) : AutoCloseable, DacVolumeTarget {
     private var closed = false
 
@@ -89,7 +91,7 @@ internal class UsbDirectSession(
             try {
                 started = stream.start(config)
                 return if (started) {
-                    UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey, config.hashValidBits != 0)
+                    UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey, config.hashValidBits != 0, config.highSpeed)
                 } else {
                     null
                 }
