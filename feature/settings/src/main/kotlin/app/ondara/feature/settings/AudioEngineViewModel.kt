@@ -152,12 +152,15 @@ internal fun engineOutputs(
         EngineOutput(key, if (name.isBlank() || name == kind) kind else "$kind · $name",
             connected = connected, active = key == activeKey, rates = route?.sampleRatesHz.orEmpty(),
             hardwareVolume = key == connectedKey && key == activeKey && volume,
-            editable = when (key.kind) {
-                OutputKind.USB_DAC -> key.id.isNotEmpty()
-                OutputKind.BLUETOOTH -> key.id.isNotEmpty() || key == activeKey
-                else -> true
-            })
+            editable = key.editable(activeKey))
     }
+}
+
+/** Un DAC sin identificar (sin permiso) o un Bluetooth genérico no tienen configuración propia. O(1). */
+private fun OutputKey.editable(activeKey: OutputKey?) = when (kind) {
+    OutputKind.USB_DAC -> id.isNotEmpty()
+    OutputKind.BLUETOOTH -> id.isNotEmpty() || this == activeKey
+    else -> true
 }
 
 /** Resuelve el mismo VID/PID/serie que usa el controlador. O(d × i × e) para dispositivos, interfaces y endpoints. */

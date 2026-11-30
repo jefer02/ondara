@@ -85,16 +85,7 @@ internal fun signalPathUi(
     if (report == null) return SignalPathUi()
     val firstLoss = report.bitPerfectLostAt
     val decisionLoss = decision?.takeIf { it.mode == report.mode }?.loss
-    val stageLoss = when (firstLoss?.kind) {
-        StageKind.BLUETOOTH_CODEC -> LossReason.BLUETOOTH.text
-        StageKind.SYSTEM_MIXER -> LossReason.SYSTEM_MIXER.text
-        StageKind.DSD -> LossReason.DSD_TO_PCM.text
-        StageKind.RESAMPLER -> decisionLoss?.takeIf { it == LossReason.FIXED_RATE || it == LossReason.RATE_UNSUPPORTED }?.text
-            ?: firstLoss.label
-        StageKind.REPLAY_GAIN, StageKind.PREAMP, StageKind.EQ, StageKind.EFFECTS, StageKind.SOFTWARE_VOLUME,
-        StageKind.LIMITER, StageKind.DITHER -> LossReason.PROCESSING.text
-        else -> firstLoss?.label
-    }
+    val stageLoss = stageLoss(firstLoss, decisionLoss)
     val loss = decisionLoss?.text ?: stageLoss ?: if (report.mode == OutputMode.DIRECT)
         "Salida directa sin confirmación bit a bit" else "La ruta no confirma una salida bit a bit"
     val mismatch = usb.verification == BitPerfectVerification.MISMATCH ||
@@ -106,22 +97,40 @@ internal fun signalPathUi(
         report.isBitPerfect -> "Bit-perfect (sin verificar todavía)"
         else -> "No bit-perfect: $loss"
     }
-    val rate = usb.sampleRateHz?.takeIf { it > 0 }
     return SignalPathUi(
         headline = headline,
-        verificationDuration = if (verified && rate != null && usb.verifiedFrames > 0)
-            "${number(usb.verifiedFrames / (rate * 60.0), "%.2f")} min verificados" else null,
+        verificationDuration = verifiedMinutes(usb).takeIf { verified },
         decoderCheck = if (usb.flacMd5 == BitPerfectVerification.VERIFIED) "Decodificador comprobado (MD5)" else null,
         stages = report.stages.map { stage -> SignalStageUi(stage, stageLoss.takeIf { stage === firstLoss }) },
-        diagnostics = if (usb.claimed) buildList {
-            add("Llenado del búfer · ${number(usb.bufferFill * 100, "%.0f")} %")
-            usb.clockDriftPpm?.let { add("Deriva del reloj · ${number(it, "%.1f")} ppm") }
-            usb.audioThreadLoad?.let { add("Carga del hilo de audio · ${number(it * 100, "%.0f")} %") }
-            add("Vaciados del búfer · ${usb.underruns}")
-            add("Errores de URB · ${usb.errors}")
-        } else emptyList(),
+        diagnostics = usbDiagnostics(usb),
     )
 }
+
+/** Motivo que se muestra en la etapa donde se pierde el bit a bit. O(1). */
+private fun stageLoss(firstLoss: SignalStage?, decisionLoss: LossReason?): String? = when (firstLoss?.kind) {
+    StageKind.BLUETOOTH_CODEC -> LossReason.BLUETOOTH.text
+    StageKind.SYSTEM_MIXER -> LossReason.SYSTEM_MIXER.text
+    StageKind.DSD -> LossReason.DSD_TO_PCM.text
+    StageKind.RESAMPLER -> decisionLoss?.takeIf { it == LossReason.FIXED_RATE || it == LossReason.RATE_UNSUPPORTED }?.text
+        ?: firstLoss.label
+    StageKind.REPLAY_GAIN, StageKind.PREAMP, StageKind.EQ, StageKind.EFFECTS, StageKind.SOFTWARE_VOLUME,
+    StageKind.LIMITER, StageKind.DITHER -> LossReason.PROCESSING.text
+    else -> firstLoss?.label
+}
+
+private fun verifiedMinutes(usb: UsbDirectState): String? {
+    val rate = usb.sampleRateHz?.takeIf { it > 0 } ?: return null
+    if (usb.verifiedFrames <= 0) return null
+    return "${number(usb.verifiedFrames / (rate * 60.0), "%.2f")} min verificados"
+}
+
+private fun usbDiagnostics(usb: UsbDirectState): List<String> = if (usb.claimed) buildList {
+    add("Llenado del búfer · ${number(usb.bufferFill * 100, "%.0f")} %")
+    usb.clockDriftPpm?.let { add("Deriva del reloj · ${number(it, "%.1f")} ppm") }
+    usb.audioThreadLoad?.let { add("Carga del hilo de audio · ${number(it * 100, "%.0f")} %") }
+    add("Vaciados del búfer · ${usb.underruns}")
+    add("Errores de URB · ${usb.errors}")
+} else emptyList()
 
 internal fun number(value: Number, format: String = "%.1f") =
     String.format(Locale.forLanguageTag("es"), format, value.toDouble())
@@ -168,3 +177,30 @@ internal fun selectionState(selected: Boolean) = if (selected) "Seleccionado" el
 
 internal fun sliderLabel(value: Number, units: String, decimals: Boolean) =
     listOf(number(value, if (decimals) "%.1f" else "%.0f"), units).filter(String::isNotEmpty).joinToString(" ")
+
+/** Ajustes que se guardan pero esta versión aún no aplica; la pantalla no promete lo que no hace. O(1). */
+internal object PendingNotes {
+    const val REPLAY_GAIN = "ReplayGain aún no se aplica en la reproducción; el ajuste se guarda."
+    const val URB = "URB en vuelo y su duración aún no se aplican: el controlador usa los valores que mejor van con el DAC."
+    const val SYSTEM_VOLUME = "En esta salida el volumen lo controla Android."
+    const val USB_VOLUME = "Con el controlador propio solo se aplica el volumen por hardware del DAC; Software HQ y Fijo aún no se aplican."
+    const val USB_MODE = "Con el controlador propio, Directo automático y Procesado HQ envían las muestras sin cambios salvo que haga falta SRC."
+    const val USB_PREAMP_HW = "Se aplica en el volumen del DAC: el bit-perfect se conserva. Lo que pase del máximo del DAC se descarta."
+    const val USB_PREAMP_DIGITAL = "En el DAC USB el preamp digital aún no se aplica; solo funciona por hardware (DAC con unidad de volumen)."
+}
+
+internal fun volumeNote(kind: OutputKind, volume: VolumePreference) = when {
+    kind != OutputKind.USB_DAC -> PendingNotes.SYSTEM_VOLUME
+    volume != VolumePreference.HARDWARE -> PendingNotes.USB_VOLUME
+    else -> null
+}
+
+internal fun modeNote(kind: OutputKind, mode: RequestedMode) =
+    PendingNotes.USB_MODE.takeIf { kind == OutputKind.USB_DAC && (mode == RequestedMode.DIRECT_AUTO || mode == RequestedMode.PROCESSED_HQ) }
+
+internal fun preampNote(kind: OutputKind, config: app.ondara.core.domain.audio.engine.OutputConfig, hardwareVolume: Boolean): String? {
+    if (config.preamp.isNeutral) return null
+    if (kind != OutputKind.USB_DAC) return "Con preamp distinto de 0 dB se pierde el bit-perfect. ${LossReason.PROCESSING.text}."
+    val hardware = hardwareVolume && config.volume == VolumePreference.HARDWARE && config.preamp.target != PreampTarget.DIGITAL
+    return if (hardware) PendingNotes.USB_PREAMP_HW else PendingNotes.USB_PREAMP_DIGITAL
+}

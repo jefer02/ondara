@@ -43,7 +43,6 @@ import app.ondara.core.domain.audio.engine.BluetoothOptions
 import app.ondara.core.domain.audio.engine.OutputConfig
 import app.ondara.core.domain.audio.engine.OutputKind
 import app.ondara.core.domain.audio.engine.PreampConfig
-import app.ondara.core.domain.audio.engine.LossReason
 import app.ondara.core.ui.Nav
 
 @Composable
@@ -128,10 +127,12 @@ private fun OutputSettings(
     fun edit(transform: (OutputConfig) -> OutputConfig) = onEvent(AudioEngineEvent.Update(output.key, transform))
     val kind = output.key.kind
     ChoiceSetting("Modo", config.mode, modeOptions(kind)) { mode -> edit { it.copy(mode = mode) } }
+    modeNote(kind, config.mode)?.let { EngineNote(it) }
     if (kind == OutputKind.BLUETOOTH) {
         BluetoothSettings(onBluetoothOptions)
     }
     ChoiceSetting("Volumen", config.volume, volumeOptions(output.hardwareVolume)) { volume -> edit { it.copy(volume = volume) } }
+    volumeNote(kind, config.volume)?.let { EngineNote(it) }
 
     SectionTitle("Preamp")
     EngineSlider("Ganancia", config.preamp.gainDb, PreampConfig.MIN_DB.toFloat()..PreampConfig.MAX_DB.toFloat(), 64, "dB") { gain ->
@@ -143,11 +144,10 @@ private fun OutputSettings(
         PreampConfig.MIN_CEILING_DBTP.toFloat()..PreampConfig.MAX_CEILING_DBTP.toFloat(), 29, "dBTP") { ceiling ->
         edit { it.copy(preamp = it.preamp.copy(limiterCeilingDbtp = ceiling).normalized()) }
     }
-    if (!config.preamp.isNeutral) {
-        EngineNote("Con preamp digital distinto de 0 dB se pierde el bit-perfect. ${LossReason.PROCESSING.text}.")
-    }
+    preampNote(kind, config, output.hardwareVolume)?.let { EngineNote(it) }
 
     SectionTitle("ReplayGain")
+    EngineNote(PendingNotes.REPLAY_GAIN)
     ChoiceSetting("ReplayGain", config.replayGain, replayGainOptions) { mode -> edit { it.copy(replayGain = mode) } }
     EngineSlider("Preamp de ReplayGain", config.replayGainPreampDb, -20f..12f, 64, "dB") { gain ->
         edit { it.copy(replayGainPreampDb = gain) }
@@ -182,6 +182,7 @@ private fun UsbAdvanced(config: OutputConfig, edit: ((OutputConfig) -> OutputCon
     EngineSlider("Búfer", config.bufferMs, 50f..500f, 450, "ms", decimals = false) { value -> edit { it.copy(bufferMs = value.toInt()) } }
     EngineSlider("URB en vuelo", config.urbsInFlight, 2f..16f, 14, "", decimals = false) { value -> edit { it.copy(urbsInFlight = value.toInt()) } }
     EngineSlider("Duración de URB", config.urbDurationMs, 1f..8f, 7, "ms", decimals = false) { value -> edit { it.copy(urbDurationMs = value.toInt()) } }
+    EngineNote(PendingNotes.URB)
     EngineToggle("Usar el mezclador bit-perfect de Android 14 en lugar del controlador propio", config.useAndroidBitPerfectMixer) { enabled ->
         edit { it.copy(useAndroidBitPerfectMixer = enabled) }
     }

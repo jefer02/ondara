@@ -87,7 +87,9 @@ import kotlinx.serialization.Serializable
 @Serializable data object ServersRoute
 
 @Serializable data object UsbOutputRoute
+
 @Serializable data object AudioEngineRoute
+
 @Serializable data object SignalPathRoute
 
 @Serializable data class LibraryCategoryRoute(val category: String)

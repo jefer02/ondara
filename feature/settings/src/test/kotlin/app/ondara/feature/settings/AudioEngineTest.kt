@@ -29,6 +29,21 @@ import org.junit.jupiter.api.Test
 
 class AudioEngineTest {
     @Test
+    fun avisosDeAjustesQueAunNoSeAplican() {
+        val usb = OutputConfig.defaultFor(OutputKind.USB_DAC)
+        assertNull(volumeNote(OutputKind.USB_DAC, VolumePreference.HARDWARE))
+        assertEquals(PendingNotes.USB_VOLUME, volumeNote(OutputKind.USB_DAC, VolumePreference.SOFTWARE_HQ))
+        assertEquals(PendingNotes.SYSTEM_VOLUME, volumeNote(OutputKind.SPEAKER, VolumePreference.HARDWARE))
+        assertEquals(PendingNotes.USB_MODE, modeNote(OutputKind.USB_DAC, RequestedMode.PROCESSED_HQ))
+        assertNull(modeNote(OutputKind.SPEAKER, RequestedMode.PROCESSED_HQ))
+        val boosted = usb.copy(preamp = usb.preamp.copy(gainDb = 6.0))
+        assertNull(preampNote(OutputKind.USB_DAC, usb, hardwareVolume = true))
+        assertEquals(PendingNotes.USB_PREAMP_HW, preampNote(OutputKind.USB_DAC, boosted, hardwareVolume = true))
+        assertEquals(PendingNotes.USB_PREAMP_DIGITAL, preampNote(OutputKind.USB_DAC, boosted, hardwareVolume = false))
+        assertTrue(preampNote(OutputKind.SPEAKER, boosted, hardwareVolume = false)!!.contains("bit-perfect"))
+    }
+
+    @Test
     fun modosPorSalida() {
         val hqAndSystem = listOf(RequestedMode.PROCESSED_HQ, RequestedMode.SYSTEM)
         val direct = listOf(RequestedMode.DIRECT_AUTO) + hqAndSystem
