@@ -85,6 +85,10 @@ class NativeIsoStream internal constructor(
         if (handle != 0L) NativeUsb.flush(handle)
     }
 
+    override fun requestCheckpoint(frames: Long) = lock.withLock {
+        if (handle != 0L) NativeUsb.requestCheckpoint(handle, frames)
+    }
+
     override fun stats(): IsoStreamStats = lock.withLock {
         if (handle == 0L) return IsoStreamStats()
         val stats = NativeUsb.stats(handle)
@@ -93,6 +97,7 @@ class NativeIsoStream internal constructor(
             bufferedBytes = stats[3].toInt(), capacityBytes = stats[4].toInt(),
             clockDriftPpm = Double.fromBits(stats[5]), audioThreadLoad = Double.fromBits(stats[6]),
             feedbackRejected = stats[7], hashValue = stats[8], hashedFrames = stats[9],
+            checkpointFrames = stats[10], checkpointHash = stats[11],
         )
     }
 

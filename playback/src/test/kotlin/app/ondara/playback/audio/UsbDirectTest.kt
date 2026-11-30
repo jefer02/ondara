@@ -7,6 +7,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.audio.AudioSink
 import app.ondara.core.domain.UsbDirectState
+import app.ondara.core.domain.audio.engine.BitPerfectVerification
 import app.ondara.core.usbaudio.IsoStream
 import app.ondara.core.usbaudio.IsoStreamConfig
 import app.ondara.core.usbaudio.IsoStreamFactory
@@ -16,6 +17,7 @@ import app.ondara.playback.DeviceAudioSink
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.random.Random
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -318,11 +320,51 @@ class UsbDirectTest {
         assertTrue(second.closed)
     }
 
-    private fun directSink(open: () -> IsoStream, publish: (UsbDirectState) -> Unit) = UsbDirectAudioSink(
+    @Test
+    fun `de extremo a extremo el hash de lo que sale por USB confirma o desmiente el bit-perfect`() {
+        for (corrupt in listOf(false, true)) {
+            val native = HashingIsoStream()
+            var state = UsbDirectState()
+            val sink = directSink({ native }, hash = true) { state = it }
+            sink.play()
+            assertTrue(sink.start(config(), 16))
+            val pcm = ByteBuffer.wrap(Random(7).nextBytes(9_600 * 4))
+            var done = false
+            repeat(20) { if (!done) done = sink.handleBuffer(pcm, 1000L, 1) }
+            assertTrue(done)
+            native.send(frames = 10)
+            native.send(frames = 1, flipBit = corrupt)
+            native.send()
+            sink.getCurrentPositionUs(false)
+            val expected = if (corrupt) BitPerfectVerification.MISMATCH else BitPerfectVerification.VERIFIED
+            assertEquals(expected, state.verification, "corrupto=$corrupt")
+            assertEquals(!corrupt, state.bitPerfect)
+            sink.flush()
+        }
+    }
+
+    @Test
+    fun `sin hash en el motor no se inventa una verificación`() {
+        val native = HashingIsoStream()
+        var state = UsbDirectState()
+        val sink = directSink({ native }, { state = it })
+        sink.play()
+        assertTrue(sink.start(config(), 16))
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(ByteArray(400)), 1000L, 1))
+        native.send()
+        sink.getCurrentPositionUs(false)
+        assertEquals(BitPerfectVerification.NOT_CHECKED, state.verification)
+        assertTrue(state.bitPerfect)
+    }
+
+    private fun directSink(open: () -> IsoStream, publish: (UsbDirectState) -> Unit) = directSink(open, hash = false, publish)
+
+    private fun directSink(open: () -> IsoStream, hash: Boolean, publish: (UsbDirectState) -> Unit) = UsbDirectAudioSink(
         supports = { _, _ -> true },
-        open = { pcm, _ ->
+        open = { pcm, bits ->
             val alt = UacDescriptors.parse(UAC2).alts.first()
             val config = checkNotNull(alt.streamConfig(7, pcm.sampleRate, true))
+                .copy(containerBytes = alt.subslotBytes, hashValidBits = if (hash) bits else 0)
             val session = UsbDirectSession.start(IsoStreamFactory(open), config, alt, {})
             session?.let { UsbDirectOpenResult.Started(it) } ?: UsbDirectOpenResult.Failure.START
         },

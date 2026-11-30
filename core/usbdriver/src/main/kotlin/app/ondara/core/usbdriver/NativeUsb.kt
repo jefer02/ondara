@@ -22,6 +22,8 @@ internal object NativeUsb {
     ): Long
 
     external fun start(handle: Long, urbCount: Int, urbDurationMs: Int): Int
+
+    external fun requestCheckpoint(handle: Long, frames: Long)
     external fun write(handle: Long, data: ByteBuffer, position: Int, remaining: Int): Int
     external fun bufferedBytes(handle: Long): Int
     external fun playedFrames(handle: Long): Long

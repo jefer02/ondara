@@ -44,6 +44,8 @@ internal class UsbDirectSession(
     val rateVerified: Boolean = false,
     /** Identidad del DAC para recordar su volumen (`usb:VVVV:PPPP[:serie]`). */
     override val deviceKey: OutputKey? = null,
+    /** El hilo USB hashea lo que sale por el bus: se puede verificar bit a bit (ver [BitPerfectVerifier]). */
+    val hashesOutput: Boolean = false,
 ) : AutoCloseable, DacVolumeTarget {
     private var closed = false
 
@@ -86,7 +88,11 @@ internal class UsbDirectSession(
             var started = false
             try {
                 started = stream.start(config)
-                return if (started) UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey) else null
+                return if (started) {
+                    UsbDirectSession(stream, alt, closeUsb, controls, rateVerified, deviceKey, config.hashValidBits != 0)
+                } else {
+                    null
+                }
             } finally {
                 if (!started) stream.close()
             }
@@ -98,7 +104,8 @@ internal class UsbDirectSession(
 internal class UsbDirectOutput(
     context: Context,
     private val factory: IsoStreamFactory,
-    private val diagnosticHash: Boolean = false,
+    /** Hash canónico en el hilo USB (xxHash64, O(n) sin asignaciones) para la verificación bit-perfect. */
+    private val verifyHash: Boolean = true,
 ) {
     private val manager = context.getSystemService(UsbManager::class.java)
 
@@ -183,7 +190,7 @@ internal class UsbDirectOutput(
                     bufferMs = minOf(config.bufferMs, quirk?.maxBufferMs ?: config.bufferMs),
                     feedbackBytes = quirk?.feedbackBytes ?: 0,
                     containerBytes = alt.subslotBytes,
-                    hashValidBits = if (diagnosticHash) bits else 0,
+                    hashValidBits = if (verifyHash) bits else 0,
                 )
                 UsbDirectSession.start(factory, settings, alt, closeUsb, controls, clock.verified, request.key)
             }

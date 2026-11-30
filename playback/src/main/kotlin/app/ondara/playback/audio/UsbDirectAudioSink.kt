@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import app.ondara.core.domain.UsbDirectState
+import app.ondara.core.domain.audio.engine.BitPerfectVerification
 import java.nio.ByteBuffer
 import kotlin.math.min
 
@@ -48,6 +49,7 @@ internal class UsbDirectAudioSink(
 
     /** Todo el float de la pista actual cupo exacto en la resolución del DAC (sin dither): cuenta como bit a bit. */
     private var floatExact = true
+    private var verifier: BitPerfectVerifier? = null
     var failure: String? = null
         private set
 
@@ -64,6 +66,7 @@ internal class UsbDirectAudioSink(
             is UsbDirectOpenResult.Failure -> return fail(result.message)
         }
         session = opened
+        verifier = if (opened.hashesOutput) BitPerfectVerifier(pcm, bits, config.format.channelCount, config.format.sampleRate) else null
         if (!playing && usbCall(opened.stream::pause) == null) return fail("No se pudo pausar el flujo USB")
         publish(opened, UsbDirectState(claimed = true))
         return true
@@ -126,6 +129,10 @@ internal class UsbDirectAudioSink(
         val targetFrameBytes = active.alt.subslotBytes * channels
         val bytes = usbCall { active.stream.write(target) } ?: return fail("Se interrumpió el envío isócrono")
         val frames = bytes / targetFrameBytes
+        verifier?.let { v ->
+            v.onAccepted(buffer.duplicate().apply { position(offset) }, frames)
+            usbCall { v.maybeRequest(active.stream) }
+        }
         buffer.position(offset + frames * frameBytes)
         conversionOffset = buffer.position()
         if (!target.hasRemaining()) conversionInput = null
@@ -171,6 +178,7 @@ internal class UsbDirectAudioSink(
             playedFrames = progress
             lastProgressNs = now
         }
+        verifier?.takeIf { it.hasPending }?.let { v -> usbCall(active.stream::stats)?.let { v.check(progress, it) } }
         if (playing && writtenFrames > playedFrames && now - lastProgressNs > STALL_NS) {
             fail("El DAC dejó de recibir audio")
         } else if (draining && writtenFrames <= playedFrames) {
@@ -187,19 +195,23 @@ internal class UsbDirectAudioSink(
         val audible = playing && playedFrames > 0L
         val pcm = checkNotNull(encoding)
         val bits = sourceBits
+        val exact = bits != null && if (pcm == UsbPcm.FLOAT) floatExact && bits <= active.alt.bitResolution else bits <= pcm.bits
+        // Un hash distinto anula el bit-perfect deducido del formato: manda la medida.
+        val verification = verifier?.state?.takeIf { exact } ?: BitPerfectVerification.NOT_CHECKED
         publish(
             active,
             UsbDirectState(
                 claimed = true,
                 sampleRateHz = format?.sampleRate?.takeIf { audible },
                 bitDepth = active.alt.bitResolution.takeIf { audible },
-                bitPerfect = audible && bits != null &&
-                    if (pcm == UsbPcm.FLOAT) floatExact && bits <= active.alt.bitResolution else bits <= pcm.bits,
+                bitPerfect = audible && exact && verification != BitPerfectVerification.MISMATCH,
                 underruns = stats.underruns,
                 errors = stats.urbErrors,
                 bufferFill = if (stats.capacityBytes > 0) stats.bufferedBytes.toFloat() / stats.capacityBytes else 0f,
                 clockDriftPpm = stats.clockDriftPpm.takeIf { stats.feedbackRate16 != 0L },
                 audioThreadLoad = stats.audioThreadLoad.toFloat(),
+                verification = verification,
+                verifiedFrames = verifier?.verifiedFrames ?: 0,
             ),
         )
     }
@@ -214,6 +226,7 @@ internal class UsbDirectAudioSink(
     private fun close(state: UsbDirectState = UsbDirectState()) {
         session?.let { usbCall(it::close) }
         session = null
+        verifier = null
         conversionInput = null
         publish(null, state)
     }
@@ -231,6 +244,7 @@ internal class UsbDirectAudioSink(
     }
 
     override fun playToEndOfStream() {
+        if (!draining) session?.let { active -> verifier?.let { v -> usbCall { v.requestFinal(active.stream) } } }
         draining = true
         poll()
     }

@@ -330,17 +330,19 @@ void IsoStream::complete(Transfer& transfer) {
                 // esperaría para siempre. El hash solo acepta URB sin error, así que un fallo da MISMATCH.
                 const auto real = std::min(transfer.realBytes[i], desc.actual_length);
                 played += real / config_.frameBytes;
-                if (config_.hashValidBits && real && urb.status == 0) hash_.update(transfer.data.get() + offset, real);
+                if (config_.hashValidBits && real && urb.status == 0) hashChunk(transfer.data.get() + offset, real);
             }
             if (desc.actual_length != desc.length && status == 0) status = EIO;
         }
         offset += desc.length;
     }
     if (!feedback && config_.hashValidBits && transfer.generation == generation_) {
+        publishIfReached(hash_, checkpointTarget_, [this](uint64_t frames, uint64_t hash) { publishCheckpoint(frames, hash); });
         hashValue_.store(hash_.hashValue(), std::memory_order_relaxed);
         hashedFrames_.store(hash_.hashedFrames(), std::memory_order_relaxed);
     }
-    playedFrames_.fetch_add(played, std::memory_order_relaxed);
+    // Release: quien lea esta posición (acquire) ve también el hash y el punto de control de estos fotogramas.
+    playedFrames_.fetch_add(played, std::memory_order_release);
     auto& streak = feedback ? feedbackErrorStreak_ : outputErrorStreak_;
     if (status == 0 && urb.error_count == 0) {
         streak = 0;
@@ -363,6 +365,20 @@ void IsoStream::applyFeedback(const uint8_t* data, size_t size) {
     } else {
         feedbackRejected_.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+void IsoStream::hashChunk(const uint8_t* data, size_t size) {
+    hashWithCheckpoint(hash_, checkpointTarget_, config_.frameBytes, data, size,
+                       [this](uint64_t frames, uint64_t hash) { publishCheckpoint(frames, hash); });
+}
+
+void IsoStream::publishCheckpoint(uint64_t frames, uint64_t hash) {
+    // Seqlock de un solo escritor (el hilo USB): impar mientras se escribe.
+    checkpointSeq_.fetch_add(1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    checkpointFrames_.store(frames, std::memory_order_relaxed);
+    checkpointHash_.store(hash, std::memory_order_relaxed);
+    checkpointSeq_.fetch_add(1, std::memory_order_release);
 }
 
 void IsoStream::cancelAndDrain() {
@@ -423,6 +439,8 @@ void IsoStream::resetPosition() {
         hash_ = CanonicalPcmHash(config_.containerBytes, config_.hashValidBits, config_.frameBytes / config_.containerBytes);
         hashValue_.store(hash_.hashValue(), std::memory_order_relaxed);
         hashedFrames_.store(0, std::memory_order_relaxed);
+        checkpointTarget_.store(kNoCheckpoint, std::memory_order_release);
+        publishCheckpoint(0, hash_.hashValue());
     }
 }
 
@@ -446,9 +464,19 @@ void IsoStream::setPaused(bool paused) { request(paused ? Control::Pause : Contr
 void IsoStream::flush() { request(Control::Flush); }
 
 Stats IsoStream::stats() const {
+    uint64_t frames = 0, hash = 0;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const uint32_t before = checkpointSeq_.load(std::memory_order_acquire);
+        if (before & 1u) continue;
+        frames = checkpointFrames_.load(std::memory_order_relaxed);
+        hash = checkpointHash_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (checkpointSeq_.load(std::memory_order_relaxed) == before) break;
+    }
     return {underruns_.load(std::memory_order_relaxed), feedbackRate16_.load(std::memory_order_relaxed),
             urbErrors_.load(std::memory_order_relaxed), bufferedBytes(), ring_.capacity(),
-            clockDriftPpm_.load(), audioThreadLoad_.load(), feedbackRejected_.load(), hashValue_.load(), hashedFrames_.load()};
+            clockDriftPpm_.load(), audioThreadLoad_.load(), feedbackRejected_.load(), hashValue_.load(), hashedFrames_.load(),
+            frames, hash};
 }
 
 }  // namespace ondara::usb

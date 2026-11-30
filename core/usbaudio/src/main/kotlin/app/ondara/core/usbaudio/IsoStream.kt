@@ -46,6 +46,13 @@ interface IsoStream : AutoCloseable {
 
     fun hashValue(): Long = stats().hashValue
 
+    /**
+     * Pide al motor el hash exacto de los primeros [frames] fotogramas que salgan por USB. El resultado aparece en
+     * [IsoStreamStats.checkpointFrames]/[IsoStreamStats.checkpointHash] cuando ese fotograma sale. Uno a la vez: un
+     * nuevo pedido reemplaza al pendiente.
+     */
+    fun requestCheckpoint(frames: Long) = Unit
+
     fun hashedFrames(): Long = stats().hashedFrames
 
     fun stats(): IsoStreamStats
@@ -105,4 +112,7 @@ data class IsoStreamStats(
     val feedbackRejected: Long = 0,
     val hashValue: Long = 0,
     val hashedFrames: Long = 0,
+    /** Último punto de control cumplido ([IsoStream.requestCheckpoint]): fotograma exacto y su hash. */
+    val checkpointFrames: Long = 0,
+    val checkpointHash: Long = 0,
 )

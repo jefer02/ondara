@@ -69,10 +69,16 @@ JNIEXPORT jlongArray JNICALL Java_app_ondara_core_usbdriver_NativeUsb_stats(JNIE
         static_cast<jlong>(stats.bufferedBytes), static_cast<jlong>(stats.capacityBytes),
         doubleBits(stats.clockDriftPpm), doubleBits(stats.audioThreadLoad), static_cast<jlong>(stats.feedbackRejected),
         static_cast<jlong>(stats.hashValue), static_cast<jlong>(stats.hashedFrames),
+        static_cast<jlong>(stats.checkpointFrames), static_cast<jlong>(stats.checkpointHash),
     };
     jlongArray result = env->NewLongArray(std::size(values));
     if (result != nullptr) env->SetLongArrayRegion(result, 0, std::size(values), values);
     return result;
+}
+
+JNIEXPORT void JNICALL Java_app_ondara_core_usbdriver_NativeUsb_requestCheckpoint(
+    JNIEnv*, jobject, jlong handle, jlong frames) {
+    if (frames >= 0) stream(handle)->requestCheckpoint(static_cast<uint64_t>(frames));
 }
 
 JNIEXPORT jint JNICALL Java_app_ondara_core_usbdriver_NativeUsb_error(JNIEnv*, jobject, jlong handle) {

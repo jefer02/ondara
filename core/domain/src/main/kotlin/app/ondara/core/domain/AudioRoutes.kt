@@ -37,6 +37,10 @@ data class UsbDirectState(
     val bufferFill: Float = 0f,
     val clockDriftPpm: Double? = null,
     val audioThreadLoad: Float? = null,
+    /** Hash de lo enviado por USB frente al de lo decodificado (solo en bit-perfect). */
+    val verification: app.ondara.core.domain.audio.engine.BitPerfectVerification =
+        app.ondara.core.domain.audio.engine.BitPerfectVerification.NOT_CHECKED,
+    val verifiedFrames: Long = 0,
 ) {
     val formatLabel: String?
         get() {

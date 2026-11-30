@@ -3,6 +3,7 @@
 #include "iso_packetizer.h"
 #include "pcm_ring.h"
 #include "canonical_pcm_hash.h"
+#include "hash_checkpoint.h"
 #include "performance_hint.h"
 
 #include <array>
@@ -37,6 +38,8 @@ struct Stats {
     size_t bufferedBytes, capacityBytes;
     double clockDriftPpm, audioThreadLoad;
     uint64_t feedbackRejected, hashValue, hashedFrames;
+    // Último punto de control alcanzado: fotograma exacto y hash hasta él (lectura coherente por seqlock).
+    uint64_t checkpointFrames, checkpointHash;
 };
 
 class IsoStream {
@@ -47,9 +50,11 @@ public:
     int start(int urbCount, int urbDurationMs);
     size_t write(const uint8_t* data, size_t size);
     size_t bufferedBytes() const { return ring_.bufferedBytes(); }
-    uint64_t playedFrames() const { return playedFrames_.load(std::memory_order_relaxed); }
+    uint64_t playedFrames() const { return playedFrames_.load(std::memory_order_acquire); }
     void setPaused(bool paused);
     void flush();
+    // Pide el hash exacto al llegar a `frames` fotogramas hasheados. Lo llama el productor; O(1), sin bloquear.
+    void requestCheckpoint(uint64_t frames) { checkpointTarget_.store(frames, std::memory_order_release); }
     Stats stats() const;
     int error() const { return error_.load(std::memory_order_acquire); }
 
@@ -79,6 +84,8 @@ private:
     Transfer* findTransfer(const usbdevfs_urb* urb);
     void complete(Transfer& transfer);
     void applyFeedback(const uint8_t* data, size_t size);
+    void hashChunk(const uint8_t* data, size_t size);
+    void publishCheckpoint(uint64_t frames, uint64_t hash);
     void cancelAndDrain();
     void fail(int error);
     void waitForAck();
@@ -116,6 +123,8 @@ private:
     static_assert(std::atomic<double>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
     std::atomic<double> clockDriftPpm_{0}, audioThreadLoad_{0};
     std::atomic<uint64_t> feedbackRejected_{0}, hashValue_{0}, hashedFrames_{0};
+    std::atomic<uint64_t> checkpointTarget_{kNoCheckpoint}, checkpointFrames_{0}, checkpointHash_{0};
+    std::atomic<uint32_t> checkpointSeq_{0};
     std::atomic<int> error_{0};
     std::atomic<uint64_t> playedFrames_{0};
     std::atomic<uint64_t> underruns_{0};
