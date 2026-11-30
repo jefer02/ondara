@@ -360,7 +360,7 @@ internal class UsbDirectAudioSink(
         val active = session ?: return
         val progress = usbCall { active.stream.playedFrames().takeUnless { active.stream.isFailed() } }
         if (progress == null || !connected()) {
-            fail("Se interrumpió la conexión con el DAC")
+            fail(DISCONNECTED)
             return
         }
         val now = nowNs()
@@ -507,6 +507,11 @@ internal class UsbDirectAudioSink(
     }
 
     override fun release() = reset()
+
+    companion object {
+        /** Fallo por desconexión del DAC: el controlador pausa (como `AudioBecomingNoisy`) en vez de pasar al altavoz. */
+        const val DISCONNECTED = "Se interrumpió la conexión con el DAC"
+    }
     override fun setListener(listener: AudioSink.Listener) { this.listener = listener }
     override fun setPlaybackParameters(parameters: PlaybackParameters) = Unit
     override fun getPlaybackParameters(): PlaybackParameters = PlaybackParameters.DEFAULT

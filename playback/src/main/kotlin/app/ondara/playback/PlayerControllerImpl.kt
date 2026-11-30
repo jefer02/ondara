@@ -143,6 +143,13 @@ class PlayerControllerImpl @Inject constructor(
         scope.launch {
             routes.usbDirect.map { it.claimed }.distinctUntilChanged().collect { p.setHandleAudioBecomingNoisy(!it) }
         }
+        scope.launch {
+            // Con el DAC reclamado Android no avisa de «audio becoming noisy»: al desconectarlo se pausa aquí, para
+            // que la música no siga de golpe por el altavoz.
+            routes.usbDirect.map { it.failure == app.ondara.playback.audio.UsbDirectAudioSink.DISCONNECTED }
+                .distinctUntilChanged()
+                .collect { disconnected -> if (disconnected) p.pause() }
+        }
     }
 
     /** Segundo reproductor: solo suena la cola de la canción saliente durante un crossfade. */
