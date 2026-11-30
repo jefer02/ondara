@@ -95,7 +95,7 @@ internal fun FullPlayer(
 ) {
     val player = state.player
     val song = player.current ?: return
-    val layout = resolvePlayerLayout(state.settings.playerLayout, OndaraTheme.spec.playerLayout)
+    val layout = resolvePlayerLayout(state.settings, OndaraTheme.spec)
     val cupertino = OndaraTheme.cupertinoChrome && layout == PlayerLayout.IMMERSIVE
     val canvasEnabled = active && layout == PlayerLayout.CINEMATIC &&
         state.settings.videoBackground && canvasAllowed()
@@ -104,7 +104,7 @@ internal fun FullPlayer(
         onDispose { onEvent(PlayerEvent.CanvasActive(false)) }
     }
     if (layout == PlayerLayout.CINEMATIC) {
-        CinematicPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier)
+        CinematicPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier, canvasEnabled)
         return
     }
     if (layout == PlayerLayout.BENTO) {
@@ -347,7 +347,7 @@ private fun MinimalArtwork(song: Song, positionFlow: Flow<Long>, player: PlayerS
 @Composable
 internal fun Progress(
     player: PlayerState, positionFlow: Flow<Long>, onSeek: (Float) -> Unit, modifier: Modifier = Modifier,
-    light: Boolean = false, foreground: Color = OndaraTheme.colors.onMuted,
+    foreground: Color = OndaraTheme.colors.onMuted,
     quality: AudioQualityInfo? = null,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle(0L)
@@ -357,21 +357,21 @@ internal fun Progress(
     val duration = player.durationMs
     val fraction = if (duration > 0) position.toFloat() / duration else 0f
     Column(modifier.fillMaxWidth()) {
-        OndaraSlider(fraction, onSeek, activeColor = if (light) Color.White else foreground,
-            trackColor = if (light) Color.White.copy(alpha = .3f) else foreground.copy(alpha = .18f), onScrub = { scrub = it },
+        OndaraSlider(fraction, onSeek, activeColor = foreground,
+            trackColor = foreground.copy(alpha = .18f), onScrub = { scrub = it },
             description = "Posición de reproducción")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatPosition(scrub?.let { (it * duration).toLong() } ?: position),
-                style = OndaraTheme.type.mono, color = if (light) Color.White else foreground)
+                style = OndaraTheme.type.mono, color = foreground)
             Spacer(Modifier.weight(1f))
             when {
                 player.isBuffering -> Label("Cargando…", color = OndaraTheme.colors.accent)
                 player.error != null -> Label(player.error.orEmpty(), color = OndaraTheme.colors.error)
                 // REF 9‑C: insignia propia centrada entre los tiempos; solo para fuentes sin pérdida.
-                badge != null -> QualityPill(badge.label, { showInfo = true }, color = if (light) Color.White else foreground)
+                badge != null -> QualityPill(badge.label, { showInfo = true }, color = foreground)
             }
             Spacer(Modifier.weight(1f))
-            Text(formatPosition(duration), style = OndaraTheme.type.mono, color = if (light) Color.White else foreground)
+            Text(formatPosition(duration), style = OndaraTheme.type.mono, color = foreground)
         }
     }
     val song = player.current

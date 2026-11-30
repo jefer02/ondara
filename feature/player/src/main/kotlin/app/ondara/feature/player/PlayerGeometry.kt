@@ -1,10 +1,17 @@
 package app.ondara.feature.player
 
 import app.ondara.core.designsystem.theme.PlayerLayout
+import app.ondara.core.designsystem.theme.ThemeSpec
+import app.ondara.core.model.UserSettings
 
 /** Resuelve la preferencia persistida; valores futuros o THEME usan el tema. O(n) sobre los layouts. */
-fun resolvePlayerLayout(setting: String, theme: PlayerLayout): PlayerLayout =
-    PlayerLayout.entries.firstOrNull { it.name == setting } ?: theme
+internal fun resolvePlayerLayout(settings: UserSettings, theme: ThemeSpec): PlayerLayout =
+    playerLayoutOverride(settings, theme.id) ?: theme.playerLayout
+
+internal fun playerLayoutOverride(settings: UserSettings, themeId: String): PlayerLayout? {
+    val choice = settings.playerLayoutByTheme[themeId] ?: return null
+    return PlayerLayout.entries.firstOrNull { it.name == choice }
+}
 
 /** Escalas del TextureView para cubrir el contenedor sin deformar. O(1). */
 internal fun centerCropScale(videoWidth: Int, videoHeight: Int, width: Int, height: Int): Pair<Float, Float> {

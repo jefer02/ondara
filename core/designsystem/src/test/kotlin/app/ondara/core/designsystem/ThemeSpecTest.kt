@@ -72,11 +72,26 @@ class ThemeSpecTest {
     @Test
     fun `themes differ in more than color`() {
         assertTrue(themes.map { it.navigation }.toSet().containsAll(NavStyle.entries))
-        // CINEMATIC no pertenece a ningún tema: es la elección por defecto del usuario.
-        assertTrue(themes.map { it.playerLayout }.toSet().containsAll(PlayerLayout.entries - PlayerLayout.CINEMATIC))
+        assertTrue(themes.map { it.playerLayout }.toSet().containsAll(PlayerLayout.entries))
         assertTrue(themes.map { it.typography.display }.distinct().size >= 4)
         assertTrue(themes.map { it.shapes }.distinct().size == themes.size)
         assertTrue(themes.map { it.motion }.distinct().size >= 5)
+    }
+
+    @Test
+    fun `cada tema declara su layout de reproductor`() {
+        assertEquals(
+            mapOf(
+                "ondara" to PlayerLayout.CINEMATIC,
+                "cupertino" to PlayerLayout.IMMERSIVE,
+                "dinamico" to PlayerLayout.IMMERSIVE,
+                "mono" to PlayerLayout.MINIMAL,
+                "vinilo" to PlayerLayout.VINYL,
+                "neon" to PlayerLayout.ARTWORK_HERO,
+                "tinta" to PlayerLayout.BENTO,
+            ),
+            themes.associate { it.id to it.playerLayout },
+        )
     }
 
     @Test

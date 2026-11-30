@@ -14,6 +14,7 @@ import app.ondara.core.designsystem.theme.PlayerLayout
 import org.junit.Assert.assertEquals
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ThemeJson
+import app.ondara.core.designsystem.theme.withAppearance
 import app.ondara.core.model.*
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
@@ -26,12 +27,12 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Capturas de los seis layouts en siete temas y contrato de transporte; O(t·l) casos, sin red. */
+/** Capturas de los seis layouts en siete temas, con Cine en Cupertino claro y oscuro. */
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-xhdpi")
-class CinematicPlayerScreenshotTest(private val themeId: String, private val layout: PlayerLayout) {
+class CinematicPlayerScreenshotTest(private val themeId: String, private val layout: PlayerLayout, private val appearance: String) {
     @get:Rule val compose = createComposeRule()
 
     @Before
@@ -49,10 +50,11 @@ class CinematicPlayerScreenshotTest(private val themeId: String, private val lay
             canvas = CanvasState.None(song.id),
             // Sin tramado de vídeo: en Robolectric el RenderEffect AGSL del fondo se extiende a las capas
             // hermanas (texto y controles), algo que no ocurre en un dispositivo. El shader se cubre aparte.
-            settings = UserSettings(playerLayout = layout.name, ditherVideo = false),
+            settings = UserSettings(themeId = themeId, playerLayoutByTheme = mapOf(themeId to layout.name), ditherVideo = false),
+            videoAvailable = appearance != UserSettings.APPEARANCE_THEME,
         )
         val position = kotlinx.coroutines.flow.MutableStateFlow(55_000L)
-        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/$themeId.json").readText())
+        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/$themeId.json").readText()).withAppearance(appearance)
         val events = mutableListOf<PlayerEvent>()
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -77,17 +79,23 @@ class CinematicPlayerScreenshotTest(private val themeId: String, private val lay
         }
         compose.mainClock.advanceTimeBy(1_500)
         compose.onAllNodesWithText("Otra frecuencia").onFirst().assertIsDisplayed()
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/player_${layout.name.lowercase()}_$themeId.png")
+        val suffix = if (appearance == UserSettings.APPEARANCE_THEME) "" else "_${appearance.lowercase()}"
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/player_${layout.name.lowercase()}_$themeId$suffix.png")
         compose.onNodeWithContentDescription("Pausar").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(1, events.count { it == PlayerEvent.TogglePlay }) }
+        compose.runOnIdle {
+            assertEquals(1, events.count { it == PlayerEvent.TogglePlay })
+            assertEquals(PlayerEvent.CanvasActive(layout == PlayerLayout.CINEMATIC), events.filterIsInstance<PlayerEvent.CanvasActive>().last())
+        }
     }
 
     companion object {
         @JvmStatic
-        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}")
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}-{2}")
         fun themes(): List<Array<Any>> =
             listOf("ondara", "cupertino", "mono", "vinilo", "neon", "dinamico", "tinta").flatMap { theme ->
-                PlayerLayout.entries.map { layout -> arrayOf<Any>(theme, layout) }
+                PlayerLayout.entries.map { layout -> arrayOf<Any>(theme, layout, UserSettings.APPEARANCE_THEME) }
+            } + listOf("LIGHT", "DARK").map { appearance ->
+                arrayOf<Any>("cupertino", PlayerLayout.CINEMATIC, appearance)
             }
     }
 }

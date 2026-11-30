@@ -59,16 +59,18 @@ class PlayerLayoutStabilityTest {
     @Test
     fun selectorViniloEmiteLaPreferenciaExplicita() {
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).copyPixelsToBuffer(ByteBuffer.allocate(16))
-        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())
+        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/cupertino.json").readText())
         val events = mutableListOf<PlayerSettingsEvent>()
         compose.setContent {
             OndaraTheme(spec, reduceMotion = true, animateColors = false) {
                 PlayerSettingsContent(PlayerSettingsUiState(), events::add, {}, flowOf(0L))
             }
         }
+        compose.onNodeWithText("Layout para Cupertino").assertIsDisplayed()
+        compose.onNodeWithText("Según el tema (Inmersivo)").assertIsDisplayed()
         compose.onNodeWithTag("selector-layout").performScrollToNode(hasText("Vinilo"))
         compose.onNodeWithText("Vinilo").performClick()
-        compose.runOnIdle { assertEquals(listOf(PlayerSettingsEvent.Layout("VINYL")), events) }
+        compose.runOnIdle { assertEquals(listOf(PlayerSettingsEvent.Layout("cupertino", PlayerLayout.VINYL)), events) }
     }
 
     @Test
@@ -119,7 +121,7 @@ class PlayerLayoutStabilityTest {
                         FullPlayer(
                             PlayerUiState(
                                 player = PlayerState(queue = listOf(song), currentIndex = 0),
-                                settings = UserSettings(playerLayout = layout.name, ditherVideo = false),
+                                settings = UserSettings(themeId = spec.id, playerLayoutByTheme = mapOf(spec.id to layout.name), ditherVideo = false),
                             ),
                             events::add, position, {}, {},
                             LyricsSlots(

@@ -13,7 +13,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import app.ondara.core.designsystem.theme.OndaraTheme
-import app.ondara.core.designsystem.theme.PlayerLayout
 import app.ondara.core.designsystem.theme.ThemeJson
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQualityInfo
@@ -57,7 +56,7 @@ class PerformanceTierScreenshotTest(private val tier: PerformanceTier) {
         val state = PlayerUiState(
             player = PlayerState(queue = listOf(song), currentIndex = 0, isPlaying = true, durationMs = 214_000),
             canvas = CanvasState.None(song.id),
-            settings = UserSettings(playerLayout = PlayerLayout.CINEMATIC.name, ditherVideo = false),
+            settings = UserSettings(ditherVideo = false),
             streamInfo = AudioQualityInfo("FLAC", 0, sampleRateHz = 96_000, lossless = true, bitDepth = 24, channels = 2),
         )
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())

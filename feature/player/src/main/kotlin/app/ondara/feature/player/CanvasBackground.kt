@@ -46,14 +46,14 @@ internal const val BACKDROP_SHARP_FRACTION = 0.62f
 @Composable
 internal fun CanvasBackground(
     state: CanvasState, surfaces: CanvasSurfaces, artworkUrl: String?,
-    onSurface: (slot: Int, surface: Any?) -> Unit, modifier: Modifier = Modifier, dither: Boolean = false,
+    onSurface: (slot: Int, surface: Any?) -> Unit, enabled: Boolean, modifier: Modifier = Modifier, dither: Boolean = false,
 ) {
     val motion = OndaraTheme.motion
     val colors = OndaraTheme.colors
     val duration = motion.slowMs.coerceIn(300, 400)
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
         when {
-            !canvasAllowed() -> Unit
+            !enabled -> Unit
             OndaraTheme.tier != PerformanceTier.FULL -> {
                 // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
                 val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame

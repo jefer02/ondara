@@ -146,7 +146,7 @@ private fun PlayerUiState.videoAspect(): Float =
 internal fun VideoModeCard(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, fullscreen: Boolean, onFullscreen: () -> Unit, modifier: Modifier = Modifier) {
     var picker by remember { mutableStateOf(false) }
     Box(
-        modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(OndaraTheme.shapes.large).background(Color.Black.copy(alpha = 0.55f)),
+        modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(OndaraTheme.shapes.large).background(Color.Black.copy(alpha = 0.72f)),
         contentAlignment = Alignment.Center,
     ) {
         if (!fullscreen) VideoSurfaceView(state, onEvent, Modifier.fillMaxSize())
@@ -159,12 +159,12 @@ internal fun VideoModeCard(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit,
             if (state.videoQualities.isNotEmpty()) {
                 OndaraIconButton(
                     OndaraIcons.Settings, "Calidad del vídeo", { picker = true },
-                    Modifier.align(Alignment.TopEnd), tint = Color.White, size = 20.dp,
+                    Modifier.align(Alignment.TopEnd), tint = Color.White, size = 20.dp, container = Color.Black.copy(alpha = 0.62f),
                 )
             }
             OndaraIconButton(
                 OndaraIcons.Expand, "Ver el vídeo en pantalla completa", onFullscreen,
-                Modifier.align(Alignment.BottomEnd), tint = Color.White, size = 20.dp,
+                Modifier.align(Alignment.BottomEnd), tint = Color.White, size = 20.dp, container = Color.Black.copy(alpha = 0.62f),
             )
         }
     }
@@ -249,13 +249,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * canción tiene vídeo (o el modo ya está activo); sin vídeo no aparece, ni siquiera deshabilitado.
  */
 @Composable
-internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, modifier: Modifier = Modifier) {
+internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, foreground: Color, modifier: Modifier = Modifier) {
     // En error el cuadro muestra el motivo y «Vídeo» sigue marcado: tocar «Canción» sale del modo.
     val active = state.videoMode.requested && state.videoMode !is VideoModeState.Unavailable
     AnimatedVisibility(state.videoAvailable || active, modifier, enter = fadeIn(), exit = fadeOut()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Segment("Canción", !active) { if (active) onEvent(PlayerEvent.ToggleVideoMode) }
-            Segment("Vídeo", active, loading = state.videoMode is VideoModeState.Loading) { if (!active) onEvent(PlayerEvent.ToggleVideoMode) }
+            Segment("Canción", !active, foreground) { if (active) onEvent(PlayerEvent.ToggleVideoMode) }
+            Segment("Vídeo", active, foreground, loading = state.videoMode is VideoModeState.Loading) { if (!active) onEvent(PlayerEvent.ToggleVideoMode) }
         }
     }
     val notice = state.videoNotice
@@ -266,12 +266,12 @@ internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
         }
     }
     AnimatedVisibility(notice != null, enter = fadeIn(), exit = fadeOut()) {
-        Text(notice.orEmpty(), Modifier.padding(top = OndaraTheme.spacing.xs), style = OndaraTheme.type.caption, color = Color.White, maxLines = 1)
+        Text(notice.orEmpty(), Modifier.padding(top = OndaraTheme.spacing.xs), style = OndaraTheme.type.caption, color = foreground, maxLines = 1)
     }
 }
 
 @Composable
-private fun Segment(label: String, selected: Boolean, loading: Boolean = false, onClick: () -> Unit) {
+private fun Segment(label: String, selected: Boolean, foreground: Color, loading: Boolean = false, onClick: () -> Unit) {
     // Zona táctil de 48 dp; la píldora visible es compacta (28 dp) para que el selector sea discreto.
     Box(
         Modifier.heightIn(min = OndaraTheme.spacing.touch).pressable(onClick = onClick)
@@ -280,14 +280,14 @@ private fun Segment(label: String, selected: Boolean, loading: Boolean = false, 
     ) {
         Row(
             Modifier.heightIn(min = 28.dp).clip(OndaraTheme.shapes.control)
-                .background(Color.White.copy(alpha = if (selected) (if (loading) 0.22f else 0.3f) else 0.1f))
+                .background(foreground.copy(alpha = if (selected) (if (loading) 0.16f else 0.2f) else 0.07f))
                 .padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (label == "Vídeo") Icon(OndaraIcons.Video, null, tint = Color.White, size = 12.dp)
+            if (label == "Vídeo") Icon(OndaraIcons.Video, null, tint = foreground, size = 12.dp)
             Text(
                 if (label == "Vídeo") " $label" else label,
-                style = OndaraTheme.type.label, color = Color.White.copy(alpha = if (selected) 1f else 0.7f), maxLines = 1,
+                style = OndaraTheme.type.label, color = foreground, maxLines = 1,
             )
         }
     }
