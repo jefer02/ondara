@@ -25,13 +25,14 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 ## Olas
 | Ola | Tarea | Responsable | Estado |
 |---|---|---|---|
-| 0 | preparación, inventario de Mochy, interfaces | Claude | en curso |
-| 1 | cupertino-player | Codex | pendiente |
-| 1 | descargas | Codex | pendiente |
+| 0 | preparación, créditos (cade624), campos de perfil (9c34e54), sonda de blur (a8825e8) | Claude | hecha |
+| 1 | cupertino-player | Codex gpt-6.2-sol / medium | en curso |
+| 1 | descargas | Codex gpt-6.2-astra / high | en curso |
 | 2 | rendimiento | Codex | pendiente |
 | 2 | onboarding | Codex | pendiente |
 | 3 | tema-ondara (subtareas) | Codex | pendiente |
 | 3 | audio-lab | Codex | pendiente |
 
 ## Siguiente paso exacto
-Lanzar la ola 1 (`cupertino-player`, `descargas`).
+Revisar e integrar la ola 1 cuando termine; briefs de la ola 2 listos (`v8-rendimiento.md`, `v8-onboarding.md`).
+El tutorial interactivo se hará después del reproductor Mochy (tema-ondara), porque sus tareas usan sus gestos reales.
