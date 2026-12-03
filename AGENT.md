@@ -712,3 +712,40 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
 107. Inicio del tema Ondara: héroe al 60 % con lo que suena o «Continuar»; en modo claro el texto del héroe usa
     el color del tema (la referencia solo existe en oscuro). Pendiente: collages 2×2 de listas de la comunidad
     (faltan las portadas de sus canciones).
+
+
+## Laboratorio de audio v8: equivalencias
+
+Referencia de Mochy Music en `fda4661`. Las filas de parte 2 describen el destino previsto por la tarea de salida. El [inventario por archivo](docs/agentes/v8-audio-lab-inventario.md) identifica los recursos y los componentes correspondientes.
+
+| Opción de Mochy | Qué hace | Equivalente en Ondara | Estado |
+|---|---|---|---|
+| Laboratorio | Abre el ecualizador, los efectos, la calidad, las transiciones y la salida | Laboratorio de audio desde el hub y el reproductor | nueva |
+| Visualizador y abanico | Muestra las bandas de frecuencia y los efectos activos | Cabecera del laboratorio y de efectos, estática en MINIMAL | nueva |
+| EQ y perfil por salida | Edita bandas y recupera curvas | Ecualizador simple, gráfico y paramétrico con perfil por dispositivo | ya existía, se mejora |
+| Presets de EQ | Crear, aplicar, renombrar o eliminar una curva | Presets del ecualizador | ya existía, se mejora |
+| Presets de toda la cadena FX | Guardar y editar todos los efectos con un nombre | Los presets rápidos solo cambian los controles de su tarjeta | excluida · No hay almacenamiento de cadenas nombradas en esta entrega |
+| Velocidad | Pasos de 0,05 y deslizador logarítmico de 0,1× a 8× | Velocidad y tono | nueva |
+| Preservar tono, semitonos y restablecer | Independiza el tono del tempo, de −12 a +12 semitonos | Parámetros Sonic/Media3 | nueva |
+| Normal, lento, lento con sala, acelerado y multiplicadores | Cambia tempo, seguimiento del tono y sala | Presets de velocidad | nueva |
+| Reverberación | Mezcla, tamaño, amortiguación, húmedo/seco, amplitud, retardo y corte bajo | Sala con ocho presets Freeverb | nueva |
+| Audio 8D | Panorámica giratoria con velocidad, profundidad y ambiente; tres presets | Órbita estéreo | nueva |
+| Loudness | Realce y compresión enlazada, cuatro presets | Sonoridad, además del loudness tonal del ecualizador | nueva |
+| Curva de volumen | Potencia, tres formas, límite y gráfico del nivel | Volumen exponencial | nueva |
+| Normalizar, ReplayGain pista/álbum y preamp | Iguala sonoridad entre canciones | Normalización de Ondara; los modos ReplayGain no forman parte de la tarjeta Sonoridad | ya existía, se mejora |
+| Audio espacial y mono (parte 2) | Crossfeed, ángulo de altavoces, sombra de cabeza y escucha mono | Ondara Spatial, crossfeed y amplitud existentes; ampliar en salida | ya existía, se mejora |
+| Surround/Atmos (parte 2) | Decodificación y espacializador de auriculares | Panel del sistema, capacidades y espacialidad | ya existía, se mejora |
+| AutoEQ (parte 2) | Busca y aplica corrección de auriculares | AutoEQ por dispositivo | ya existía, se mejora |
+| Calidades (parte 2) | Elige streaming y descarga por red/proveedor | Calidad Wi-Fi, móvil y descarga | ya existía, se mejora |
+| Orden de proveedores (parte 2) | Prioriza fuentes disponibles | YouTube Music y archivos locales | nueva |
+| Apple Music, Monochrome y JioSaavn | Activación, cuenta y niveles de esos módulos | Sin proveedor equivalente | excluida · fuentes de pago o sin licencia autorizada |
+| Transiciones (parte 2) | Desactivado, automático, manual y Crossmix | Crossfade de Ondara y entrada de transiciones | ya existía, se mejora |
+| AudioPass (parte 2) | Identifica salida, DAC, firmware, potencia, codec, calidad y formato real | Motor de audio, USB y ruta de la señal | ya existía, se mejora |
+| AudioPass USB (parte 2) | Permiso, driver, volumen fijo o del DAC, remuestreo y passthrough | Controles USB y modo exclusivo v7 | ya existía, se mejora |
+| Modos y bloqueos (parte 2) | Frecuencia de canción, bit-perfect, directo y exclusivo; suspende/restaura procesadores incompatibles | Diagnóstico del motor y política de ruta limpia | ya existía, se mejora |
+| Escenario (parte 2) | Posiciona fuentes y oyente en tres ejes; orientación, mezcla, solo y mute | Escenario 3D | nueva |
+| Sala del escenario (parte 2) | Material, tamaño, cantidad, perfil, salida y nivel por dispositivo | Controles del escenario | nueva |
+| Mezclador (parte 2) | Buses, paneo, solo, mute, envíos y canales de entrada | Mezclador | nueva |
+| Medición (parte 2) | Picos reales, LUFS momentáneo, corto, integrado y rango | Medidores del mezclador | nueva |
+| Cadena del bus (parte 2) | Añade, edita, mueve y elimina efectos; ajusta controles y decaimiento | Ranuras del mezclador | nueva |
+| Scripts y mezclas (parte 2) | Editor, diagnóstico, importación y guardado de programas y presets | Editor y presets del mezclador por evaluar en parte 2 | nueva |
