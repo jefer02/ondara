@@ -46,6 +46,19 @@ class StreamResolverTest {
     }
 
     @Test
+    fun `cambiar la preferencia resuelve de nuevo y conserva el respaldo`() = runTest {
+        var youtube = false
+        val resolver = StreamResolver(listOf(Fake("extension"), Fake("innertube")), cache(),
+            clockMs = { testScheduler.currentTime }, youtubeFirst = { youtube })
+        val original = resolver.resolve("v", AudioQuality.HIGH)
+        assertEquals("extension", original.source)
+        youtube = true
+        val preferred = resolver.resolve("v", AudioQuality.HIGH)
+        assertEquals("innertube", preferred.source)
+        assertEquals("extension", resolver.resolveAfterFailure("v", AudioQuality.HIGH, preferred).source)
+    }
+
+    @Test
     fun `dentro de la ventana gana la mayor prioridad y se cancela el respaldo`() = runTest {
         val slow = Timed("respaldo", 3_000)
         val resolver = StreamResolver(listOf(Timed("preferida", 700), Timed("rápida", 100), slow), cache(),

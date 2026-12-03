@@ -78,6 +78,13 @@ data class SpatialEffects(
     val stereoWidthAmount: Float = 0.5f,
     /** Pide al sistema que espacialice (Android 12L+) cuando la salida lo permite. */
     val systemSpatializer: Boolean = true,
+    val stageEnabled: Boolean = false,
+    val stageX: Float = 0f,
+    val stageY: Float = 0.5f,
+    val stageZ: Float = 0f,
+    val centerGain: Float = 1f,
+    val sideGain: Float = 1f,
+    val masterGain: Float = 1f,
 )
 
 @Serializable

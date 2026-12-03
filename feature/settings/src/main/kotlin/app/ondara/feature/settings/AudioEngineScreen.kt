@@ -257,7 +257,7 @@ private fun <T> ChoiceSetting(label: String, value: T, options: List<EngineOptio
 }
 
 @Composable
-private fun EngineToggle(label: String, checked: Boolean, unavailable: String? = null, onChange: (Boolean) -> Unit) {
+internal fun EngineToggle(label: String, checked: Boolean, unavailable: String? = null, onChange: (Boolean) -> Unit) {
     val state = unavailable ?: if (checked) "Activado" else "Desactivado"
     SettingRow(label, subtitle = state, modifier = Modifier.controlSemantics(label, state)
         .toggleable(checked, enabled = unavailable == null, role = Role.Switch, onValueChange = onChange))
@@ -269,7 +269,7 @@ private fun EngineAction(label: String, subtitle: String? = null, onClick: () ->
 }
 
 @Composable
-private fun EngineSlider(
+internal fun EngineSlider(
     label: String,
     value: Number,
     range: ClosedFloatingPointRange<Float>,

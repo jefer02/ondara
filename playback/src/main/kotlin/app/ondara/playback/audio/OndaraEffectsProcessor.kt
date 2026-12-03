@@ -25,6 +25,34 @@ class EffectsHub @Inject constructor() {
     /** El interruptor general en el momento de configurar: decide si el procesador entra en la cadena. */
     val wantsProcessor: Boolean get() = config.enabled
 
+    private val meterClients = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var peaks = FloatArray(3)
+    @Volatile private var measuredAt = 0L
+
+    fun monitorMixer(active: Boolean) {
+        if (active) meterClients.incrementAndGet() else meterClients.decrementAndGet()
+    }
+
+    fun mixerPeaks() = if (android.os.SystemClock.elapsedRealtime() - measuredAt < 250) peaks else FloatArray(3)
+
+    internal fun measure(samples: FloatArray, count: Int, channels: Int) {
+        if (meterClients.get() <= 0) return
+        var center = 0f
+        var side = 0f
+        var master = 0f
+        var i = 0
+        while (i < count) {
+            val l = samples[i]
+            val r = if (channels == 1) l else samples[i + 1]
+            center = maxOf(center, kotlin.math.abs((l + r) * 0.5f))
+            side = maxOf(side, kotlin.math.abs((l - r) * 0.5f))
+            for (c in 0 until channels) master = maxOf(master, kotlin.math.abs(samples[i + c]))
+            i += channels
+        }
+        peaks = floatArrayOf(center, side, master)
+        measuredAt = android.os.SystemClock.elapsedRealtime()
+    }
+
     private val engines = CopyOnWriteArraySet<EffectsEngine>()
 
     fun update(config: EffectsConfig) {
@@ -87,6 +115,7 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
             for (i in 0 until samples) scratch[i] = ordered.getFloat()
         }
         engine.process(scratch, samples / channels)
+        hub.measure(scratch, samples - samples % channels, channels)
         val output = replaceOutputBuffer(samples * bytesPerSample)
         if (sixteen) {
             for (i in 0 until samples) output.putShort(Pcm16.quantize(scratch[i], dither))

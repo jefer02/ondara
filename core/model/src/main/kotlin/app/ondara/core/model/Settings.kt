@@ -90,6 +90,8 @@ data class UserSettings(
     val downloadsWifiOnly: Boolean = false,
     /** El usuario cambió a mano «Clip de fondo»: en MINIMAL solo se reproduce el vídeo si lo activó él. */
     val videoBackgroundExplicit: Boolean = false,
+    val audioProviderOrder: List<String> = emptyList(),
+    val transitionStyle: String = "manual",
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"
@@ -100,3 +102,7 @@ data class UserSettings(
         const val ONBOARDING_V8 = 2
     }
 }
+
+/** Mantiene el orden guardado, descarta fuentes retiradas y añade las recién configuradas al final. */
+fun UserSettings.orderedProviders(available: List<String>): List<String> =
+    (audioProviderOrder.filter { it in available } + available).distinct()

@@ -9,6 +9,7 @@ import app.ondara.core.domain.LyricsRepository
 import app.ondara.core.domain.PersonalRepository
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SyncRepository
+import app.ondara.core.model.orderedProviders
 import app.ondara.core.model.UserSettings
 import app.ondara.core.network.HttpClientFactory
 import app.ondara.source.innertube.InnerTubeClient
@@ -122,6 +123,7 @@ abstract class DataModule {
                 cache = ResolvedStreamCache(capacity = 128),
                 // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
                 videoStrategies = listOf(newPipe),
+                youtubeFirst = { settings.value.orderedProviders(listOf("extension", "youtube")).first() == "youtube" },
             )
 
         @Provides
