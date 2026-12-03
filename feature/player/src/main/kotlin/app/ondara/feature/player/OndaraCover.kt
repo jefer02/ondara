@@ -29,7 +29,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.ui.Artwork
 
 @Composable
-internal fun OndaraCover(state: PlayerUiState, base: Color, onEvent: (PlayerEvent) -> Unit, onEdit: () -> Unit) {
+internal fun OndaraCover(state: PlayerUiState, base: Color, onEvent: (PlayerEvent) -> Unit, artworkModifier: Modifier, onEdit: () -> Unit) {
     val player = state.player
     val song = player.current ?: return
     val reduced = OndaraTheme.motion.reduced
@@ -58,7 +58,7 @@ internal fun OndaraCover(state: PlayerUiState, base: Color, onEvent: (PlayerEven
             offset = 0f
         })) {
         val layer = if (blur) Modifier.progressiveBottomBlur() else Modifier
-        Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { translationX = if (reduced) 0f else offset }.then(layer),
+        Artwork(song.thumbnailUrl, artworkModifier.fillMaxSize().graphicsLayer { translationX = if (reduced) 0f else offset }.then(layer),
             RectangleShape, sizePx = 1080, contentDescription = "Portada de ${song.title}", playing = true)
         if (!reduced && neighbor != 0) player.queue.getOrNull(player.currentIndex + neighbor)?.let {
             Artwork(it.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { translationX = width * neighbor + offset }.then(layer),

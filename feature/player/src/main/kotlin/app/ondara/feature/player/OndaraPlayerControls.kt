@@ -1,18 +1,20 @@
 // Adaptado de Mochy Music (github.com/realidkroo/Mochy-Music, GPL-3.0) — modificado para Ondara
-// Origen: ui/player/SongInfoRow.kt, StreamFormatBadge.kt, PlayerControls.kt, MiniLyricsTicker.kt y PlayerBottomCardStack.kt
+// Origen: ui/player/flagship/TransportIcons.kt, SongInfoRow.kt, StreamFormatBadge.kt, PlayerControls.kt, MiniLyricsTicker.kt y PlayerBottomCardStack.kt
 package app.ondara.feature.player
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -29,14 +31,14 @@ import app.ondara.core.model.PlayerState
 
 @Composable
 internal fun OndaraSongInfo(
-    state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, onMenu: () -> Unit, onSignal: () -> Unit, modifier: Modifier,
+    state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, menuOpen: Boolean, onMenu: () -> Unit, onSignal: () -> Unit, modifier: Modifier, titleModifier: Modifier,
 ) {
     val song = state.player.current ?: return
     val marquee = if (OndaraTheme.motion.reduced) Modifier else Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp)
     Row(modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(song.title, Modifier.weight(1f, fill = false).then(marquee), maxLines = 1, color = Color.White,
+                Text(song.title, Modifier.weight(1f, fill = false).then(titleModifier).then(marquee), maxLines = 1, color = Color.White,
                     style = OndaraTheme.type.title.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold))
                 codecLabel(state.streamInfo)?.let { label ->
                     Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(onClick = onSignal)
@@ -57,24 +59,46 @@ internal fun OndaraSongInfo(
         if (!song.isLocal) OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
             if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos", { onEvent(PlayerEvent.ToggleFavorite) },
             tint = Color.White.copy(alpha = if (state.favorite) 1f else .85f), size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = if (state.favorite) .3f else .15f))
-        OndaraIconButton(OndaraIcons.ChevronDown, "Más opciones", onMenu, tint = Color.White.copy(alpha = .9f),
-            size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = .15f))
+        val reduced = OndaraTheme.motion.reduced
+        val turn = animateFloatAsState(if (menuOpen) 1f else 0f, if (reduced) snap() else spring(.55f, 380f), label = "Opciones")
+        val background = animateColorAsState(Color.White.copy(alpha = if (menuOpen) .32f else .15f),
+            if (reduced) snap() else androidx.compose.animation.core.tween(280), label = "Fondo de opciones")
+        val tint = animateColorAsState(Color.White.copy(alpha = if (menuOpen) 1f else .9f),
+            if (reduced) snap() else androidx.compose.animation.core.tween(280), label = "Chevron")
+        OndaraIconButton(OndaraIcons.ChevronDown, "Más opciones", onMenu, Modifier.graphicsLayer {
+            rotationZ = turn.value * 180f
+            scaleX = 1f - turn.value * .14f
+            scaleY = scaleX
+        }, tint = tint.value, size = 18.dp, containerSize = 34.dp, container = background.value)
     }
 }
 
 @Composable
-internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit) {
+internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit, playModifier: Modifier) {
     BoxWithConstraints(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 32.dp)) {
         val button = (maxWidth * .21f).coerceIn(64.dp, 96.dp)
         val gap = (maxWidth * .09f).coerceIn(22.dp, 40.dp)
         val motion = OndaraTheme.motion
+        val squash = remember { androidx.compose.animation.core.Animatable(1f) }
+        var showsPause by remember { mutableStateOf(player.isPlaying) }
+        LaunchedEffect(player.isPlaying, motion.reduced) {
+            if (motion.reduced) {
+                showsPause = player.isPlaying
+                squash.snapTo(1f)
+            } else if (showsPause != player.isPlaying || squash.value != 1f) {
+                squash.animateTo(.5f, androidx.compose.animation.core.tween(110, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+                showsPause = player.isPlaying
+                squash.animateTo(1f, spring(.34f, 420f))
+            }
+        }
         CompositionLocalProvider(LocalOndaraMotion provides motion.copy(pressScale = if (motion.reduced) 1f else .86f, pressDamping = .54f, pressStiffness = 720f)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },
                     Modifier.size(button), tint = Color.White, size = button * .73f)
-                OndaraIconButton(if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play, if (player.isPlaying) "Pausar" else "Reproducir",
-                    { onEvent(PlayerEvent.TogglePlay) }, Modifier.size(button), tint = Color.White, size = button * .73f, haptic = true)
+                OndaraIconButton(if (showsPause) OndaraIcons.Pause else OndaraIcons.Play, if (player.isPlaying) "Pausar" else "Reproducir",
+                    { onEvent(PlayerEvent.TogglePlay) }, playModifier.size(button), tint = Color.White, size = button * .73f, haptic = true,
+                    glyphModifier = Modifier.graphicsLayer { scaleX = squash.value; scaleY = squash.value })
                 OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, Modifier.size(button),
                     tint = Color.White, size = button * .73f, enabled = player.hasNext)
             }

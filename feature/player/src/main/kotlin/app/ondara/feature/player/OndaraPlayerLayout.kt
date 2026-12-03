@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.Flow
 internal fun OndaraPlayerLayout(
     state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, position: Flow<Long>,
     onCollapse: () -> Unit, onNavigate: (Nav) -> Unit, lyrics: LyricsSlots, dragModifier: Modifier,
+    artworkModifier: Modifier, titleModifier: Modifier, playModifier: Modifier,
 ) {
     val song = state.player.current ?: return
     val tone = rememberPlayerCoverColor(song.thumbnailUrl) ?: OndaraTheme.colors.background
@@ -68,22 +69,21 @@ internal fun OndaraPlayerLayout(
                         VideoModeCard(state, onEvent, fullscreen, { fullscreen = true }, Modifier.align(Alignment.Center))
                     } else {
                         key(song.id) {
-                            OndaraCover(state, base, onEvent) { onNavigate(Nav.PlayerSettings) }
+                            OndaraCover(state, base, onEvent, artworkModifier) { onNavigate(Nav.PlayerSettings) }
                         }
                     }
                     Column(Modifier.align(Alignment.TopCenter).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                         PlayerHandle("Minimizar reproductor", onCollapse, dragModifier)
                         VideoModeToggle(state, onEvent, Color.White)
                     }
-                    OndaraSongInfo(state, onEvent, { panel = "Menú" }, { onNavigate(Nav.SignalPath) }, Modifier.align(Alignment.BottomCenter))
+                    OndaraSongInfo(state, onEvent, panel == "Menú", { panel = "Menú" }, { onNavigate(Nav.SignalPath) }, Modifier.align(Alignment.BottomCenter), titleModifier)
                 }
                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 32.dp)) {
-                    if (showLine) GhostLyric(line)
                     Progress(state.player, position, { onEvent(PlayerEvent.SeekFraction(it)) }, foreground = Color.White,
-                        coverTrack = true, quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
+                        coverTrack = true, ghostLine = line.takeIf { showLine }, quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
                 }
                 Box(Modifier.fillMaxWidth().weight(.24f), contentAlignment = Alignment.Center) {
-                    OndaraTransport(state.player, onEvent)
+                    OndaraTransport(state.player, onEvent, playModifier)
                 }
                 if (song.canShowLyrics) OndaraLyricCard(line) { panel = "Letra" }
             }

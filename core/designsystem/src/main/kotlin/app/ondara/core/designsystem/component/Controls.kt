@@ -130,6 +130,7 @@ fun OndaraIconButton(
     onLongClick: (() -> Unit)? = null,
     disabledAlpha: Float = 0.35f,
     containerSize: Dp? = null,
+    glyphModifier: Modifier = Modifier,
 ) {
     Box(
         modifier
@@ -140,7 +141,7 @@ fun OndaraIconButton(
             .graphicsLayer { alpha = if (enabled) 1f else disabledAlpha },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = tint, size = size)
+        Icon(icon, contentDescription, glyphModifier, tint = tint, size = size)
     }
 }
 
