@@ -616,13 +616,16 @@ class PlayerControllerImpl @Inject constructor(
             applyVolume()
             player.seekToNextMediaItem()
             val total = remaining.coerceAtLeast(500)
-            val start = System.currentTimeMillis()
+            val crossMix = settings.value.transitionStyle == "crossmix"
+            val start = android.os.SystemClock.elapsedRealtime()
             while (!routes.cleanAudioRequested) {
-                val t = (System.currentTimeMillis() - start).toFloat() / total
+                val t = (android.os.SystemClock.elapsedRealtime() - start).toFloat() / total
                 if (t >= 1f) break
-                fadeGain = Gain.fadeIn(t)
+                // Curva complementaria en S: las pistas correlacionadas conservan margen al solaparse.
+                val blend = t * t * (3f - 2f * t)
+                fadeGain = if (crossMix) blend else Gain.fadeIn(t)
                 applyVolume()
-                outgoing.volume = outGain * Gain.fadeOut(t)
+                outgoing.volume = outGain * (if (crossMix) 1f - blend else Gain.fadeOut(t))
                 delay(40)
             }
             fadeGain = 1f
