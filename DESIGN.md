@@ -254,6 +254,15 @@ shimmer, el stagger y el blur de las líneas de letra. El layout Cine usa la por
   bitrate, canales, salida, DAC USB, bit-perfect y re-muestreo, con una nota de que la insignia no garantiza la ruta.
 - Mide ~22 dp para no mover los tiempos; la prueba de toque se amplía a 48 dp (`minimumTouchTargetSize`).
 
+## Laboratorio de audio (v8)
+
+Se abre desde el hub «Ondara» y el reproductor. Portada: tarjetas con una escena arriba (visualizador, velocidad)
+y filas debajo: Ecualizador, Velocidad y efectos; Salida, AudioPass, AutoEQ; Escenario 3D, Mezclador, Audio
+espacial del dispositivo; Transiciones, Orden de fuentes, Calidad de streaming. La página de efectos apila arriba
+los efectos activos (abanico) y ofrece Velocidad y tono, Sala, Audio 8D, Sonoridad y Volumen exponencial, cada uno
+con su dibujo animado. En `PerformanceTier.MINIMAL` el visualizador es estático. La equivalencia opción por opción
+está en `AGENT.md` («Laboratorio de audio v8: equivalencias»).
+
 ## Motor de audio y Ruta de la señal (v7)
 
 - **Motor de audio** (Ajustes → Motor de audio, pantalla completa): arriba el panel **Ruta de la señal**; debajo,

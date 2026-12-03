@@ -53,6 +53,6 @@ class AudioLabScreenshotTest(private val appearance: String, private val effects
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun appearances() = listOf("LIGHT", "DARK").flatMap { listOf(arrayOf(it, true), arrayOf(it, false)) }
+        fun appearances() = listOf("LIGHT", "DARK").flatMap { listOf(arrayOf<Any>(it, true), arrayOf<Any>(it, false)) }
     }
 }

@@ -35,8 +35,8 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 | 3 | tema-busqueda | Claude | hecha (56a4a84): Codex sin cupo hasta las 9:39; Claude la hizo. Capturas `search_mochy_*.png` |
 | 3 | tema-inicio | Claude | hecha (a293ba5): héroe, secciones, Novedades y Radio dentro de Inicio. Capturas `home_mochy_*.png` |
 | 3 | tutorial interactivo | Claude | hecho (edf90ed): 3 páginas de gestos sobre el reproductor real en un marco de teléfono; desde el onboarding y Ajustes → «Ver tutorial». Capturas `tutorial_1_*.png` |
-| 3 | audio-lab-efectos | Codex gpt-6.2-astra / high | en curso: inventario, página AudioLab, velocidad/tono, reverb, 8D, sonoridad, volumen exponencial, visualizador |
-| 3 | audio-lab-salida | Codex gpt-6.2-astra / high | en curso: AudioPass, espacial/Atmos, AutoEQ, proveedores, escenario 3D, mezclador, transiciones |
+| 3 | audio-lab-efectos | Codex gpt-6.2-astra / high + Claude | hecha (merge 63d8588): inventario, página del laboratorio, velocidad/tono, sala, 8D, sonoridad, volumen exponencial, visualizador. Codex sin cupo; Claude commiteó lo pendiente, resolvió 6 conflictos y enlazó las pantallas de salida |
+| 3 | audio-lab-salida | Codex gpt-6.2-astra / high + Claude | hecha (merge af8191f): AudioPass, espacial/Atmos, AutoEQ, orden de fuentes, escenario 3D, mezclador, transiciones. Codex sin cupo; Claude revisó, compiló y probó, y reescribió las filas «parte 2» de AGENT.md según lo entregado |
 
 ## Siguiente paso exacto
 Revisar y fusionar las dos tareas del laboratorio de audio (fusionar las filas de `docs/agentes/v8-audio-lab-salida.md`
