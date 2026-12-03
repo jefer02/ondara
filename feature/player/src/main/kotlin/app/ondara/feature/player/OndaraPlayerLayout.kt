@@ -40,11 +40,14 @@ internal fun OndaraPlayerLayout(
     state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, position: Flow<Long>,
     onCollapse: () -> Unit, onNavigate: (Nav) -> Unit, lyrics: LyricsSlots, dragModifier: Modifier,
     artworkModifier: Modifier, titleModifier: Modifier, playModifier: Modifier,
+    /** Panel abierto («Letra», «Menú», «Cola»…; vacío si ninguno). Lo usa el tutorial para comprobar las tareas. */
+    onPanel: (String) -> Unit = {},
 ) {
     val song = state.player.current ?: return
     val tone = rememberPlayerCoverColor(song.thumbnailUrl) ?: OndaraTheme.colors.background
     val base = remember(tone) { Color(ColorMath.darkenedForWhite(tone.toArgb(), .55f)) }
     var panel by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(panel) { onPanel(panel) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val video = state.videoMode.requested && state.videoMode !is VideoModeState.Unavailable
     val showLine = song.canShowLyrics && state.settings.playerLyrics && !video

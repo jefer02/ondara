@@ -73,6 +73,8 @@ sealed interface Nav {
     data object UsbOutput : Nav
     data object AudioEngine : Nav
     data object SignalPath : Nav
+    /** Tutorial interactivo del reproductor (Ajustes → Ver tutorial). */
+    data object Tutorial : Nav
 
     /** Lista de una categoría de la Biblioteca. */
     data class LibraryCategory(val category: String) : Nav

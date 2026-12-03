@@ -25,6 +25,7 @@ import app.ondara.feature.album.AlbumScreen
 import app.ondara.feature.library.LibraryCategoryScreen
 import app.ondara.feature.news.NewsScreen
 import app.ondara.feature.player.PlayerSettingsScreen
+import app.ondara.feature.player.PlayerTutorial
 import app.ondara.feature.settings.AudioEffectsScreen
 import app.ondara.feature.settings.AudioEngineScreen
 import app.ondara.feature.settings.SignalPathScreen
@@ -62,6 +63,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object SettingsRoute
 
 @Serializable data object ThemesRoute
+
+@Serializable data object TutorialRoute
 
 @Serializable data object ThemeEditorRoute
 
@@ -133,7 +136,10 @@ fun OndaraNavHost(
         composable<RadioRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { RadioScreen(onNavigate) }
         composable<LibraryCategoryRoute> { LibraryCategoryScreen(it.toRoute<LibraryCategoryRoute>().category, onNavigate) }
         composable<ProfileRoute> { ProfileScreen(onNavigate) }
-        composable<OnboardingRoute> { OnboardingScreen(onFinished = onOnboardingFinished, onNavigate = onNavigate) }
+        composable<OnboardingRoute> {
+            OnboardingScreen(onFinished = onOnboardingFinished, onNavigate = onNavigate, tutorial = { done -> PlayerTutorial(done) })
+        }
+        composable<TutorialRoute> { PlayerTutorial(onDone = { onNavigate(Nav.Back) }) }
         composable<SpotifyConnectRoute> { SpotifyConnectScreen(onNavigate) }
         composable<UnmatchedRoute> { UnmatchedScreen(onNavigate) }
         composable<AboutRoute> { AboutScreen(onNavigate) }

@@ -365,7 +365,7 @@ private val ONDARA_TABS = listOf(
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
-    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, UsbOutputRoute::class,
+    ThemesRoute::class, TutorialRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, UsbOutputRoute::class,
     AudioEngineRoute::class, SignalPathRoute::class, ProfileRoute::class, AboutRoute::class,
 )
 
@@ -676,5 +676,6 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.UsbOutput -> UsbOutputRoute
     Nav.AudioEngine -> AudioEngineRoute
     Nav.SignalPath -> SignalPathRoute
+    Nav.Tutorial -> TutorialRoute
     else -> null
 }
