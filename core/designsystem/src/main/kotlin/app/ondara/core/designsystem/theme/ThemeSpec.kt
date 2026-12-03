@@ -53,6 +53,7 @@ enum class PlayerLayout(val displayName: String) {
     VINYL("Vinilo"),
     BENTO("Bento"),
     CINEMATIC("Cine"),
+    MOCHY("Ondara"),
 }
 
 enum class IconStyle { STROKE, HAND_DRAWN }

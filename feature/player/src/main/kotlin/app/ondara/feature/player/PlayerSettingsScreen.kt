@@ -98,7 +98,8 @@ internal fun PlayerSettingsContent(
     val spacing = OndaraTheme.spacing
     val theme = OndaraTheme.spec
     val selectedLayout = playerLayoutOverride(state.settings, theme.id)
-    val options = remember { listOf(null, PlayerLayout.CINEMATIC) + (PlayerLayout.entries - PlayerLayout.CINEMATIC) }
+    val first = if (OndaraTheme.mochyChrome) PlayerLayout.MOCHY else PlayerLayout.CINEMATIC
+    val options = remember(first) { listOf(null, first) + (PlayerLayout.entries - first) }
     ScreenScaffold("Reproductor", modifier, onBack = { onNavigate(Nav.Back) }) {
         item(key = "layouts", contentType = "selector") {
             Column {

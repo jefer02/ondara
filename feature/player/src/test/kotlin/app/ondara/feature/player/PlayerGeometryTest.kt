@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 
 class PlayerGeometryTest {
     @Test fun `por defecto se usa el layout del tema activo`() {
-        assertEquals(PlayerLayout.CINEMATIC, resolvePlayerLayout(UserSettings(), theme("ondara")))
+        assertEquals(PlayerLayout.MOCHY, resolvePlayerLayout(UserSettings(), theme("ondara")))
         assertEquals(PlayerLayout.IMMERSIVE, resolvePlayerLayout(UserSettings(), theme("cupertino")))
         assertEquals(PlayerLayout.VINYL, resolvePlayerLayout(UserSettings(), theme("vinilo")))
     }

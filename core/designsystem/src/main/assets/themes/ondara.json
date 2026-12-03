@@ -63,7 +63,7 @@
     "pressScale": 0.95,
     "staggerMs": 30
   },
-  "playerLayout": "CINEMATIC",
+  "playerLayout": "MOCHY",
   "navigation": "FLOATING_GLASS_PILL",
   "background": "MESH_GRADIENT",
   "list": "PLAIN",

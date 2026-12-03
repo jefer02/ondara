@@ -107,6 +107,10 @@ internal fun FullPlayer(
         CinematicPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier, canvasEnabled)
         return
     }
+    if (layout == PlayerLayout.MOCHY) {
+        OndaraPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, dragModifier)
+        return
+    }
     if (layout == PlayerLayout.BENTO) {
         BentoPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier)
         return
@@ -154,7 +158,7 @@ internal fun FullPlayer(
                             PlayerLayout.ARTWORK_HERO -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 28)
                             PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20, cupertino = cupertino)
                             PlayerLayout.VINYL -> VinylArtwork(song, player.isPlaying, shared)
-                            PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
+                            PlayerLayout.CINEMATIC, PlayerLayout.BENTO, PlayerLayout.MOCHY -> Unit
                             PlayerLayout.MINIMAL -> MinimalArtwork(song, positionFlow, player, shared)
                         }
                     }
@@ -248,7 +252,7 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
         PlayerLayout.VINYL -> Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.surfaceHigh, colors.background))),
         )
-        PlayerLayout.MINIMAL, PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
+        PlayerLayout.MINIMAL, PlayerLayout.CINEMATIC, PlayerLayout.BENTO, PlayerLayout.MOCHY -> Unit
     }
 }
 
