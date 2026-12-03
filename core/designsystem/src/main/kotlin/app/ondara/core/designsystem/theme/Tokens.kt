@@ -177,6 +177,8 @@ data class OndaraMotion(
     val pressScale: Float,
     val staggerMs: Int,
     val reduced: Boolean,
+    val pressDamping: Float = .55f,
+    val pressStiffness: Float = 700f,
 ) {
     /** Spring principal del tema. */
     fun <T> spring(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =

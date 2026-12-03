@@ -596,6 +596,7 @@ private fun AppScaffold(
                             full = { modifier, close -> LyricsView(modifier, onClose = close) },
                             currentLine = { modifier -> CurrentLyricLine(modifier) },
                             preview = { modifier -> LyricsPreview(modifier) },
+                            syncedLine = { app.ondara.feature.lyrics.currentSyncedLine() },
                         )
                     },
                 )

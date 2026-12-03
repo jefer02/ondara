@@ -352,10 +352,14 @@ private fun activeLine(lyrics: Lyrics?, viewModel: LyricsViewModel): Int {
 /** Línea sincronizada actual, con fundido y desplazamiento corto al cambiar. */
 @Composable
 fun CurrentLyricLine(modifier: Modifier = Modifier, color: Color = Color.Unspecified, viewModel: LyricsViewModel = hiltViewModel()) {
+    CurrentLyricLineContent(currentSyncedLine(viewModel), modifier, color)
+}
+
+@Composable
+fun currentSyncedLine(viewModel: LyricsViewModel = hiltViewModel()): String {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val index = activeLine(state.lyrics, viewModel)
-    val line = state.lyrics?.takeIf { it.synced }?.lines?.getOrNull(index)
-    CurrentLyricLineContent(line?.text.orEmpty(), modifier, color)
+    return state.lyrics?.takeIf { it.synced }?.lines?.getOrNull(index)?.text.orEmpty()
 }
 
 /** Caja estable de tres líneas y búsqueda acotada del tamaño: O(8·n) para n caracteres. */

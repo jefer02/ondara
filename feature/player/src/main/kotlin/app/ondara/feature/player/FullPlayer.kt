@@ -107,6 +107,15 @@ internal fun FullPlayer(
         CinematicPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier, canvasEnabled)
         return
     }
+    if (layout == PlayerLayout.MOCHY) {
+        with(sharedScope) {
+            OndaraPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, dragModifier,
+                artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+                titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
+                playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
+        }
+        return
+    }
     if (layout == PlayerLayout.BENTO) {
         BentoPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier)
         return
@@ -154,7 +163,7 @@ internal fun FullPlayer(
                             PlayerLayout.ARTWORK_HERO -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 28)
                             PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20, cupertino = cupertino)
                             PlayerLayout.VINYL -> VinylArtwork(song, player.isPlaying, shared)
-                            PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
+                            PlayerLayout.CINEMATIC, PlayerLayout.BENTO, PlayerLayout.MOCHY -> Unit
                             PlayerLayout.MINIMAL -> MinimalArtwork(song, positionFlow, player, shared)
                         }
                     }
@@ -248,7 +257,7 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
         PlayerLayout.VINYL -> Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.surfaceHigh, colors.background))),
         )
-        PlayerLayout.MINIMAL, PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
+        PlayerLayout.MINIMAL, PlayerLayout.CINEMATIC, PlayerLayout.BENTO, PlayerLayout.MOCHY -> Unit
     }
 }
 
@@ -379,6 +388,8 @@ internal fun Progress(
     quality: AudioQualityInfo? = null,
     onSignalPath: (() -> Unit)? = null,
     cupertino: Boolean = false,
+    coverTrack: Boolean = false,
+    ghostLine: String? = null,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle(0L)
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -388,13 +399,22 @@ internal fun Progress(
     val fraction = if (duration > 0) position.toFloat() / duration else 0f
     Column(modifier.fillMaxWidth()) {
         val tokens = OndaraTheme.cupertinoPlayer
-        OndaraSlider(
-            fraction, onSeek, activeColor = if (cupertino) tokens.progress else foreground,
-            trackColor = if (cupertino) tokens.track else foreground.copy(alpha = .18f),
-            onScrub = { scrub = it }, description = "Posición de reproducción", cupertino = cupertino,
-        )
+        val animateTrack = coverTrack && !OndaraTheme.motion.reduced
+        val stretch = remember { mutableFloatStateOf(0f) }
+        val open = animateFloatAsState(if (animateTrack && scrub != null) 1f else 0f,
+            OndaraTheme.motion.bouncy(.72f, 520f), label = "Tiempos de reproducción")
+        Box {
+            if (ghostLine != null) GhostLyric(ghostLine)
+            OndaraSlider(
+                fraction, onSeek, modifier = if (animateTrack) Modifier.seekStretch(stretch) else Modifier,
+                activeColor = if (cupertino) tokens.progress else foreground,
+                trackColor = if (cupertino) tokens.track else foreground.copy(alpha = if (coverTrack) .24f else .18f),
+                onScrub = { scrub = it }, description = "Posición de reproducción", cupertino = cupertino, coverTrack = coverTrack,
+            )
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatPosition(scrub?.let { (it * duration).toLong() } ?: position),
+                modifier = if (animateTrack) Modifier.seekTimeMotion(open, stretch, false) else Modifier,
                 style = OndaraTheme.type.mono, color = foreground)
             Spacer(Modifier.weight(1f))
             when {
@@ -404,7 +424,7 @@ internal fun Progress(
                 badge != null -> QualityPill(badge.label, { showInfo = true }, color = foreground)
             }
             Spacer(Modifier.weight(1f))
-            Text(formatPosition(duration), style = OndaraTheme.type.mono, color = foreground)
+            Text(formatPosition(duration), if (animateTrack) Modifier.seekTimeMotion(open, stretch, true) else Modifier, style = OndaraTheme.type.mono, color = foreground)
         }
     }
     val song = player.current

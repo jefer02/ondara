@@ -169,11 +169,12 @@ muestra el título pequeño centrado. En temas mate la página conserva el fondo
 
 | Layout | Descripción |
 |---|---|
-| `CINEMATIC` ("Cine", por defecto en instalación nueva) | Canvas corto en bucle a pantalla completa (Apple Music, Tidal o un clip de YouTube). El bloque inferior tiene tres líneas transparentes reservadas para la letra sincronizada, con sombra negra al 45 % y radio de 16 dp. Le siguen la fila de canción con ✕ y ⊕, progreso, transporte y acciones. El audio se reproduce con el canvas silenciado como fondo. Sin canvas se muestra la portada. |
+| `MOCHY` ("Ondara", por defecto en el tema Ondara) | Portada a sangre, insignia del códec, transporte de tres botones y tarjeta de letra. Mantener la portada abre los ajustes del reproductor. |
+| `CINEMATIC` ("Cine") | Canvas corto en bucle a pantalla completa (Apple Music, Tidal o un clip de YouTube). El bloque inferior tiene tres líneas transparentes reservadas para la letra sincronizada, con sombra negra al 45 % y radio de 16 dp. Le siguen la fila de canción con ✕ y ⊕, progreso, transporte y acciones. El audio se reproduce con el canvas silenciado como fondo. Sin canvas se muestra la portada. |
 | `BENTO` (Tinta) | bloques: portada, título/artista (claro), progreso (primario), controles (apagado) |
 | `ARTWORK_HERO`, `IMMERSIVE`, `MINIMAL`, `VINYL` | los de la v1 |
 
-Los seis layouts llenan exactamente el primer viewport con los controles. Un chevron discreto encima de
+Los siete layouts llenan exactamente el primer viewport con los controles. Un chevron discreto encima de
 las acciones indica que hay más contenido. Al desplazar se ve la tarjeta "Vista previa de la letra", con
 hasta cinco líneas sincronizadas en blanco al 100 % (activa) y al 55 % (resto) sobre el dominante de
 la portada oscurecido a AA. Debajo están "Créditos" y "Acerca del artista". Los títulos que desbordan
