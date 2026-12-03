@@ -102,7 +102,7 @@ internal fun ProviderOrder(
                     drawLine(c, Offset(cx + half, cy - half / 2), Offset(cx, cy + half / 2), stroke, StrokeCap.Round)
                 }
             }
-            items.forEachIndexed { index, id ->
+            items.filter { it in order }.forEachIndexed { index, id ->
                 key(id) {
                     val isDragged = dragging == id
                     // one position per row: follows the finger while held, springs to its slot after
