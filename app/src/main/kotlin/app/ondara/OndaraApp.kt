@@ -1,3 +1,5 @@
+// Ondara parte en su v8 de las ideas de Mochy Music (github.com/realidkroo/Mochy-Music, GPL-3.0, realidkroo),
+// que a su vez es un fork de ViviMusic y Metrolist. Ver CREDITS.md.
 package app.ondara
 
 import android.app.Application

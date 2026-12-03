@@ -1,3 +1,5 @@
+// Créditos: la interfaz y el onboarding de Ondara v8 están basados en Mochy (github.com/realidkroo/Mochy-Music,
+// GPL-3.0), derivado de ViviMusic y Metrolist. Lista completa en CREDITS.md.
 import java.util.Properties
 
 plugins {

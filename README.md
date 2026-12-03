@@ -2,6 +2,10 @@
 
 *Tu música, en otra frecuencia.*
 
+> La interfaz del tema Ondara, el onboarding y el laboratorio de audio de la v8 se construyeron sobre
+> [Mochy Music](https://github.com/realidkroo/Mochy-Music) de realidkroo (GPL-3.0), a su vez derivado de
+> ViviMusic y Metrolist. Detalle en [CREDITS.md](CREDITS.md).
+
 Cliente de música para Android **gratuito, sin anuncios y de código abierto** que reproduce el
 catálogo público de YouTube Music, con descargas offline, letras sincronizadas palabra por palabra
 y un sistema de temas que cambia toda la interfaz.
@@ -72,6 +76,8 @@ Metrolist; cada archivo lo indica en su cabecera con el archivo de origen.
 
 | Proyecto | Qué se tomó |
 |---|---|
+| [Mochy Music](https://github.com/realidkroo/Mochy-Music) de realidkroo (GPL-3.0) | Ondara toma de Mochy el diseño y las animaciones del onboarding (tarjeta de identidad, tutorial interactivo), la interfaz del tema Ondara (inicio con héroe, minirreproductor, píldora de navegación, reproductor y búsqueda) y el laboratorio de audio. Los archivos adaptados lo indican en su cabecera. |
+| ViviMusic (GPL-3.0) | Proyecto del que Mochy es fork; sus créditos se mantienen a través de Mochy. |
 | [Echo Music](https://github.com/EchoMusicApp/Echo-Music) (GPL-3.0) | Referencia funcional: rotación de clientes de InnerTube, resolución con fallback, agregación de proveedores de letras, crossfade de igual potencia. **Código adaptado**: inicio de sesión de Spotify por cookie `sp_dc` (TOTP) y consultas Pathfinder de la biblioteca. |
 | [Metrolist](https://github.com/MetrolistGroup/Metrolist) (GPL-3.0) | Base de Echo Music; mapa de endpoints de InnerTube (biblioteca, historial, *likes*) y el enfoque de inicio de sesión por WebView. **Código adaptado**: `spotlib` (TOTP, `client-token`, Pathfinder). |
 | [ytmusicapi](https://github.com/sigma67/ytmusicapi) (MIT) | Referencia del cálculo `SAPISIDHASH` y de los endpoints autenticados de YouTube Music. |

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Crédito visible a Mochy (GPL-3.0): no quitar ni ocultar. -->
+    <string name="credits_mochy">Diseño del onboarding, del tema Ondara y del laboratorio de audio adaptado de Mochy Music, de realidkroo (github.com/realidkroo/Mochy-Music, GPL-3.0), que nació como fork de ViviMusic y Metrolist.</string>
+</resources>
