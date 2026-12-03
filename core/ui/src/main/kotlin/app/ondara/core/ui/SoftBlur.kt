@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -31,7 +32,7 @@ import kotlinx.coroutines.withContext
  * O(p) con p = 64² píxeles por portada (~1 ms), cero por fotograma.
  */
 @Composable
-fun SoftBlurArtwork(url: String?, modifier: Modifier = Modifier) {
+fun SoftBlurArtwork(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
     val context = LocalContext.current.applicationContext
     val bitmap by produceState(url?.let(softCache::get), url) {
         if (url == null || value != null) return@produceState
@@ -49,7 +50,7 @@ fun SoftBlurArtwork(url: String?, modifier: Modifier = Modifier) {
         bitmap?.let {
             Image(
                 it.asImageBitmap(), null, Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low,
+                contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low, colorFilter = colorFilter,
             )
         } ?: Box(Modifier.fillMaxSize())
     }
