@@ -127,10 +127,11 @@ fun OndaraIconButton(
     haptic: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     disabledAlpha: Float = 0.35f,
+    tab: Boolean = false,
 ) {
     Box(
         modifier
-            .pressable(enabled = enabled, haptic = haptic, onLongClick = onLongClick, onClick = onClick)
+            .then(if (tab) Modifier.tabPress(onClick) else Modifier.pressable(enabled = enabled, haptic = haptic, onLongClick = onLongClick, onClick = onClick))
             .size(maxOf(OndaraTheme.spacing.touch, size + 20.dp))
             .clip(CircleShape)
             .background(container)

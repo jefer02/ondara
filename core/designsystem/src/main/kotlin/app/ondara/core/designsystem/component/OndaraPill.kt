@@ -1,5 +1,5 @@
 // Adaptado de Mochy Music (github.com/realidkroo/Mochy-Music, GPL-3.0) — modificado para Ondara
-// Origen: ui/component/NavPill.kt
+// Origen: ui/component/NavPill.kt y ui/component/AppNavigation.kt
 package app.ondara.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
@@ -39,27 +40,20 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// the pill sits this far in from the bar's top, bottom and both ends
 private val NavHighlightInset = 8.dp
 
-// room between a pill and where its neighbour's would be
 private val NavHighlightGap = 4.dp
 
-// half the gap is the row's padding and half is inside each slot, so the pill sits as far from the ends as from the top and bottom
 internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 
-// the front edge springs to the new tab faster than the back one, so it stretches toward the tab and settles into it instead of sliding over as a block
 private val NavHighlightLead = spring<Float>(dampingRatio = 0.82f, stiffness = 700f)
 private val NavHighlightTrail = spring<Float>(dampingRatio = 0.82f, stiffness = 320f)
 
-// rising under a finger overshoots a touch, like a drop being picked up; settling back is softer
 private val PillRise = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
 private val PillSettle = spring<Float>(dampingRatio = 0.7f, stiffness = 300f)
 
-// after a plain tap the tab's own click picks the page; if nothing changes by then, the pill goes back to the lit tab
 private const val TapSettleMs = 450L
 
-/** where the pill is, in tabs: its back and front edges, how shown it is, and how lifted by a finger */
 @Stable
 internal class NavPillState(initial: Int, val reduced: Boolean) {
     val start = Animatable(initial.coerceAtLeast(0).toFloat())
@@ -67,7 +61,6 @@ internal class NavPillState(initial: Int, val reduced: Boolean) {
     val shown = Animatable(if (initial >= 0) 1f else 0f)
     val lift = Animatable(0f)
 
-    /** the pill in the tab row's own pixels, null while hidden */
     fun rect(rowSize: Size, tabCount: Int, density: Density): Rect? {
         if (tabCount == 0 || shown.value <= 0f) return null
         val slot = rowSize.width / tabCount
@@ -76,7 +69,6 @@ internal class NavPillState(initial: Int, val reduced: Boolean) {
         return Rect(start.value * slot + halfGap, inset, (end.value + 1f) * slot - halfGap, rowSize.height - inset)
     }
 
-    // the new tab's page is built on the frame the pill is moving, so its springs run on capped frames and glide through that instead of jumping
     suspend fun moveTo(target: Float) = smoothFrames {
         if (reduced) {
             start.snapTo(target)
@@ -89,7 +81,6 @@ internal class NavPillState(initial: Int, val reduced: Boolean) {
     }
 }
 
-/** the pill for a bar, following [selectedIndex]: it fades out when no tab is lit and back in where it belongs */
 @Composable
 internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     val reduced = OndaraTheme.motion.reduced
@@ -100,7 +91,6 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
             return@LaunchedEffect
         }
         val target = selectedIndex.toFloat()
-        // back from no lit tab, it fades in where it belongs rather than sliding over from the old one
         if (pill.shown.value == 0f) {
             pill.start.snapTo(target)
             pill.end.snapTo(target)
@@ -111,22 +101,22 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
     return pill
 }
 
-/** mochy's own pill behind the lit tab, left out while [drawn] says the look's glass draws it; only read while drawing, so it never recomposes the bar */
 internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, ink: Color): Modifier = drawBehind {
     val rect = pill.rect(size, tabCount, this) ?: return@drawBehind
     val lift = pill.lift.value
-    // lifted, it swells a little past its slot and brightens, as if it rose off the bar
     val grow = lift * 3.dp.toPx()
     drawRoundRect(
         color = ink.copy(alpha = 0.1f * (1f + 0.7f * lift)),
-        topLeft = Offset(rect.left - grow, rect.top - grow),
+        topLeft = Offset((if (layoutDirection == LayoutDirection.Rtl) size.width - rect.right else rect.left) - grow, rect.top - grow),
         size = Size(rect.width + grow * 2f, rect.height + grow * 2f),
         cornerRadius = CornerRadius(rect.height / 2f + grow),
         alpha = pill.shown.value,
     )
 }
 
-// a finger on the bar lifts the pill under it; a sideways drag takes over from the tabs and picks the tab it ends on, a plain tap stays the tab's own
+internal fun tabPosition(x: Float, slot: Float, tabCount: Int): Float =
+    (x / slot - 0.5f).coerceIn(0f, tabCount - 1f)
+
 private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedIndex: () -> Int, onPick: (Int) -> Unit): Modifier =
     pointerInput(pill, tabCount) {
         if (tabCount == 0) return@pointerInput
@@ -134,7 +124,7 @@ private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedI
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val slot = size.width.toFloat() / tabCount
-                fun tabAt(x: Float) = (x / slot - 0.5f).coerceIn(0f, tabCount - 1f)
+                fun tabAt(x: Float) = tabPosition(if (layoutDirection == LayoutDirection.Rtl) size.width - x else x, slot, tabCount)
                 if (!pill.reduced) launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
                 launch { pill.moveTo(tabAt(down.position.x)) }
                 var dragging = false
@@ -148,7 +138,6 @@ private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedI
                     x = change.position.x
                     if (!dragging && abs(travel) > viewConfiguration.touchSlop) dragging = true
                     if (dragging) {
-                        // taking the moves here cancels the tab's own press, so a drag never also taps the tab it started on
                         change.consume()
                         launch { pill.moveTo(tabAt(x)) }
                     }
@@ -169,7 +158,6 @@ private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedI
         }
     }
 
-/** lifts the pill under a finger and lets it be dragged across the tabs, picking the one it's let go on with [onPick] */
 @Composable
 internal fun Modifier.navPillDrag(pill: NavPillState, tabCount: Int, selectedIndex: Int, onPick: (Int) -> Unit): Modifier {
     val lit by rememberUpdatedState(selectedIndex)
@@ -187,7 +175,7 @@ fun OndaraTabPill(items: List<NavItem>, selectedIndex: Int, onPick: (Int) -> Uni
     val ink = OndaraTheme.colors.onBackground
     GlassSurface(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = OndaraPillSide)
-            .padding(bottom = OndaraPillGap).height(OndaraPillHeight),
+            .padding(bottom = OndaraPillGap).height(OndaraPillHeight).pillTilt(!pill.reduced),
         shape = CircleShape,
         opaque = !OndaraTheme.blurEffects,
     ) {
@@ -200,7 +188,7 @@ fun OndaraTabPill(items: List<NavItem>, selectedIndex: Int, onPick: (Int) -> Uni
                 OndaraIconButton(item.icon, item.label, { onPick(index) },
                     Modifier.weight(1f).fillMaxHeight().semantics { selected = lit }
                         .graphicsLayer { alpha = opacity.value },
-                    size = if (index < 2) 22.dp else 24.dp, tint = ink)
+                    size = if (index < 2) 22.dp else 24.dp, tint = ink, tab = true)
             }
         }
     }
