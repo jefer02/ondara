@@ -556,7 +556,7 @@ Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, wo
       o con "quitar animaciones" del sistema (`rememberReduceMotion`, no la reducción que MINIMAL fuerza en el tema).
       El vinilo también gira en ligero.
     - *General*: `PlayerViewModel.positionFlow()` es un único flujo; antes cada recomposición creaba uno nuevo. El
-      tipo de compilación `fluido` es como release (no depurable, aplica el perfil base) con la clave y el id de
+      tipo `fluido` (unido a debug en la 95) es como release (no depurable, aplica el perfil base) con la clave y el id de
       debug, así que se instala encima del APK de depuración. Un APK depurable hace que Compose vaya bastante más
       lento en gama baja.
 
@@ -667,3 +667,14 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
     el búfer USB (acotado por el quirk), el modo «Sistema» del DAC (no se abre el controlador propio) y el preamp
     por hardware del DAC (`DacVolumeController.setOffset`, recortado a su máximo: conserva el bit a bit). Pantalla
     hecha por Codex (gpt-6.2-sol); avisos, cableado y simplificación por Claude. 6 capturas Roborazzi (claro/oscuro).
+95. **Una sola app de prueba, tan fluida como release, y velo del modo Cine sin niebla en claro** (petición del
+    usuario). El tipo de compilación `fluido` desaparece: sus ajustes pasan a `debug`, que sigue siendo
+    `app.ondara.debug` con la clave de debug pero **ya no es depurable** (se aplica el perfil base y Compose no paga
+    el coste de depuración). `-Pondara.debuggable=true` lo vuelve depurable para conectar el depurador. Como
+    `BuildConfig.DEBUG` ya no distingue el APK de prueba, la búsqueda de actualizaciones usa
+    `BuildConfig.CHECK_UPDATES` (solo release). Los diagnósticos de Ajustes (rendimiento) y Salida USB siguen
+    atados a `FLAG_DEBUGGABLE`, así que el APK de prueba no los muestra (el usuario no los quiere). En los temas
+    claros, `CinematicScrim` era un velo blanco al 40‑90 % sobre todo el clip o la portada; ahora es una franja
+    fina bajo la barra de estado (55 % → 0 al 17 % del alto) y el fondo de los controles (desde el 56 %, 36 % en
+    pantallas bajas, hasta el 92 %). El encabezado se lee con un halo blanco en el texto (`headerStyle`), no
+    blanqueando la imagen. El oscuro no cambia.

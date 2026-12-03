@@ -19,9 +19,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.*
@@ -84,8 +86,9 @@ internal fun CinematicPlayerLayout(
                     OndaraIconButton(OndaraIcons.ChevronDown, "Minimizar reproductor", onCollapse, tint = foreground)
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(state.player.context?.let { "Reproduciendo desde ${it.type}" } ?: "Reproduciendo",
-                            style = OndaraTheme.type.caption, color = foreground, maxLines = 1)
-                        PlayerSingleLine(state.player.context?.title ?: song.album?.title.orEmpty(), OndaraTheme.type.bodyStrong, foreground, centered = true)
+                            style = headerStyle(OndaraTheme.type.caption), color = foreground, maxLines = 1)
+                        PlayerSingleLine(state.player.context?.title ?: song.album?.title.orEmpty(),
+                            headerStyle(OndaraTheme.type.bodyStrong), foreground, centered = true)
                         VideoModeToggle(state, onEvent, foreground)
                     }
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" }, tint = foreground)
@@ -137,6 +140,14 @@ internal fun CinematicPlayerLayout(
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }
 
+/**
+ * En los temas claros el encabezado (texto negro) va casi sin velo sobre el clip: un halo blanco difuso lo
+ * separa de los fotogramas oscuros sin blanquear la imagen. En oscuro el velo negro ya da el contraste.
+ */
+@Composable
+private fun headerStyle(style: TextStyle): TextStyle =
+    if (OndaraTheme.colors.isDark) style else style.copy(shadow = Shadow(Color.White.copy(alpha = 0.85f), blurRadius = 10f))
+
 @Composable
 private fun CinematicScrim(compact: Boolean) {
     val colors = OndaraTheme.colors
@@ -144,13 +155,29 @@ private fun CinematicScrim(compact: Boolean) {
     val tint = lerp(neutral, colors.background, 0.18f)
     // El velo da contraste a los controles y a las barras del sistema sobre cualquier fotograma.
     // En pantallas bajas los controles ocupan más altura y queda menos espacio para mostrar la imagen.
-    val scrim = Brush.verticalGradient(
-        0f to tint.copy(alpha = 0.92f),
-        0.16f to tint.copy(alpha = 0.8f),
-        0.34f to tint.copy(alpha = if (compact) 0.68f else 0.08f),
-        (if (compact) 0.48f else 0.58f) to tint.copy(alpha = 0.74f),
-        1f to tint.copy(alpha = 0.96f),
-    )
+    val scrim = if (colors.isDark) {
+        Brush.verticalGradient(
+            0f to tint.copy(alpha = 0.92f),
+            0.16f to tint.copy(alpha = 0.8f),
+            0.34f to tint.copy(alpha = if (compact) 0.68f else 0.08f),
+            (if (compact) 0.48f else 0.58f) to tint.copy(alpha = 0.74f),
+            1f to tint.copy(alpha = 0.96f),
+        )
+    } else {
+        // En los temas claros el velo es blanco: a media opacidad deja el clip y la portada como tras una niebla.
+        // Solo una franja fina bajo la barra de estado y el fondo justo detrás de los controles; el texto del
+        // encabezado se lee gracias a su halo (headerStyle), no a blanquear la imagen.
+        val clearUntil = if (compact) 0.36f else 0.56f
+        Brush.verticalGradient(
+            0f to tint.copy(alpha = 0.55f),
+            0.09f to tint.copy(alpha = 0.3f),
+            0.17f to tint.copy(alpha = 0f),
+            clearUntil to tint.copy(alpha = 0f),
+            clearUntil + 0.1f to tint.copy(alpha = 0.62f),
+            clearUntil + 0.2f to tint.copy(alpha = 0.82f),
+            1f to tint.copy(alpha = 0.92f),
+        )
+    }
     Box(Modifier.fillMaxSize().background(scrim))
 }
 
