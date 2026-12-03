@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.PlayerLayout
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.PlayerState
@@ -36,7 +37,7 @@ import javax.inject.Inject
 
 data class PlayerSettingsUiState(val settings: UserSettings = UserSettings(), val player: PlayerState = PlayerState())
 sealed interface PlayerSettingsEvent {
-    data class Layout(val value: String) : PlayerSettingsEvent
+    data class Layout(val themeId: String, val value: PlayerLayout?) : PlayerSettingsEvent
     data class Video(val enabled: Boolean) : PlayerSettingsEvent
     data class Wifi(val enabled: Boolean) : PlayerSettingsEvent
     data class Dither(val enabled: Boolean) : PlayerSettingsEvent
@@ -57,7 +58,12 @@ class PlayerSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settings.update {
                 when (event) {
-                    is PlayerSettingsEvent.Layout -> it.copy(playerLayout = event.value)
+                    is PlayerSettingsEvent.Layout -> {
+                        val choices = it.playerLayoutByTheme
+                        val updated = event.value?.let { layout -> choices + (event.themeId to layout.name) }
+                            ?: (choices - event.themeId)
+                        it.copy(playerLayoutByTheme = updated)
+                    }
                     is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled)
                     is PlayerSettingsEvent.Wifi -> it.copy(videoWifiOnly = event.enabled)
                     is PlayerSettingsEvent.Dither -> it.copy(ditherVideo = event.enabled)
@@ -68,7 +74,7 @@ class PlayerSettingsViewModel @Inject constructor(
     }
 }
 
-/** Selector observable: persiste cada elección sin una acción adicional de aplicar. O(1) por evento. */
+/** Selector observable: persiste cada elección sin una acción adicional de aplicar. */
 @Composable
 fun PlayerSettingsScreen(
     onNavigate: (Nav) -> Unit,
@@ -90,18 +96,23 @@ internal fun PlayerSettingsContent(
     modifier: Modifier = Modifier,
 ) {
     val spacing = OndaraTheme.spacing
-    val dither = OndaraTheme.spec.ditherArtwork
-    val options = listOf(
-        UserSettings.PLAYER_LAYOUT_THEME to "Según el tema", "CINEMATIC" to "Cine", "ARTWORK_HERO" to "Portada",
-        "IMMERSIVE" to "Inmersivo", "MINIMAL" to "Minimal", "VINYL" to "Vinilo", "BENTO" to "Bento",
-    )
+    val theme = OndaraTheme.spec
+    val selectedLayout = playerLayoutOverride(state.settings, theme.id)
+    val options = remember { listOf(null, PlayerLayout.CINEMATIC) + (PlayerLayout.entries - PlayerLayout.CINEMATIC) }
     ScreenScaffold("Reproductor", modifier, onBack = { onNavigate(Nav.Back) }) {
         item(key = "layouts", contentType = "selector") {
-            LazyRow(Modifier.testTag("selector-layout"), contentPadding = PaddingValues(spacing.screen),
-                horizontalArrangement = Arrangement.spacedBy(spacing.sm)) {
-                items(options, key = { it.first }, contentType = { "layout" }) { (value, label) ->
-                    OndaraChip(label, state.settings.playerLayout == value, { onEvent(PlayerSettingsEvent.Layout(value)) },
-                        Modifier.heightIn(min = spacing.touch))
+            Column {
+                Text("Layout para ${theme.name}", Modifier.padding(horizontal = spacing.screen), style = OndaraTheme.type.bodyStrong)
+                LazyRow(
+                    Modifier.testTag("selector-layout"),
+                    contentPadding = PaddingValues(horizontal = spacing.screen, vertical = spacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                ) {
+                    items(options, key = { it?.name ?: UserSettings.PLAYER_LAYOUT_THEME }, contentType = { "layout" }) { layout ->
+                        val label = layout?.displayName ?: "Según el tema (${theme.playerLayout.displayName})"
+                        OndaraChip(label, selectedLayout == layout, { onEvent(PlayerSettingsEvent.Layout(theme.id, layout)) },
+                            Modifier.heightIn(min = spacing.touch))
+                    }
                 }
             }
         }
@@ -127,7 +138,7 @@ internal fun PlayerSettingsContent(
                 OndaraSwitch(state.settings.videoWifiOnly, { onEvent(PlayerSettingsEvent.Wifi(it)) })
             })
         }
-        if (dither) item(key = "dither", contentType = "switch") {
+        if (theme.ditherArtwork) item(key = "dither", contentType = "switch") {
             SettingRow("Tramado de dos tonos en el clip", trailing = {
                 OndaraSwitch(state.settings.ditherVideo, { onEvent(PlayerSettingsEvent.Dither(it)) })
             })
@@ -141,12 +152,14 @@ internal fun PlayerSettingsContent(
 private fun LayoutPreview(state: PlayerSettingsUiState, position: Flow<Long>, modifier: Modifier = Modifier) {
     val lyrics = remember { LyricsSlots(full = { _, _ -> }, currentLine = {}, preview = {}) }
     val previewState = PlayerUiState(player = state.player, settings = state.settings)
+    val theme = OndaraTheme.spec
+    val layout = resolvePlayerLayout(state.settings, theme)
     Box(modifier.fillMaxWidth().clip(OndaraTheme.shapes.large).background(OndaraTheme.colors.background)
         .clearAndSetSemantics { contentDescription = "Vista previa del diseño seleccionado" }) {
         Layout(
             modifier = Modifier.fillMaxWidth(),
             content = {
-                key(state.settings.playerLayout, OndaraTheme.spec.playerLayout) {
+                key(theme.id, layout) {
                     SharedTransitionLayout {
                         val shared = this
                         AnimatedVisibility(visible = true) {

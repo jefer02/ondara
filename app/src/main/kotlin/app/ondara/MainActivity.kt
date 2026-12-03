@@ -1,10 +1,13 @@
 package app.ondara
 
+import android.hardware.display.DisplayManager
 import android.Manifest
+import android.view.KeyEvent
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -38,7 +41,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -52,6 +54,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.ondara.core.designsystem.component.BottomFade
+import app.ondara.core.designsystem.component.CupertinoTabBarHeight
 import app.ondara.core.designsystem.component.GlassOverlaySheet
 import app.ondara.core.designsystem.component.GlassSurface
 import app.ondara.core.designsystem.component.LocalBottomInset
@@ -74,9 +77,9 @@ import app.ondara.core.designsystem.component.ThemeTransitionHost
 import app.ondara.core.designsystem.component.rememberChromeState
 import app.ondara.core.designsystem.component.rememberThemeTransitionState
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.DevicePerformance
+import androidx.metrics.performance.JankStats
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
-import app.ondara.core.designsystem.theme.PerformanceMode
+import androidx.metrics.performance.PerformanceMetricsState
 import app.ondara.core.designsystem.theme.NavStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.withAppearance
@@ -84,17 +87,19 @@ import app.ondara.core.designsystem.theme.ThemeSpec
 import app.ondara.core.designsystem.theme.ThemeStore
 import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.domain.AccountRepository
+import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
 import app.ondara.core.domain.SyncRepository
 import app.ondara.core.model.Song
-import app.ondara.core.model.UserSettings
+import android.view.MotionEvent
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.LocalDitherArtwork
 import app.ondara.core.ui.LocalNowPlaying
 import app.ondara.core.ui.LocalProfileBadge
 import app.ondara.core.ui.LocalSongSwipe
+import app.ondara.core.ui.MiniPlayerHeight
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.NowPlaying
 import app.ondara.core.ui.ProfileBadge
@@ -105,8 +110,8 @@ import app.ondara.feature.lyrics.CurrentLyricLine
 import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
 import app.ondara.feature.player.LyricsSlots
-import app.ondara.feature.player.MiniPlayerHeight
 import app.ondara.feature.player.PlayerHost
+import app.ondara.feature.settings.UsbDacNotice
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.chrisbanes.haze.hazeSource
@@ -133,7 +138,9 @@ data class AppUiState(
     val ditherArtwork: Boolean = true,
     /** `null` mientras DataStore no ha entregado el primer valor: evita mostrar el onboarding por error. */
     val onboardingDone: Boolean? = null,
-    val performanceMode: String = UserSettings.PERFORMANCE_AUTO,
+    val perfOverlay: Boolean = false,
+    val usbBitPerfect: Boolean = false,
+    val usbDirect: Boolean = false,
 )
 
 @HiltViewModel
@@ -158,7 +165,9 @@ class AppViewModel @Inject constructor(
             profile = ProfileBadge(prefs, linked.anyConnected),
             ditherArtwork = prefs.ditherArtwork,
             onboardingDone = prefs.onboardingDone,
-            performanceMode = prefs.performanceMode,
+            perfOverlay = prefs.perfOverlay,
+            usbBitPerfect = prefs.usbBitPerfect,
+            usbDirect = prefs.usbDirect,
         )
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState(themes.default))
 
@@ -191,6 +200,14 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch { settings.update { it.copy(onboardingDone = true) } }
     }
 
+    fun enableUsbBitPerfect() {
+        viewModelScope.launch { settings.update { it.copy(usbBitPerfect = true) } }
+    }
+
+    fun enableUsbDirect() {
+        viewModelScope.launch { settings.update { it.copy(usbDirect = true) } }
+    }
+
     /** Redirect de OAuth de Spotify (`ondara://spotify-callback?...`). */
     fun onSpotifyCallback(uri: String) {
         viewModelScope.launch {
@@ -206,6 +223,51 @@ class AppViewModel @Inject constructor(
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject lateinit var governor: AppPerformanceGovernor
+
+    @Inject lateinit var routes: AudioRouteMonitor
+    private var tracker: JankStats? = null
+
+    private val displays by lazy { getSystemService(DisplayManager::class.java) }
+    private val refreshListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            val display = window.decorView.display ?: return
+            if (display.displayId == displayId) governor.refreshRate(display.refreshRate)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onResume() {
+        super.onResume()
+        routes.refreshUsbAccess()
+        displays?.registerDisplayListener(refreshListener, null)
+        governor.resume(window.decorView.display?.refreshRate ?: windowManager.defaultDisplay.refreshRate)
+        runCatching {
+            val existing = tracker
+            if (existing == null) tracker = JankStats.createAndTrack(window, governor::frame)
+            else existing.isTrackingEnabled = true
+        }
+    }
+
+    override fun onPause() {
+        displays?.unregisterDisplayListener(refreshListener)
+        runCatching { tracker?.isTrackingEnabled = false }
+        governor.pause()
+        super.onPause()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        governor.interaction()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_SCROLL) governor.interaction()
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val appViewModel: AppViewModel by viewModels()
 
@@ -220,7 +282,7 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (savedInstanceState == null) handleDeepLink(intent)
-        setContent { OndaraRoot(appViewModel) }
+        setContent { OndaraRoot(appViewModel, governor, routes) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -245,8 +307,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val steps = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> 0
+        }
+        val direct = routes.usbDirect.value
+        // Con volumen por hardware, la sesión de Media3 es remota y el sistema lleva las teclas al DAC (con su barra
+        // de volumen). Aquí solo se consumen si el DAC no tiene volumen, para no mover el volumen del teléfono, que no
+        // afecta al driver propio.
+        if (direct.claimed && direct.volumeRange == null && (steps != 0 || event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (steps != 0) routes.adjustUsbDirectVolume(steps)
+                else if (event.repeatCount == 0) direct.muted?.let { routes.setUsbDirectMute(!it) }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) routes.refreshUsbAccess()
         handleDeepLink(intent)
     }
 
@@ -267,15 +350,15 @@ private val SEARCH_TAB = NavItem(OndaraIcons.Search, "Buscar")
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
-    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ProfileRoute::class, AboutRoute::class,
+    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, UsbOutputRoute::class,
+    AudioEngineRoute::class, SignalPathRoute::class, ProfileRoute::class, AboutRoute::class,
 )
 
 @Composable
-private fun OndaraRoot(viewModel: AppViewModel) {
+private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: AudioRouteMonitor) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
-    val lite = DevicePerformance.resolveLite(PerformanceMode.from(state.performanceMode), lowEnd)
+    val tier by governor.tier.collectAsStateWithLifecycle()
+    val lite = tier.isLite
     // En modo ligero el cambio de tema es un fundido corto en vez del círculo a pantalla completa.
     val systemReduceMotion = rememberReduceMotion()
     val reduceMotion = systemReduceMotion || lite
@@ -284,7 +367,7 @@ private fun OndaraRoot(viewModel: AppViewModel) {
     val theme = state.theme
 
     ThemeTransitionHost(transition, reduceMotion, themeKey = { viewModel.state.value.theme.id }) {
-        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite) {
+        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite, tier = tier) {
             val dark = OndaraTheme.colors.isDark
             val view = LocalView.current
             SideEffect {
@@ -312,7 +395,7 @@ private fun OndaraRoot(viewModel: AppViewModel) {
                 LocalProfileBadge provides state.profile,
                 LocalDitherArtwork provides state.ditherArtwork,
             ) {
-                AppScaffold(theme, state, viewModel)
+                AppScaffold(theme, state, viewModel, governor, routes)
                 AppUpdatePrompt()
             }
         }
@@ -320,9 +403,13 @@ private fun OndaraRoot(viewModel: AppViewModel) {
 }
 
 @Composable
-private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel) {
+private fun AppScaffold(
+    theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor,
+    routes: AudioRouteMonitor,
+) {
     val navController = rememberNavController()
-    val haze = rememberHazeState()
+    val cupertino = OndaraTheme.cupertinoChrome
+    val haze = if (OndaraTheme.brandBackground || (cupertino && OndaraTheme.lite)) null else rememberHazeState()
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -333,6 +420,36 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
     val pill = theme.navigation == NavStyle.FLOATING_GLASS_PILL
     val entry by navController.currentBackStackEntryAsState()
     val destination = entry?.destination
+    val view = LocalView.current
+    LaunchedEffect(entry) {
+        destination?.route?.let { route ->
+            PerformanceMetricsState.getHolderForHierarchy(view).state?.putState(AppPerformanceGovernor.SCREEN, route)
+            governor.navigated(route)
+        }
+    }
+    val snackbar = LocalSnackbar.current
+    val showNotice by governor.showLiteNotice.collectAsStateWithLifecycle()
+    LaunchedEffect(showNotice) {
+        if (showNotice && snackbar != null) {
+            snackbar.show("Activamos el modo ligero para que todo vaya fluido", "Ajustes") {
+                navController.navigate(SettingsRoute) { launchSingleTop = true }
+            }
+            governor.dismissLiteNotice()
+        }
+    }
+    val direct by routes.usbDirect.collectAsStateWithLifecycle()
+    LaunchedEffect(direct.failure) {
+        direct.failure?.let { snackbar?.show("$it. Usando la salida de Android.") }
+    }
+    val usbAtFullVolume = direct.sampleRateHz != null && direct.volume == null
+    LaunchedEffect(usbAtFullVolume) {
+        if (usbAtFullVolume) snackbar?.show("USB directo al 100 %. Ajusta el volumen en el DAC.")
+    }
+    if (state.onboardingDone == true) {
+        UsbDacNotice(routes, state.usbBitPerfect, state.usbDirect, viewModel::enableUsbBitPerfect, viewModel::enableUsbDirect) {
+            navController.navigate(UsbOutputRoute) { launchSingleTop = true }
+        }
+    }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
     val selected = when {
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
@@ -342,6 +459,7 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
     val navHeight = when {
         fullscreen -> 0.dp
         pill -> NavPillHeight + NavPillMargin
+        cupertino -> CupertinoTabBarHeight
         theme.navigation == NavStyle.BOTTOM_BAR -> 58.dp
         else -> 0.dp
     }
@@ -387,9 +505,9 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
     BackHandler(enabled = accountOpen) { accountOpen = false }
 
     Box(Modifier.fillMaxSize()) {
-        // Todo lo que queda detrás del vidrio (fondo + pantallas + velo inferior) es la fuente del desenfoque.
+        // Los temas con vidrio capturan el fondo, las pantallas y el velo inferior.
         OndaraBackground(
-            Modifier.hazeSource(haze),
+            if (haze != null) Modifier.hazeSource(haze) else Modifier,
             blurredArtwork = {
                 if (state.artworkUrl != null && OndaraTheme.lite) {
                     SoftBlurArtwork(state.artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f })
@@ -425,7 +543,7 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
                 )
             }
             // El contenido se funde con el fondo detrás de la barra y del mini-reproductor.
-            if (!fullscreen && !rail) BottomFade(bottomInset + 28.dp, Modifier.align(Alignment.BottomCenter))
+            if (!fullscreen && !rail && !cupertino) BottomFade(bottomInset + 28.dp, Modifier.align(Alignment.BottomCenter))
         }
 
         CompositionLocalProvider(LocalHazeState provides haze, LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp) {
@@ -445,10 +563,19 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
             if (!fullscreen) {
                 // Con la barra encogida el mini-reproductor baja y se coloca entre la pestaña activa y Buscar.
                 val motion = OndaraTheme.motion
-                val side by animateDpAsState(if (collapsed) NavPillMargin + NavPillHeight + 8.dp else NavPillMargin, motion.spring(), label = "miniSide")
+                val side by animateDpAsState(
+                    when {
+                        collapsed -> NavPillMargin + NavPillHeight + 8.dp
+                        cupertino -> OndaraTheme.spacing.sm
+                        else -> NavPillMargin
+                    },
+                    motion.spring(),
+                    label = "miniSide",
+                )
                 val bottom by animateDpAsState(
                     systemBottom + when {
                         collapsed -> NavPillMargin + (NavPillHeight - MiniPlayerHeight) / 2
+                        cupertino -> navHeight + OndaraTheme.spacing.xs
                         else -> navHeight + 8.dp
                     },
                     motion.spring(),
@@ -477,6 +604,7 @@ private fun AppScaffold(theme: ThemeSpec, state: AppUiState, viewModel: AppViewM
                 LocalSnackbar.current ?: remember { OndaraSnackbarState() },
                 Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + OndaraTheme.spacing.sm),
             )
+            if (state.perfOverlay) PerformanceOverlay(governor)
             notice?.let { text ->
                 GlassSurface(
                     Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(OndaraTheme.spacing.md),
@@ -518,5 +646,9 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.About -> AboutRoute
     Nav.PlayerSettings -> PlayerSettingsRoute
     Nav.AudioEffects -> AudioEffectsRoute
+    Nav.Servers -> ServersRoute
+    Nav.UsbOutput -> UsbOutputRoute
+    Nav.AudioEngine -> AudioEngineRoute
+    Nav.SignalPath -> SignalPathRoute
     else -> null
 }

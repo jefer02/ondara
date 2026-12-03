@@ -6,6 +6,7 @@ plugins {
 }
 
 dependencies {
+    api(project(":core:model"))
     api(libs.compose.ui)
     api(libs.compose.foundation)
     api(libs.compose.animation)

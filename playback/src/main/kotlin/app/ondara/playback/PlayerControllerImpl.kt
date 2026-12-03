@@ -15,6 +15,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import kotlinx.coroutines.flow.combine
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
@@ -27,6 +31,7 @@ import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.QueueShuffler
+import app.ondara.core.model.BitPerfectState
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.PlaybackContext
@@ -34,6 +39,7 @@ import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
 import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
+import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.StreamInfo
 import app.ondara.core.model.UserSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -66,11 +72,13 @@ import kotlinx.coroutines.withContext
 class PlayerControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val factory: PlayerFactory,
+    private val localTracks: app.ondara.core.database.LocalTrackDao,
     private val settings: SettingsCache,
     private val library: LibraryRepository,
     private val buildFlow: BuildFlowQueueUseCase,
     meter: AmplitudeMeter,
     private val effects: AudioEffectsControllerImpl,
+    private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
 ) : PlayerController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
@@ -104,6 +112,43 @@ class PlayerControllerImpl @Inject constructor(
             scope.launch { crossfadeLoop() }
             scope.launch { effects.chainEnabled.drop(1).collect { rebuildAudioChain() } }
             scope.launch { effects.state.map { it.spatial.systemSpatializer }.distinctUntilChanged().collect { applyAudioAttributes(p) } }
+            observeBitPerfect(p)
+        }
+    }
+
+    /** Ruta bit a bit (v6): formato real de cada AudioTrack, reconfiguración al cambiar de mezclador y cadena limpia. */
+    private fun observeBitPerfect(p: ExoPlayer) {
+        p.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+                routes.onTrackFormat(audioTrackConfig.encoding, audioTrackConfig.sampleRate, audioTrackConfig.channelConfig)
+            }
+        })
+        routes.onMixerChanged = { rebuildAudioChain() }
+        scope.launch {
+            // Entrar o salir de la ruta limpia exige recrear la cadena (otro sink, sin EQ ni saltar silencios).
+            // La configuración del motor por DAC decide si se usa el controlador propio o el mezclador de Android.
+            combine(settings.state, routes.usbDac, routes.directTargets, routes.engineConfigs) { prefs, _, _, _ ->
+                Triple(routes.cleanAudioRequested, routes.directRequested, prefs.usbDirect)
+            }.distinctUntilChanged().drop(1).collect { (_, requested, enabled) ->
+                applySettings(settings.value)
+                applyAudioAttributes(p)
+                // El sink conserva los buffers del decodificador al pasar a Android tras una desconexión.
+                if (requested || !enabled || !routes.usbDirect.value.claimed) rebuildAudioChain()
+            }
+        }
+        scope.launch {
+            val directFormat = routes.usbDirect.map { it.sampleRateHz to it.bitPerfect }.distinctUntilChanged()
+            combine(routes.bitPerfect, routes.route, routes.outputSampleRateHz, directFormat) { _, _, _, _ -> }.collect { updateStreamInfo() }
+        }
+        scope.launch {
+            routes.usbDirect.map { it.claimed }.distinctUntilChanged().collect { p.setHandleAudioBecomingNoisy(!it) }
+        }
+        scope.launch {
+            // Con el DAC reclamado Android no avisa de «audio becoming noisy»: al desconectarlo se pausa aquí, para
+            // que la música no siga de golpe por el altavoz.
+            routes.usbDirect.map { it.failure == app.ondara.playback.audio.UsbDirectAudioSink.DISCONNECTED }
+                .distinctUntilChanged()
+                .collect { disconnected -> if (disconnected) p.pause() }
         }
     }
 
@@ -155,6 +200,7 @@ class PlayerControllerImpl @Inject constructor(
             val ended = player.playbackState == Player.STATE_ENDED
             val item = if (ended && player.mediaItemCount > 0) player.getMediaItemAt(0) else player.currentMediaItem
             item?.let { if (ended) touch(it.mediaId, "play") else PerfLog.begin(it.mediaId, "play") }
+            ensureService()
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             if (ended) player.seekTo(0, 0)
             player.play()
@@ -442,24 +488,64 @@ class PlayerControllerImpl @Inject constructor(
         applyVolume()
     }
 
+    private var qualityJob: Job? = null
+
     private fun updateStreamInfo() {
+        qualityJob?.cancel()
         val item = player.currentMediaItem ?: return
         val format = player.currentAudioFormat()
         val stream = factory.streamSelection(item.mediaId)?.stream
-        val info = format?.toStreamInfo(stream)
+        val local = item.mediaId.startsWith(Song.LOCAL_PREFIX)
+        val info = format?.toStreamInfo(stream, local)?.withProvider(factory.providerSelection(item.mediaId)?.candidate?.quality)
+            ?.let(::withOutputRoute)
         _streamInfo.value = info
+        if (local && info != null) qualityJob = scope.launch {
+            val row = localTracks.get(item.mediaId) ?: return@launch
+            if (player.currentMediaItem?.mediaId == item.mediaId) {
+                _streamInfo.value = withOutputRoute(
+                    info.copy(
+                        bitDepth = row.bits ?: info.bitDepth,
+                        channels = row.channels ?: info.channels,
+                        sampleRateHz = row.frequency ?: info.sampleRateHz,
+                        bitrate = row.bitrate ?: info.bitrate,
+                        dsdConverted = row.codec == "DSD" && info.codec == "PCM",
+                    ),
+                )
+            }
+        }
         if (player.isPlaying && !loggedStream && info != null) {
             loggedStream = true
             Log.d("OndaraAudio", "itag=${info.itag ?: "?"} códec=${info.codec} bitrate=${info.bitrate.takeIf { it > 0 } ?: "?"} bps")
         }
     }
 
+    private fun withOutputRoute(info: StreamInfo): StreamInfo {
+        val direct = routes.usbDirect.value
+        val rate = direct.sampleRateHz
+        return if (rate != null) {
+            val exact = direct.bitPerfect && !info.dsdConverted
+            info.copy(
+                output = routes.usbDac.value,
+                outputSampleRateHz = rate,
+                bitPerfect = if (exact) BitPerfectState.USB_DIRECT_BIT_PERFECT else BitPerfectState.DIRECT,
+            )
+        } else {
+            info.copy(output = routes.route.value, outputSampleRateHz = routes.outputSampleRateHz.value, bitPerfect = routes.bitPerfect.value)
+        }
+    }
+
     private fun applyVolume() {
-        player.volume = normalizationGain * fadeGain
+        // Bit a bit: volumen digital 1,0 (sin normalización); el volumen lo lleva el DAC o el sistema.
+        player.volume = if (routes.cleanAudioRequested) 1f else normalizationGain * fadeGain
     }
 
     private fun applySettings(s: UserSettings) {
-        player.skipSilenceEnabled = s.skipSilence
+        val clean = routes.cleanAudioRequested
+        val skip = s.skipSilence && !clean
+        val changed = player.skipSilenceEnabled != skip
+        player.skipSilenceEnabled = skip
+        if (clean && player.playbackParameters.speed != 1f) player.playbackParameters = PlaybackParameters.DEFAULT
+        if (changed) rebuildAudioChain()
         prefetchNext()
         player.currentMediaItem?.mediaId?.let(::updateNormalization)
         applyOffload(s)
@@ -482,7 +568,8 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
     private fun applyOffload(s: UserSettings) {
-        val mode = if (!effects.chainEnabled.value && s.crossfadeSeconds == 0) {
+        // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
+        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -495,7 +582,8 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Pide al sistema que espacialice (Android 12L+) salvo que el usuario lo desactive. */
     private fun applyAudioAttributes(p: ExoPlayer) {
-        val behavior = if (effects.state.value.spatial.systemSpatializer) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
+        val spatial = effects.state.value.spatial.systemSpatializer && !routes.cleanAudioRequested
+        val behavior = if (spatial) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER
         if (p.audioAttributes.spatializationBehavior == behavior) return
         p.setAudioAttributes(p.audioAttributes.buildUpon().setSpatializationBehavior(behavior).build(), true)
     }
@@ -505,10 +593,13 @@ class PlayerControllerImpl @Inject constructor(
      * pasa al reproductor secundario (fade-out `cos`) y el principal salta a la siguiente (fade-in `sin`):
      * curva de igual potencia. Sin crossfade, ExoPlayer ya encadena las pistas sin huecos (gapless).
      */
+    /** Bit a bit: un solo AudioTrack; el crossfade mezclaría dos pistas. */
+    private fun crossfadeSeconds() = if (routes.cleanAudioRequested) 0 else settings.value.crossfadeSeconds
+
     private suspend fun crossfadeLoop() {
         while (scope.isActive) {
             delay(200)
-            val seconds = settings.value.crossfadeSeconds
+            val seconds = crossfadeSeconds()
             if (seconds <= 0 || !player.isPlaying || player.repeatMode == Player.REPEAT_MODE_ONE || !player.hasNextMediaItem()) continue
             val duration = player.duration
             val item = player.currentMediaItem ?: continue
@@ -526,7 +617,7 @@ class PlayerControllerImpl @Inject constructor(
             player.seekToNextMediaItem()
             val total = remaining.coerceAtLeast(500)
             val start = System.currentTimeMillis()
-            while (true) {
+            while (!routes.cleanAudioRequested) {
                 val t = (System.currentTimeMillis() - start).toFloat() / total
                 if (t >= 1f) break
                 fadeGain = Gain.fadeIn(t)
@@ -539,6 +630,11 @@ class PlayerControllerImpl @Inject constructor(
             outgoing.stop()
             outgoing.clearMediaItems()
         }
+    }
+
+    internal fun onPlaybackServiceDestroyed() {
+        serviceRequested = false
+        if (routes.usbDirect.value.claimed) player.stop()
     }
 
     private fun ensureService() {
@@ -563,17 +659,11 @@ private fun ExoPlayer.currentAudioFormat(): Format? {
     return audioFormat?.takeIf { it == selected } ?: selected
 }
 
-private val CODEC_NAMES = mapOf(
-    MimeTypes.AUDIO_OPUS to "Opus", MimeTypes.AUDIO_AAC to "AAC", MimeTypes.AUDIO_MPEG to "MP3",
-    MimeTypes.AUDIO_FLAC to "FLAC", MimeTypes.AUDIO_ALAC to "ALAC", MimeTypes.AUDIO_RAW to "PCM",
-    MimeTypes.AUDIO_VORBIS to "Vorbis",
-)
-
 @OptIn(UnstableApi::class)
-private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
+private fun Format.toStreamInfo(stream: ResolvedStream?, local: Boolean): StreamInfo? {
     val mime = sampleMimeType ?: codecs?.let(MimeTypes::getAudioMediaMimeType) ?: return null
-    val codec = CODEC_NAMES[mime] ?: codecs ?: mime.substringAfter('/')
-    val lossless = mime == MimeTypes.AUDIO_FLAC || mime == MimeTypes.AUDIO_ALAC || mime == MimeTypes.AUDIO_RAW
+    val codec = app.ondara.core.model.audioCodec(mime)
+    val lossless = app.ondara.core.model.isLosslessCodec(codec)
     val bitrate = averageBitrate.takeIf { it > 0 } ?: stream?.bitrate?.takeIf { it > 0 } ?: this.bitrate.coerceAtLeast(0)
     return StreamInfo(
         codec = codec,
@@ -581,7 +671,27 @@ private fun Format.toStreamInfo(stream: ResolvedStream?): StreamInfo? {
         sampleRateHz = sampleRate.takeIf { it > 0 },
         itag = stream?.itag,
         lossless = lossless,
+        channels = channelCount.takeIf { it > 0 },
+        sourceName = if (local) "En este dispositivo" else null,
+        providerId = if (local) "local" else null,
         bitDepth = if (lossless && Util.isEncodingLinearPcm(pcmEncoding)) Util.getPcmFrameSize(pcmEncoding, 1) * 8 else null,
+    )
+}
+
+/**
+ * Completa la calidad leída del `Format` real con lo que declara el servidor: nombre de la fuente y, si el códec
+ * **real** coincide con el declarado, la profundidad (el `Format` de un FLAC comprimido no siempre la trae). El códec
+ * nunca se toma del servidor, así que un MP3 servido como "lossless" no consigue insignia. O(1).
+ */
+internal fun StreamInfo.withProvider(declared: AudioQualityInfo?): StreamInfo {
+    if (declared == null) return this
+    val sameCodec = declared.codec.equals(codec, ignoreCase = true)
+    return copy(
+        sourceName = declared.sourceName ?: sourceName,
+        providerId = declared.providerId ?: providerId,
+        bitDepth = bitDepth ?: declared.bitDepth.takeIf { sameCodec && lossless },
+        channels = channels ?: declared.channels,
+        sampleRateHz = sampleRateHz ?: declared.sampleRateHz.takeIf { sameCodec },
     )
 }
 

@@ -1,5 +1,6 @@
 package app.ondara.core.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -44,11 +45,9 @@ data class UserSettings(
     /** Portadas tramadas a dos tonos en los temas que lo soportan (Tinta). */
     val ditherArtwork: Boolean = true,
     val lastSpotifySyncMs: Long = 0,
-    /**
-     * Layout del reproductor elegido por el usuario (nombre de `PlayerLayout`), o [PLAYER_LAYOUT_THEME]
-     * para usar el del tema. En una instalación nueva es "Cine".
-     */
-    val playerLayout: String = "CINEMATIC",
+    /** Campo global antiguo, reservado para migrar ajustes y backups existentes. */
+    @SerialName("playerLayout")
+    val legacyPlayerLayout: String = PLAYER_LAYOUT_THEME,
     /** Vídeo de fondo en el layout Cine. */
     val videoBackground: Boolean = true,
     val videoWifiOnly: Boolean = true,
@@ -65,11 +64,17 @@ data class UserSettings(
     val videoQuality: Int = 0,
     /** Apariencia: "THEME" (lo que diga el tema), "SYSTEM", "LIGHT" o "DARK". Solo cambia los temas con paleta clara. */
     val appearance: String = APPEARANCE_THEME,
-    /**
-     * Rendimiento: "AUTO" (modo ligero solo en equipos de gama baja), "LITE" (siempre ligero) o "FULL" (todos los
-     * efectos). El modo ligero quita desenfoques, vidrio, vídeo de fondo y animaciones continuas.
-     */
+    /** Modo visual: AUTO adapta el nivel al hardware y los tirones, LITE lo limita y FULL desactiva el ajuste. */
     val performanceMode: String = PERFORMANCE_AUTO,
+    val perfLastTier: String = "",
+    val perfLastJankPercent: Float = -1f,
+    val liteNoticeShown: Boolean = false,
+    val perfOverlay: Boolean = false,
+    /** v6: ruta bit a bit con DAC USB (Android 14+, `setPreferredMixerAttributes`). Apaga EQ, normalización, etc. */
+    val usbBitPerfect: Boolean = false,
+    /** Layout elegido por id de tema. Sin entrada se usa el layout definido por el tema. */
+    val playerLayoutByTheme: Map<String, String> = emptyMap(),
+    val usbDirect: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

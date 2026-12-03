@@ -118,16 +118,7 @@ fun ThemeEditorScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, 
             OndaraValueSlider(blur, { blur = it }, 0f..48f, Modifier.padding(horizontal = spacing.screen), steps = 24, description = "Intensidad del desenfoque")
         }
         item(key = "layout") {
-            Chooser("Layout del reproductor", PlayerLayout.entries, layout, { layout = it }) {
-                when (it) {
-                    PlayerLayout.ARTWORK_HERO -> "Portada"
-                    PlayerLayout.IMMERSIVE -> "Inmersivo"
-                    PlayerLayout.MINIMAL -> "Mínimo"
-                    PlayerLayout.VINYL -> "Vinilo"
-                    PlayerLayout.BENTO -> "Bento"
-                    PlayerLayout.CINEMATIC -> "Cine"
-                }
-            }
+            Chooser("Layout del reproductor", PlayerLayout.entries, layout, { layout = it }) { it.displayName }
         }
         item(key = "nav") {
             Chooser("Navegación", NavStyle.entries, nav, { nav = it }) {

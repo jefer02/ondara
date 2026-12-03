@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import app.ondara.core.model.MoodCategory
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -45,6 +46,8 @@ import javax.inject.Singleton
 class CatalogRepositoryImpl @Inject constructor(
     private val innerTube: InnerTubeClient,
     private val cache: CacheDao,
+    private val local: LocalMusicProvider,
+    private val providers: app.ondara.core.domain.provider.ProviderRegistry,
 ) : CatalogRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -63,13 +66,64 @@ class CatalogRepositoryImpl @Inject constructor(
             innerTube.moodShelves(browseId, params)
         }
 
-    override fun album(browseId: String): Flow<Resource<AlbumPage>> =
-        cached("album:$browseId", AlbumPage.serializer(), PAGE_TTL_MS, false) { innerTube.album(browseId) }
+    override fun album(browseId: String): Flow<Resource<AlbumPage>> {
+        val server = serverFor(browseId)
+        return if (server != null) providerPage(server.displayName) {
+            val (album, songs) = server.album(browseId)
+            AlbumPage(album, songs)
+        } else albumOf(browseId)
+    }
 
-    override fun artist(browseId: String): Flow<Resource<ArtistPage>> =
-        cached("artist:$browseId", ArtistPage.serializer(), PAGE_TTL_MS, false) { innerTube.artist(browseId) }
+    private fun albumOf(browseId: String): Flow<Resource<AlbumPage>> =
+        if (browseId.startsWith("local:album:")) devicePage {
+            val (album, songs) = local.album(browseId)
+            AlbumPage(album, songs)
+        } else cached("album:$browseId", AlbumPage.serializer(), PAGE_TTL_MS, false) { innerTube.album(browseId) }
 
-    override fun playlist(playlistId: String): Flow<Resource<PlaylistPage>> =
+    override fun artist(browseId: String): Flow<Resource<ArtistPage>> {
+        val server = serverFor(browseId)
+        return if (server != null) providerPage(server.displayName) {
+            val albums = server.artistAlbums(browseId)
+            val name = albums.firstNotNullOfOrNull { album -> album.artists.firstOrNull { it.id == browseId }?.name }
+            ArtistPage(
+                app.ondara.core.model.Artist(browseId, name ?: server.displayName),
+                shelves = listOf(HomeShelf("Álbumes", items = albums.map(MusicItem::AlbumItem))),
+            )
+        } else artistOf(browseId)
+    }
+
+    private fun artistOf(browseId: String): Flow<Resource<ArtistPage>> =
+        if (browseId.startsWith("local:artist:")) devicePage {
+            val albums = local.artistAlbums(browseId)
+            val artist = app.ondara.core.model.Artist(browseId, browseId.removePrefix("local:artist:"))
+            ArtistPage(artist, shelves = listOf(HomeShelf("Álbumes", items = albums.map(MusicItem::AlbumItem))))
+        } else cached("artist:$browseId", ArtistPage.serializer(), PAGE_TTL_MS, false) { innerTube.artist(browseId) }
+
+    /** Servidor o extensión dueño de un id prefijado (`srv.<servidor>:<id>`), o `null`. O(p). */
+    private fun serverFor(id: String) =
+        if (id.startsWith("srv.")) providers.forSongId(id) else null
+
+    /** Páginas de servidores: siempre en vivo (las credenciales y los permisos pueden cambiar), sin caché. */
+    private fun <T> providerPage(source: String, load: suspend () -> T): Flow<Resource<T>> = flow<Resource<T>> {
+        emit(Resource.Loading)
+        emit(Resource.Success(load(), fromCache = false))
+    }.catch { e -> emit(Resource.Error(e.message ?: "No se pudo abrir el elemento de $source")) }.flowOn(Dispatchers.IO)
+
+    private fun <T> devicePage(load: suspend () -> T): Flow<Resource<T>> = flow<Resource<T>> {
+        emit(Resource.Loading)
+        emit(Resource.Success(load(), fromCache = true))
+    }.catch { emit(Resource.Error("No se pudo abrir el elemento local")) }.flowOn(Dispatchers.IO)
+
+    override fun playlist(playlistId: String): Flow<Resource<PlaylistPage>> {
+        val server = serverFor(playlistId) ?: return youTubePlaylist(playlistId)
+        return providerPage(server.displayName) {
+            val info = server.playlists().firstOrNull { it.id == playlistId }
+                ?: app.ondara.core.model.Playlist(playlistId, server.displayName)
+            PlaylistPage(info.copy(author = info.author ?: server.displayName), server.playlistSongs(playlistId))
+        }
+    }
+
+    private fun youTubePlaylist(playlistId: String): Flow<Resource<PlaylistPage>> =
         cached("playlist:$playlistId", PlaylistPage.serializer(), HOME_TTL_MS, false) { innerTube.playlist(playlistId) }
 
     override fun search(

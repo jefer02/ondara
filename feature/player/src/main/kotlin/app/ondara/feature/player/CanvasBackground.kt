@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.twoToneDither
+import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.CanvasState
+import app.ondara.core.model.PerformanceTier
 import app.ondara.core.model.CanvasSurfaces
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.SoftBlurArtwork
@@ -44,19 +46,40 @@ internal const val BACKDROP_SHARP_FRACTION = 0.62f
 @Composable
 internal fun CanvasBackground(
     state: CanvasState, surfaces: CanvasSurfaces, artworkUrl: String?,
-    onSurface: (slot: Int, surface: Any?) -> Unit, modifier: Modifier = Modifier, dither: Boolean = false,
+    onSurface: (slot: Int, surface: Any?) -> Unit, enabled: Boolean, modifier: Modifier = Modifier, dither: Boolean = false,
 ) {
     val motion = OndaraTheme.motion
     val colors = OndaraTheme.colors
     val duration = motion.slowMs.coerceIn(300, 400)
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
-        if (!motion.reduced && !OndaraTheme.lite) repeat(2) { slot ->
-            val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
-            val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
-            CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
+        when {
+            !enabled -> Unit
+            OndaraTheme.tier != PerformanceTier.FULL -> {
+                // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
+                val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame
+                val cover = animateFloatAsState(if (visible) 0f else 1f, motion.fade(duration), label = "canvas portada")
+                CanvasTexture(0, surfaces, onSurface, Modifier.fillMaxSize())
+                Artwork(
+                    artworkUrl, Modifier.fillMaxSize().graphicsLayer { alpha = cover.value },
+                    shape = RectangleShape, playing = true, sizePx = 1080,
+                )
+            }
+            else -> repeat(2) { slot ->
+                val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
+                val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
+                CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
+            }
         }
     }
 }
+
+/**
+ * ¿Se reproduce el clip de fondo? En todos los niveles (en LIGHT/MINIMAL con el plan ligero de [videoPlan]: una
+ * ranura, ≤ 480–720p, 30 fps): el usuario pidió no quitar los clips en el modo ligero. Solo lo apaga la opción
+ * del sistema "quitar animaciones", no la reducción de movimiento que MINIMAL fuerza en el tema.
+ */
+@Composable
+internal fun canvasAllowed(): Boolean = !rememberReduceMotion()
 
 /**
  * Composición común del fondo: capa desenfocada a pantalla completa + bloque nítido superior con máscara en

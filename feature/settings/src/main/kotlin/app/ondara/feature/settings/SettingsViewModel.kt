@@ -1,6 +1,9 @@
 package app.ondara.feature.settings
 
 import androidx.lifecycle.viewModelScope
+import app.ondara.core.model.PerformanceStatus
+import app.ondara.core.domain.PerformanceGovernor
+import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.ImportRepository
@@ -13,13 +16,17 @@ import app.ondara.core.ui.Nav
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
+    val performance: PerformanceStatus = PerformanceStatus(),
     val accounts: AccountsState = AccountsState(),
     /** Texto de progreso de una operación larga (importación, backup) o null. */
     val busy: String? = null,
+    val audioEngineSummary: String = "Sin reproducción",
 )
 
 sealed interface SettingsEvent {
@@ -41,9 +48,19 @@ class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
     private val imports: ImportRepository,
     private val backup: BackupRepository,
+    governor: PerformanceGovernor,
     private val accounts: AccountRepository,
+    routes: AudioRouteMonitor,
 ) : MviViewModel<SettingsUiState, SettingsEvent, SettingsEffect>(SettingsUiState()) {
     init {
+        viewModelScope.launch {
+            combine(routes.route, routes.signalPath, routes.routeDecision, routes.usbDirect) { route, path, decision, usb ->
+                val name = route?.kind?.outputKind()?.title() ?: route?.name
+                val signal = signalPathUi(path, decision, usb.onRoute(route))
+                listOfNotNull(name, signal.headline).joinToString(" · ")
+            }.distinctUntilChanged().collect { summary -> setState { copy(audioEngineSummary = summary) } }
+        }
+        viewModelScope.launch { governor.status.collect { setState { copy(performance = it) } } }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(accounts = it) } } }
         viewModelScope.launch { repository.settings.collect { setState { copy(settings = it) } } }
     }
@@ -88,6 +105,10 @@ class SettingsViewModel @Inject constructor(
 
     companion object {
         val QUALITIES = listOf(
+            QualityOption(
+                AudioQuality.LOSSLESS, "Lossless",
+                "FLAC / ALAC original (sin pérdida) en servidores y extensiones; en YouTube Music, la máxima disponible (con pérdida)",
+            ),
             QualityOption(AudioQuality.HIGH, "Máxima", "Opus ~160 kbps (72 MB/h) o AAC 256 kbps (115 MB/h), según disponibilidad"),
             QualityOption(AudioQuality.ALTA, "Alta", "AAC ~128 kbps (58 MB/h) u Opus hasta ~140 kbps (63 MB/h)"),
             QualityOption(AudioQuality.NORMAL, "Normal", "Opus ~70 kbps (32 MB/h)"),

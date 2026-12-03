@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -143,7 +144,7 @@ fun Modifier.pressable(
         )
 }
 
-/** Superficie opaca del tema, con borde fino opcional (nunca sombras grises). */
+/** Superficie opaca del tema. [elevation] aplica el color y el relieve de la apariencia de Ondara. */
 @Composable
 fun Surface(
     modifier: Modifier = Modifier,
@@ -152,17 +153,24 @@ fun Surface(
     contentColor: Color = OndaraTheme.colors.onBackground,
     hairline: Boolean = OndaraTheme.materials.hairline,
     contentAlignment: Alignment = Alignment.TopStart,
+    elevation: BrandElevation? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val outline = OndaraTheme.colors.outline
+    val brandLevel = elevation.takeIf { OndaraTheme.brandBackground }
+    val brand = brandLevel != null
+    val surface = brandLevel?.surfaceColor ?: color
+    val ink = if (brand) OndaraTheme.targetColors.onBackground else contentColor
+    val layers = if (brandLevel != null) Modifier.brandElevation(shape, brandLevel) else Modifier
     Box(
         modifier
+            .then(layers)
             .clip(shape)
-            .background(color)
-            .then(if (hairline) Modifier.border(1.dp, outline.copy(alpha = 0.6f), shape) else Modifier),
+            .background(surface)
+            .then(if (hairline && !brand) Modifier.border(1.dp, outline.copy(alpha = 0.6f), shape) else Modifier),
         contentAlignment = contentAlignment,
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
+        CompositionLocalProvider(LocalContentColor provides ink) { content() }
     }
 }
 
@@ -171,7 +179,7 @@ val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /**
  * Material translúcido: desenfoca lo que hay detrás (API 31+) y lo tiñe con el color de superficie.
- * El radio, la opacidad y el ruido salen de `OndaraMaterials`; con `blur = 0` (tema Mono) es opaco.
+ * El radio, la opacidad y el ruido salen de `OndaraMaterials`. [opaque] aplica el tinte sólido.
  */
 @Composable
 fun GlassSurface(
@@ -180,12 +188,22 @@ fun GlassSurface(
     tint: Color = OndaraTheme.colors.surface,
     contentColor: Color = OndaraTheme.colors.onBackground,
     contentAlignment: Alignment = Alignment.TopStart,
+    opaque: Boolean = false,
+    elevation: BrandElevation = BrandElevation.FLOATING,
+    hairline: Boolean = OndaraTheme.materials.hairline,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (opaque && OndaraTheme.brandBackground) {
+        Surface(modifier, shape, contentAlignment = contentAlignment, elevation = elevation, content = content)
+        return
+    }
     val materials = OndaraTheme.materials
     val colors = OndaraTheme.colors
     val haze = LocalHazeState.current
-    val glass = if (haze != null && materials.blur > 0.dp) {
+    val cupertino = OndaraTheme.cupertinoChrome
+    val glass = if (opaque) {
+        Modifier.background(tint)
+    } else if (haze != null && materials.blur > 0.dp) {
         Modifier.hazeEffect(
             state = haze,
             style = HazeStyle(
@@ -197,13 +215,19 @@ fun GlassSurface(
             ),
         )
     } else {
-        Modifier.background(tint.copy(alpha = if (materials.blur > 0.dp) 0.94f else 1f))
+        val opacity = when {
+            materials.blur <= 0.dp -> 1f
+            cupertino -> materials.surfaceOpacity
+            else -> 0.94f
+        }
+        Modifier.background(tint.copy(alpha = opacity))
     }
+    val borderWidth = if (cupertino) with(LocalDensity.current) { 1f.toDp() } else 1.dp
     Box(
         modifier
             .clip(shape)
             .then(glass)
-            .then(if (materials.hairline) Modifier.border(1.dp, colors.outline.copy(alpha = 0.5f), shape) else Modifier),
+            .then(if (hairline) Modifier.border(borderWidth, colors.outline.copy(alpha = 0.5f), shape) else Modifier),
         contentAlignment = contentAlignment,
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) { content() }

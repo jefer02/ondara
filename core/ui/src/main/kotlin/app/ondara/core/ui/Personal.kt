@@ -49,8 +49,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.ondara.core.designsystem.component.BrandElevation
+import app.ondara.core.designsystem.component.FittedTitle
 import app.ondara.core.designsystem.component.ImmersiveHeroScaffold
 import app.ondara.core.designsystem.component.Label
+import app.ondara.core.designsystem.component.Surface
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.Icon
@@ -86,8 +89,13 @@ fun initialsOf(name: String): String =
 
 /** Avatar circular: foto elegida por el usuario o iniciales sobre el acento del tema. */
 @Composable
-fun Avatar(profile: ProfileBadge, modifier: Modifier = Modifier, size: Dp = 36.dp) {
-    val colors = OndaraTheme.colors
+fun Avatar(
+    profile: ProfileBadge,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    background: Color = OndaraTheme.colors.blockMuted,
+    inkColor: Color = OndaraTheme.colors.onBlockMuted,
+) {
     val context = LocalContext.current.applicationContext
     val target = OndaraTheme.targetColors
     val ink = target.onBlock.toArgb()
@@ -107,7 +115,7 @@ fun Avatar(profile: ProfileBadge, modifier: Modifier = Modifier, size: Dp = 36.d
         }
         bitmap
     }
-    Box(modifier.size(size).clip(CircleShape).background(colors.blockMuted), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
         if (image != null) {
             val painter = remember(image, profile.effect) {
                 BitmapPainter(image.asImageBitmap(), filterQuality = if (profile.effect) FilterQuality.None else FilterQuality.Medium)
@@ -116,9 +124,9 @@ fun Avatar(profile: ProfileBadge, modifier: Modifier = Modifier, size: Dp = 36.d
         } else {
             val initials = initialsOf(profile.name)
             if (initials.isEmpty()) {
-                Icon(OndaraIcons.Person, null, tint = colors.onBlockMuted, size = size * 0.5f)
+                Icon(OndaraIcons.Person, null, tint = inkColor, size = size * 0.5f)
             } else {
-                Text(initials, style = if (size > 60.dp) OndaraTheme.type.display else OndaraTheme.type.label, color = colors.onBlockMuted, maxLines = 1)
+                Text(initials, style = if (size > 60.dp) OndaraTheme.type.display else OndaraTheme.type.label, color = inkColor, maxLines = 1)
             }
         }
     }
@@ -132,18 +140,21 @@ fun Avatar(profile: ProfileBadge, modifier: Modifier = Modifier, size: Dp = 36.d
 fun AvatarButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val badge = LocalProfileBadge.current
     val colors = OndaraTheme.colors
-    Box(
-        modifier
-            .pressable(haptic = true, onClick = onClick)
-            .semantics { contentDescription = if (badge.hasAccounts) "Cuenta" else "Cuenta, sin cuentas conectadas" }
-            .size(OndaraTheme.spacing.touch),
+    val brand = OndaraTheme.brandBackground
+    val surface = if (brand) BrandElevation.FLOATING.surfaceColor else colors.background
+    val button = modifier.pressable(haptic = true, onClick = onClick)
+        .semantics { contentDescription = if (badge.hasAccounts) "Cuenta" else "Cuenta, sin cuentas conectadas" }
+        .size(OndaraTheme.spacing.touch)
+    Surface(
+        button, shape = if (brand) CircleShape else RectangleShape,
+        color = Color.Transparent, hairline = false, elevation = BrandElevation.FLOATING,
         contentAlignment = Alignment.Center,
     ) {
-        Avatar(badge)
+        if (brand) Avatar(badge, background = surface, inkColor = OndaraTheme.targetColors.onBackground) else Avatar(badge)
         if (!badge.hasAccounts) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp).size(11.dp)
-                    .clip(CircleShape).background(colors.accent).border(2.dp, colors.background, CircleShape),
+                    .clip(CircleShape).background(colors.accent).border(2.dp, surface, CircleShape),
             )
         }
     }
@@ -154,8 +165,9 @@ fun AvatarButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 fun SourceBadge(source: PlaylistSource, modifier: Modifier = Modifier, size: Dp = 22.dp) {
     if (source == PlaylistSource.ONDARA) return
     val colors = OndaraTheme.colors
+    val background = if (OndaraTheme.brandBackground) BrandElevation.FLOATING.surfaceColor else colors.background.copy(alpha = 0.82f)
     Box(
-        modifier.size(size).clip(CircleShape).background(colors.background.copy(alpha = 0.82f))
+        modifier.size(size).clip(CircleShape).background(background)
             .semantics { contentDescription = if (source == PlaylistSource.YOUTUBE) "De YouTube Music" else "De Spotify" },
         contentAlignment = Alignment.Center,
     ) {
@@ -171,12 +183,19 @@ fun PlaylistCover(
     shape: Shape = OndaraTheme.shapes.artwork,
     sizePx: Int = 360,
     showTitle: Boolean = true,
+    mixSurface: Color? = null,
+    editorial: Boolean = false,
 ) {
+    val coverImage = if (OndaraTheme.cupertinoChrome && !showTitle) {
+        playlist.thumbnailUrl ?: playlist.artworkUrls.firstOrNull()
+    } else null
     Box(modifier) {
-        if (MixIds.isVirtual(playlist.id)) {
+        if (coverImage != null) {
+            Artwork(coverImage, Modifier.fillMaxSize(), shape = shape, sizePx = sizePx)
+        } else if (MixIds.isVirtual(playlist.id)) {
             MixCover(
                 playlist.id, playlist.title, Modifier.fillMaxSize(), shape,
-                playlist.artworkUrls.ifEmpty { listOfNotNull(playlist.thumbnailUrl) }, showTitle,
+                playlist.artworkUrls.ifEmpty { listOfNotNull(playlist.thumbnailUrl) }, showTitle, surface = mixSurface, editorial = editorial,
             )
         } else {
             Artwork(playlist.thumbnailUrl, Modifier.fillMaxSize(), shape = shape, sizePx = sizePx)
@@ -185,43 +204,97 @@ fun PlaylistCover(
     }
 }
 
-/**
- * Tarjeta grande vertical de "Top Picks" (≈ 70 % del ancho): portada arriba y una base con el color
- * dominante de la portada, con la etiqueta ("Porque escuchaste X") y el título.
- */
+private val TopPickFadeHeight = 56.dp
+private val BrandTopPickFadeHeight = 32.dp
+private val MonoTopPickRuleHeight = 1.dp
+
+/** Tarjeta vertical de Top Picks con portada, etiqueta y título. */
 @Composable
 fun TopPickCard(pick: TopPick, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = OndaraTheme.colors
+    val brandBackground = OndaraTheme.brandBackground
     val item = pick.item
     val playlist = (item as? MusicItem.PlaylistItem)?.playlist
     val image = playlist?.artworkUrls?.firstOrNull() ?: item.imageUrl()
-    val palette = rememberArtworkPalette(image)
+    if (OndaraTheme.cupertinoChrome) {
+        Column(modifier.pressable(onClick = onClick).semantics(mergeDescendants = true) { }) {
+            val cover = Modifier.fillMaxWidth().aspectRatio(1f)
+            if (playlist != null) PlaylistCover(playlist, cover, sizePx = 720, showTitle = false)
+            else Artwork(image, cover, sizePx = 720)
+            val type = OndaraTheme.type
+            Text(
+                item.titleText(), Modifier.padding(top = OndaraTheme.spacing.xs),
+                style = type.bodyStrong.copy(fontWeight = type.body.fontWeight), maxLines = 2,
+            )
+            val label = app.ondara.core.model.distinctPickLabel(pick.label, item.titleText())
+            if (label.isNotEmpty()) Text(label, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+        }
+        return
+    }
+    val spec = OndaraTheme.spec
+    val matte = spec.matteArtworkCards
+    val paper = spec.id == "tinta" || spec.id == "vinilo"
+    val palette = if (brandBackground || matte) null else rememberArtworkPalette(image)
     val base = when {
-        OndaraTheme.spec.ditherArtwork -> colors.surface
+        brandBackground -> BrandElevation.FLOATING.surfaceColor
+        matte || spec.ditherArtwork -> colors.surface
         palette != null -> lerp(palette.muted, colors.background, 0.65f)
         else -> colors.surfaceHigh
     }
-    val onBase = remember(base) { Color(ColorMath.onColor(base.toArgb())) }
-    Column(
-        modifier
-            .clip(OndaraTheme.shapes.large)
-            .background(base)
-            .pressable(onClick = onClick)
-            .semantics(mergeDescendants = true) { },
+    val panel = if (paper) colors.blockLight else base
+    val onPanel = when {
+        brandBackground -> OndaraTheme.targetColors.onBackground
+        paper -> colors.onBlock
+        matte -> colors.onBackground
+        else -> remember(base) { Color(ColorMath.onColor(base.toArgb())) }
+    }
+    val labelInk = when {
+        brandBackground -> OndaraTheme.targetColors.onMuted
+        spec.id == "neon" || spec.id == "dinamico" -> colors.accent
+        matte && !paper -> colors.onMuted
+        else -> onPanel
+    }
+    Surface(
+        modifier.pressable(onClick = onClick).semantics(mergeDescendants = true) { },
+        shape = OndaraTheme.shapes.large, color = panel, hairline = matte && OndaraTheme.materials.hairline, elevation = BrandElevation.FLOATING,
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            if (playlist != null) {
-                PlaylistCover(playlist, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720, showTitle = false)
-            } else {
-                Artwork(image, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720)
+        Column {
+            TopPickArtwork(playlist, image, base, brandBackground, matte)
+            if (spec.id == "mono") {
+                Spacer(Modifier.fillMaxWidth().height(MonoTopPickRuleHeight).background(colors.accent))
             }
-            // Funde la portada con la base de color.
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp).background(Brush.verticalGradient(listOf(Color.Transparent, base))))
+            val spacing = OndaraTheme.spacing
+            Column(Modifier.fillMaxWidth().padding(horizontal = spacing.lg).padding(top = if (matte) spacing.md else spacing.xs, bottom = spacing.lg)) {
+                Label(
+                    app.ondara.core.model.distinctPickLabel(pick.label, item.titleText()),
+                    color = labelInk,
+                )
+                Spacer(Modifier.height(spacing.xxs))
+                FittedTitle(item.titleText(), style = OndaraTheme.type.title, color = onPanel)
+            }
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.lg).padding(top = OndaraTheme.spacing.xs, bottom = OndaraTheme.spacing.lg)) {
-            Label(app.ondara.core.model.distinctPickLabel(pick.label, item.titleText()), color = onBase)
-            Spacer(Modifier.height(OndaraTheme.spacing.xxs))
-            Text(item.titleText(), style = OndaraTheme.type.title, color = onBase, maxLines = 2)
+    }
+}
+
+@Composable
+private fun TopPickArtwork(playlist: Playlist?, image: String?, base: Color, brand: Boolean, matte: Boolean) {
+    val editorial = brand || matte
+    Box(Modifier.fillMaxWidth().aspectRatio(if (editorial) BRAND_TOP_PICK_ASPECT_RATIO else 1f)) {
+        if (playlist != null) {
+            PlaylistCover(
+                playlist, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720, showTitle = false,
+                mixSurface = base.takeIf { editorial }, editorial = editorial,
+            )
+        } else {
+            Artwork(image, Modifier.fillMaxSize(), shape = RectangleShape, sizePx = 720)
+        }
+        val collage = playlist != null && MixIds.isVirtual(playlist.id)
+        if (!matte && (!brand || !collage)) {
+            val fade = remember(base, brand) {
+                Brush.verticalGradient(listOf(if (brand) base.copy(alpha = 0f) else Color.Transparent, base))
+            }
+            val height = if (brand) BrandTopPickFadeHeight else TopPickFadeHeight
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height).background(fade))
         }
     }
 }
@@ -265,8 +338,8 @@ fun <T : Any> Carousel(
 data class ImmersiveColors(val page: Color, val content: Color, val artworkTop: Color = page)
 
 /**
- * Deriva el color de fondo de una página inmersiva del color dominante de su imagen: se mezcla con
- * el fondo del tema para que no deslumbre, y el texto se fuerza a AA (búsqueda binaria, O(log 1/ε)).
+ * Deriva el fondo de una página inmersiva del color dominante de su imagen. Ondara claro usa un
+ * tinte HSL. El texto se fuerza a AA (búsqueda binaria, O(log 1/ε)).
  * En los temas mate (sin blur) la página conserva el fondo del tema.
  */
 @Composable
@@ -275,10 +348,22 @@ fun rememberImmersiveColors(imageUrl: String?): ImmersiveColors {
     val matte = OndaraTheme.materials.blur.value <= 0f
     val palette = rememberArtworkPalette(imageUrl)
     val dominant = palette?.dominant
-    return remember(dominant, palette?.top, colors.background, colors.onBackground, matte) {
-        val page = if (dominant == null || matte) colors.background else lerp(dominant, colors.background, if (colors.isDark) 0.42f else 0.6f)
+    val lightTint = if (dominant != null && !matte && OndaraTheme.brandBackground && !OndaraTheme.targetColors.isDark) {
+        rememberLightArtworkTint(dominant, OndaraTheme.targetColors.background)
+    } else null
+    return remember(dominant, palette?.top, colors.background, colors.onBackground, colors.isDark, matte, lightTint) {
+        val page = when {
+            lightTint != null -> lightTint
+            dominant == null || matte -> colors.background
+            else -> lerp(dominant, colors.background, if (colors.isDark) 0.42f else 0.6f)
+        }
         ImmersiveColors(page, Color(ColorMath.ensureContrast(colors.onBackground.toArgb(), page.toArgb())), palette?.top ?: page)
     }
+}
+
+@Composable
+private fun rememberLightArtworkTint(artwork: Color, neutral: Color): Color = remember(artwork, neutral) {
+    Color(ColorMath.lightArtworkTint(artwork.toArgb(), neutral.toArgb()))
 }
 
 /**

@@ -263,6 +263,14 @@ fun LibraryCategoryScreen(
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
+    if (category == "device") {
+        DeviceScreen(onNavigate, modifier)
+        return
+    }
+    if (category == "servers") {
+        ServerLibraryScreen(onNavigate, modifier)
+        return
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Song?>(null) }
@@ -316,6 +324,8 @@ fun LibraryCategoryScreen(
 private data class LibraryCategory(val id: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 private val CATEGORIES = listOf(
+    LibraryCategory("device", "En este dispositivo", OndaraIcons.Note),
+    LibraryCategory("servers", "Servidores", OndaraIcons.Library),
     LibraryCategory("playlists", "Playlists", OndaraIcons.Playlist),
     LibraryCategory("artists", "Artistas", OndaraIcons.Person),
     LibraryCategory("albums", "Álbumes", OndaraIcons.Album),

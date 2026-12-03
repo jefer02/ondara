@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DeviceFilter.matches revisa la clase del dispositivo y la de sus interfaces. -->
+<resources>
+    <usb-device class="1" />
+</resources>

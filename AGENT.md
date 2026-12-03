@@ -445,3 +445,236 @@ integró esas dos tareas y, con autorización del usuario, escribió el resto di
 
 **Nada de esto se midió en un teléfono**: no había dispositivo ni `adb` en este entorno.
 
+
+## Decisiones v6 (modo ligero inteligente, Lossless, música local, DAC USB e insignias)
+
+Reparto: Claude dirige, revisa, integra y hace commit; Codex (orquestador T3, worktree aislado) implementó
+`ligero-auto` y parte de `local-biblioteca` hasta agotar su cuota; Claude completó el resto.
+
+70. **Gobernador de rendimiento** (`core/domain/perf`, `app/AppPerformanceGovernor.kt`). JankStats alimenta
+    ventanas de 5 s *con interacción*. Dos ventanas seguidas con > 15 % de fotogramas con tirón y p95 > 1,5× el
+    presupuesto del refresco actual bajan un nivel (FULL → LIGHT → MINIMAL). Se ignoran los 5 s del arranque en frío
+    y los 500 ms tras cada navegación. Subir exige varias ventanas limpias (histéresis); el nivel y el % de tirones
+    se recuerdan entre sesiones. El estado térmico y el ahorro de batería fuerzan un nivel mínimo. Política pura y
+    probada (13 tests); la preferencia manual AUTO/LITE/FULL de v5 sigue mandando sobre el automático.
+71. **Insignia de calidad** (`badgeFor`, `QualityPill`). Hi‑Res = códec sin pérdida con ≥ 24 bits o > 48 kHz
+    (DSD siempre); Lossless = sin pérdida en el resto; un códec con pérdida **nunca** lleva insignia, aunque la
+    fuente lo declare. Diseño propio (píldora con borde de 1 dp y tipografía mono); no se usa el logotipo Hi‑Res
+    AUDIO (marca de la Japan Audio Society). Al tocarla se abre «Información de audio» con fuente, códec, bits,
+    frecuencia, salida y estado bit a bit. «Bit a bit» solo aparece con confirmación (`BitPerfectState.BIT_PERFECT`);
+    si no se puede comprobar se muestra «No verificable».
+72. **Servidores propios** (`:source:servers`). Subsonic/OpenSubsonic (token + sal, y `enc:` si el servidor
+    responde con el error 41), Jellyfin (usuario/contraseña o `token:<clave API>`) y extensiones HTTP con el
+    protocolo manifest/search/stream de Echo Music. Las extensiones **no ejecutan código**: solo JSON, solo URLs
+    http(s), cuerpo ≤ 2 MB. `servers.json` no guarda secretos; las contraseñas van cifradas al `SecretStore`
+    (Keystore). Los ids de canción son `srv.<id>:<id remoto>`. `pickCandidate` elige la calidad pedida, si no la
+    mejor inferior y si no la superior más cercana. Lossless solo se ofrece cuando el original es sin pérdida;
+    una transcodificación nunca se etiqueta como Lossless. Las URLs con credenciales no se cachean.
+73. **Qobuz, Deezer, Tidal**: no integrados. Sus APIs de streaming sin pérdida exigen acuerdos de socio que el
+    proyecto no tiene, y el prompt prohíbe endpoints no autorizados o eludir DRM.
+74. **Biblioteca del dispositivo** («En este dispositivo», `LocalLibraryScanner`, Room v5). MediaStore con
+    escaneo incremental por generación (Android 11+) o por fecha de modificación, más carpetas SAF elegidas por el
+    usuario (SAF no tiene generaciones: se visita el árbol y solo se abren los archivos modificados). Formatos:
+    los que extrae Media3 (FLAC, ALAC/AAC en MP4, WAV, MP3, Opus, Vorbis). El decodificador FFmpeg de jellyfin
+    (`media3-ffmpeg-decoder`) amplía los **códecs** dentro de esos contenedores (p. ej. ALAC en dispositivos sin
+    decodificador), pero **APE, WavPack y DSF/DFF se indexan y no se reproducen**: Media3 no tiene extractores para
+    esos contenedores. Queda pendiente (extractor propio o DSD→DoP en el driver USB); `dsdConverted` ya existe en
+    el modelo para cuando haya ruta DSD.
+    **Precisión**: bits y frecuencia se leen del STREAMINFO de FLAC (exacto) o de `MediaFormat`; si el formato no
+    los declara se dejan vacíos en vez de inventarlos. Los archivos sin pérdida se entregan en float/alta
+    resolución con `DeviceAudioSink`, que solo pasa a la ruta procesada (16 bits) si el EQ o «saltar silencios»
+    están activos. **Limitación conocida**: en la ruta de alta resolución Media3 no aplica procesadores, así que
+    el medidor de amplitud del tema Neón no recibe ese audio. Letras: `.lrc` hermano del archivo o etiqueta
+    LYRICS; ReplayGain desde las etiquetas.
+75. **Búsqueda en proveedores**. La búsqueda consulta en paralelo todos los proveedores (local y servidores),
+    4 s máx. por proveedor y 8 resultados cada uno, y muestra una sección por fuente; un proveedor lento o caído no
+    retrasa a los demás.
+76. **Driver USB propio** (`core/usbaudio`, experimental). Solo la base JVM: parser UAC1/UAC2, elección del
+    ajuste alternativo sin truncar bits nunca, empaquetador isócrono con acumulador racional exacto (44 100
+    fotogramas exactos por segundo), realimentación asíncrona (±1 %) y DoP v1.1. La transferencia isócrona en sí
+    necesita código nativo (usbfs/libusb) y el NDK, que no está instalado en este entorno.
+77. **Vídeo de fondo en el modo ligero** (`videoPlan`, `HardwareVideo`, `CanvasControllerImpl`). LIGHT **conserva**
+    el canvas: una sola ranura (un decodificador; el bucle lo hace `REPEAT_MODE_ONE` sobre el recorte, sin el cruce de
+    350 ms), `MediaCodecSelector` que solo deja decodificadores de vídeo por hardware (API 29+ `isHardwareAccelerated`
+    y no `isSoftwareOnly`; antes, por prefijo `OMX.google.`/`c2.android.`), clips de YouTube ≤ 540p (720p si el
+    decodificador AVC admite 1280×720 a 30 fps y el equipo no es de gama baja), ≤ 30 fps en la selección de pistas,
+    precarga solo con Wi‑Fi y nunca a la vez que el modo vídeo (el canvas se libera). Sin hardware → portada
+    estática. MINIMAL libera los reproductores (ningún decodificador reservado). La cola o la letra a pantalla
+    completa detienen el canvas en todos los niveles. En LIGHT el vídeo no anima su alfa: una capa de portada
+    encima se desvanece al primer fotograma. **Se mantiene `TextureView`**: el bloque nítido del fondo se compone
+    *offscreen* con una máscara en degradado (`DstIn`) sobre la portada desenfocada; un `SurfaceView` perfora la
+    ventana y no participa en esa composición (el vídeo quedaría tapado o con un corte duro). A ≤ 540p el coste de
+    la copia extra de `TextureView` es pequeño frente a lo que ya se ahorra (un decodificador menos, resolución y
+    fps topados). Límites: un canvas ya guardado en Room conserva su URL hasta caducar; Apple Music/Tidal sirven un
+    único MP4 (el tope de altura no los cambia); un clip de 60 fps con una sola pista no se puede topar desde la
+    selección de pistas. Cada cambio de plan se registra con `Log.d("OndaraPerf", "canvas …")`.
+78. **DAC USB y bit-perfect oficial** (`AudioRouteMonitorImpl`, `UsbAudioLogic`, Ajustes › Salida USB). Hay un
+    único `AudioDeviceCallback` en la app (los perfiles de EQ por salida se suscriben a él). Un DAC
+    (`TYPE_USB_DEVICE`/`TYPE_USB_HEADSET`) se publica con sus frecuencias, profundidades (float = −32) y canales.
+    El fabricante se lee de `UsbManager.deviceList` emparejando por nombre: listar no pide permiso;
+    `manufacturerName` puede lanzar `SecurityException` sin permiso en algunas versiones y entonces se omite.
+    **No se pide permiso USB**: solo lo necesitaría el driver propio (decisión 76), que aún no transmite. El
+    manifiesto declara `android.hardware.usb.host` opcional y `USB_DEVICE_ATTACHED` con `<usb-device class="1"/>`.
+    Ese filtro casa con la clase del dispositivo **o** con la de cualquiera de sus interfaces
+    (`UsbDeviceFilter.matches`), así que vale para los DAC compuestos de clase 0. Al conectar se muestra un aviso
+    propio («DAC USB conectado: …»).
+    Bit a bit (API 34+): con el formato **real** de cada `AudioTrack` (`AnalyticsListener.onAudioTrackInitialized`)
+    se busca en `getSupportedMixerAttributes` un mezclador `MIXER_BEHAVIOR_BIT_PERFECT` con exactamente esa
+    codificación, frecuencia y máscara. Si existe, se pide con `setPreferredMixerAttributes(USAGE_MEDIA)` y se
+    recrea el `AudioTrack` (≈100 ms de silencio cada vez que cambia el formato, p. ej. 44,1 → 96 kHz).
+    `BIT_PERFECT` solo aparece cuando `OnPreferredMixerAttributesChangedListener` confirma ese mezclador; un
+    mezclador a otra frecuencia da `RESAMPLED` y el resto, `UNVERIFIABLE`. Con el interruptor encendido y un DAC
+    conectado la cadena es limpia: sink de alta resolución sin el procesador de EQ (solo el `TeeAudioProcessor`
+    pasivo del medidor), sin saltar silencios, volumen digital 1,0 (sin normalización), velocidad 1, sin
+    crossfade, sin offload y espacialización `NEVER`. El mezclador se libera al apagar el interruptor, al
+    desconectar el DAC y al destruirse el servicio. **Sin verificar en un teléfono**: no había dispositivo ni DAC en
+    este entorno. Solo están probados en JVM el mapeo, la elección del mezclador y la máquina de estados.
+79. **Correcciones tras la primera prueba en un teléfono de gama baja** (informe del usuario: canciones que
+    saltaban solas tras "Cargando", modo ligero más lento que en v5 y modo automático con tirones).
+    - *Saltos*: v6 dejaba la ruta float/alta resolución por defecto, así que Media3 pedía PCM float a **todos** los
+      decodificadores (también Opus/AAC de YouTube). En muchos equipos de gama baja eso falla con
+      `ERROR_CODE_DECODING_FAILED`, que no es un error "de tubería" y por tanto saltaba la canción.
+      `LosslessFloatAudioRenderer` fuerza 16 bits salvo en FLAC/ALAC/PCM, y `DeviceAudioSink` solo usa la ruta de alta
+      resolución con PCM de más de 16 bits. YouTube vuelve a la ruta exacta de v5. Además, APE/WavPack/DSF/TTA/MPC/WMA ya
+      no se listan (sin extractor fallaban al cargar y saltaban).
+    - *Modo ligero*: en gama baja LIGHT vuelve a ser el de v5, sin vídeo de fondo (`videoPlan` y `canvasAllowed`). El
+      vídeo optimizado de la decisión 77 queda solo para equipos capaces que bajan a LIGHT.
+    - *Automático*: el gobernador arranca ya en el nivel del hardware (antes era FULL hasta leer ajustes y refresco).
+      En gama baja una sola ventana con tirones graves (> 30 % y el 10 % de los fotogramas por encima de 1,5× el
+      presupuesto) baja de nivel; en equipos capaces se siguen exigiendo dos ventanas (un pico aislado no cuenta).
+    Causas deducidas del código y del síntoma: no hubo logcat del teléfono. Pendiente de confirmar con el usuario.
+    *Revisado en la decisión 80*: el usuario pidió conservar los clips en el modo ligero.
+80. **Segunda ronda de rendimiento (petición del usuario)**: optimización general, ligero por defecto en Helio y gama
+    muy baja, y **clips y portadas animadas también en el modo ligero**.
+    - *Detección por SoC*: `BudgetSoc` (core:model) reconoce todos los MediaTek Helio (MT6739…MT6789 y "helio"),
+      Unisoc/Spreadtrum, Snapdragon 4xx/6xx antiguos y Exynos 850/7884/7904 a partir de `Build.SOC_MODEL`,
+      `HARDWARE`, `BOARD` y `/proc/cpuinfo`. `DevicePerformance.isLowEnd` y `HardwareVideo.lowEnd` lo usan, así que un
+      Helio G99 con 8 GB arranca en LIGHT. `GovernorPolicy.initialTier` mira la gama baja antes que
+      `MEDIA_PERFORMANCE_CLASS`.
+    - *Vídeo*: `videoPlan` vuelve a dar clip en LIGHT y MINIMAL. En gama baja o MINIMAL va a ≤ 480p, ≤ 30 fps, una sola
+      ranura y solo hardware. MINIMAL nunca precarga. Solo se apaga con el modo vídeo, sin decodificador por hardware
+      o con "quitar animaciones" del sistema (`rememberReduceMotion`, no la reducción que MINIMAL fuerza en el tema).
+      El vinilo también gira en ligero.
+    - *General*: `PlayerViewModel.positionFlow()` es un único flujo; antes cada recomposición creaba uno nuevo. El
+      tipo `fluido` (unido a debug en la 95) es como release (no depurable, aplica el perfil base) con la clave y el id de
+      debug, así que se instala encima del APK de depuración. Un APK depurable hace que Compose vaya bastante más
+      lento en gama baja.
+
+## Decisiones v7 (motor de salida de audio profesional)
+
+Reparto: Claude audita, diseña interfaces, revisa línea por línea (hilo de tiempo real, anillo, conversión de
+formato, dither, feedback isócrono), compila, prueba e integra; Codex (orquestador T3, worktree aislado) escribió
+el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las terminó Claude). Mediciones:
+`docs/audio/MEDICIONES_v7.md`; auditoría previa: `docs/audio/AUDITORIA_driver_v6.md`; informe: `docs/INFORME_v7.md`.
+
+```
+ decodificador (Media3) ──► DeviceAudioSink ─┬─► UsbDirectAudioSink ─┬─ BIT_PERFECT ─► IsoStream (usbfs, C++) ─► DAC
+   FLAC/ALAC/PCM/MP3…        (elige ruta)    │   (recorte gapless,   └─ PROCESSED ──► ResamplingIsoStream
+                                             │    hash, MD5 FLAC)          (libsoxr VHQ → limitador −1 dBTP → TPDF)
+                                             ├─► AudioTrack + mezclador bit-perfect de Android 14 (opción)
+                                             └─► AudioTrack del sistema (resto de salidas)
+ OutputPolicy (pura) decide el modo; SignalPathBuilder publica solo lo que el sink hace de verdad.
+```
+
+81. **usbfs propio, no libusb.** El motor isócrono (`:core:usbdriver`, C++) habla con el kernel por `ioctl` de
+    usbfs sobre el descriptor que da `UsbDeviceConnection`. libusb en Android acaba en esos mismos `ioctl` y
+    añadiría ~25 000 líneas, otra capa de hilos y su propio bucle de eventos. Se conservó el motor de v6 corregido
+    (auditoría): feedback anclado al nominal (±1 %, EMA 1/8, ppm publicadas), controles sin locks por número de
+    secuencia + `eventfd`, `SCHED_FIFO` o `nice −19`, ADPF desde un hilo auxiliar (puede entrar en Binder), UAC1,
+    UAC2 y UAC3 en su perfil compatible, Clock Selector, quirks en JSON. Hilo USB: sin asignaciones, locks, logs
+    ni JNI. Complejidad: O(n) por paquete, anillo SPSC O(1) por operación.
+82. **Principios de la salida.** (1) Bit a bit por defecto; (2) proceso en `double`; (3) como mucho **una**
+    conversión de frecuencia, la de Ondara (libsoxr VHQ), nunca la de Android encima; (4) dither TPDF solo cuando
+    se procesa o se pierde precisión; (5) nunca recortar: limitador true-peak ×4 a −1 dBTP siempre que haya
+    ganancia positiva **o** re-muestreo; (6) la UI solo afirma lo comprobado.
+83. **Política de ruta** (`OutputPolicy`, pura y probada). BIT_PERFECT si el DAC admite formato y frecuencia y no
+    hay procesamiento; DIRECT si se entrega sin Android pero no se puede afirmar bit a bit (float de profundidad
+    desconocida); PROCESSED cuando Ondara procesa (EQ, ganancia, SRC); SYSTEM para el resto. Si el DAC no admite
+    la frecuencia, `bestRate` elige el múltiplo entero de la **misma familia** (44,1 → 88,2, no 96) y si no, la
+    más alta. El preamp y ReplayGain se aplican por hardware (Feature Unit en dB, cuantizado a 1/256 dB) cuando el
+    DAC lo permite, sin romper el bit a bit; si no, se informa la pérdida en la ruta, nunca en silencio.
+84. **DSP nativo** (`:core:dsp`, C++, una llamada JNI por bloque desde el hilo de Media3, nunca desde el USB).
+    libsoxr 0.1.3 CR64 vendorizado (LGPL-2.1, FIFO preasignadas), VHQ con precisión 32 bits; limitador FIR
+    polifásico ×4 con margen cos(π/8), anticipación 1,5 ms y mínimo deslizante O(1) amortizado; TPDF con
+    xorshift128+ y conformado Lipshitz (44,1) / Shibata (48) de las tablas de SoX. Nulo bit a bit si la ruta es
+    neutra. Se eligió C++ frente a Kotlin para medir con `ctest` en el host y por coste en gama baja (2,5–3,5 % de
+    tiempo real en un Ryzen 3 de portátil). Corrección de revisión: el SRC no activaba el limitador.
+85. **Verificación bit-perfect por hash.** El hilo USB calcula xxHash64 de lo que **salió** en URB completadas
+    sin error, en forma canónica (int32 con los `validBits` de arriba), así que 16 bits en ranura de 24/32 da el
+    mismo hash que la fuente. Puntos de control exactos por fotograma publicados con un seqlock de un escritor;
+    `publishIfReached` cubre el punto final pedido con el anillo vacío. La posición se publica con release y se
+    lee con acquire: «N ya sonó y el hash no llegó a N» significa de verdad un hueco. `BitPerfectVerifier`
+    compara cada ~5 s y al final; MISMATCH es definitivo. Además, en FLAC, `FlacMd5Check` compara el MD5 de
+    STREAMINFO con el PCM decodificado, solo si la pista se escuchó entera desde el principio (si no, sin veredicto).
+86. **Gapless real en el controlador propio.** `GaplessTrim` aplica el retardo y el relleno del codificador
+    (equivalente a `TrimmingAudioProcessor` de Media3, que en la ruta de alta resolución no se aplica) con
+    aceptación parcial del anillo; probado con 200 troceos aleatorios. Pistas consecutivas del mismo formato
+    continúan la misma sesión USB sin vaciar ni cerrar; una discontinuidad real (> 200 ms, la tolerancia de
+    `DefaultAudioSink`) vacía el re-muestreador y reancla la posición.
+87. **Re-muestreo de Ondara en el controlador propio** (`ResamplingIsoStream`). Si el DAC rechaza la frecuencia
+    (UAC1: frecuencias declaradas; UAC2: `GET_RANGE` siguiendo los Clock Selector), se abre a `bestRate` con 24
+    bits (o 16), libsoxr VHQ + limitador + TPDF. La posición se informa en fotogramas **de la fuente** (la del DAC
+    escalada por el cociente) y no llega al total hasta que suenan las colas del SRC: si no, la pista acababa antes
+    de tiempo. La ruta pasa a PROCESSED con `LossReason.RATE_UNSUPPORTED` y la etiqueta lo dice («re-muestreado
+    por Ondara · 44,1 → 88,2 kHz / 24 bits»). Bloques de 1024 fotogramas; sin asignaciones tras construirse.
+88. **El controlador propio es la ruta USB por defecto** (`autoUseDriver = true`); el mezclador bit-perfect de
+    Android 14 (decisión 78) queda como opción (`useAndroidBitPerfectMixer`). Motivo: el propio verifica por hash,
+    hace gapless, controla el volumen del DAC en dB y funciona desde Android 8; el mezclador de Android no se
+    puede verificar desde la app y recrea el `AudioTrack` en cada cambio de formato. Sin permiso USB o si el DAC
+    falla al abrir, se vuelve a `AudioTrack` y la ruta lo dice.
+89. **Volumen del DAC** (`DacVolumeController`, `DacVolumePlayer`). Feature Unit en dB con arranque seguro
+    (no se sube nunca al conectar), coalescencia de órdenes, offset de preamp por hardware y recuerdo por DAC. Las
+    teclas de volumen del sistema llegan por la MediaSession como volumen remoto absoluto (`VolumeProviderCompat`).
+90. **Ruta de la señal honesta.** El sink USB publica `UsbRouteInfo` (códec, formato de la fuente, decisión,
+    transporte HS/FS y sincronía) y `AudioRouteMonitor.signalPath` la combina con el volumen confirmado por el DAC
+    y el estado de verificación. Nada se infiere que el sink no haga.
+91. **Salidas internas (altavoz, cable, Bluetooth)** (`InternalOutputs`, `InternalOutputRoute`, `CleanDspStage`).
+    Solo se alcanzan a través de Android: lo que Ondara controla es que, si hay que re-muestrear, lo haga **una vez**
+    su SRC hacia la frecuencia del mezclador (`PROPERTY_OUTPUT_SAMPLE_RATE`) o del enlace Bluetooth (solo si el
+    dispositivo declara una única frecuencia; si no, no se fuerza un SRC que Android repetiría), con limitador y
+    salida float sin dither. Con todo neutro no se arma nada (bypass real). DIRECTO solo si
+    `getDirectPlaybackSupport` (API 33+) o `isDirectPlaybackSupported` (29–32) lo confirman para el formato que se
+    entrega. Bluetooth nunca es directo ni bit a bit; el códec BT no tiene API pública sin permisos de sistema →
+    «Códec gestionado por el sistema». **Por qué una etapa delante del sink y no un `AudioProcessor`**: en Media3
+    1.11, con salida float y entrada de alta resolución, `DefaultAudioSink` no aplica procesadores propios, y en la
+    ruta entera todo pasa antes por `ToInt16PcmAudioProcessor` (comprobado en el bytecode). La etapa hace su propio
+    recorte gapless y, entre pistas, vacía las colas del SRC hacia el sink antes de reconfigurar. Límites: con EQ o
+    «saltar silencios» sigue la ruta de v5 (EQ en 16 bits y mezclador de Android) y la ruta lo dice; un cambio de
+    salida a mitad de pista no se re-decide hasta la siguiente pista; AAudio exclusivo no está implementado.
+92. **Cambio de formato y seek sin soltar el DAC** (`UsbDirectSession.retune`). Otra frecuencia o profundidad:
+    se detiene el flujo, alt 0, ajuste nuevo de la misma interfaz, reloj, espera del quirk y flujo nuevo, sin
+    cerrar la conexión ni liberar interfaces (se ahorra abrir, reclamar y releer descriptores). Seek: `flush` del
+    motor (posición y hash se reinician en el hilo USB con una generación nueva) y la misma sesión. El DAC se
+    suelta solo al pasar a Android, al reiniciar o al liberar el reproductor. Si el reajuste falla, el USB se
+    libera una vez y se reabre desde cero. El hueco del cambio **no está medido** (sin DAC).
+93. **DSD** (`DsdExtractor`, `DsdToPcm`). DSF y DFF (sin DST) se extraen como DoP v1.1 (24 bits a DSD/16,
+    marcadores 0x05/0xFA, orden de bits de DSF corregido) con un `DopMarker` en `Format.metadata`, que Media3
+    conserva hasta el sink: **una pista DoP nunca suena como PCM**. El controlador propio la lleva bit a bit (nunca
+    la re-muestrea ni le aplica frecuencia fija); con «DSD → PCM» en los ajustes, o si el DAC no admite 24 bits a
+    la frecuencia DoP, pasa a la ruta de Android, que la convierte en C++: FIR por tablas ÷8, medias bandas ÷2 y
+    FIR Kaiser de 301 tomas → 88,2 kHz (≥ 100,9 dB de rechazo desde 24 kHz, medido), encadenado con el único SRC
+    de Ondara si el mezclador va a otra frecuencia. El 0 dB SACD sale a −6 dBFS (sin recorte posible). DSD nativo
+    (formato RAW de UAC2) no está implementado: se usa DoP. Un DAC sin decodificador DoP reproduciría ruido:
+    por eso existe el modo «Convertir a PCM» por DAC.
+94. **Pantalla «Motor de audio» y panel «Ruta de la señal»** (`AudioEngineScreen`, `AudioEnginePresentation`;
+    Ajustes → Motor de audio, y desde «Información de audio» del reproductor). Configuración por salida (cada DAC
+    por VID:PID y serie, altavoz, cable, cada Bluetooth): modo, volumen, preamp (−20…+12 dB, techo del limitador
+    −3…−0,1 dBTP), ReplayGain, SRC, frecuencia fija, dither, DSD y el avanzado del DAC. La ruta solo muestra lo que
+    publican la ruta y el controlador: «Bit-perfect verificado» exige el hash VERIFIED; la etapa donde se pierde
+    el bit a bit lleva su motivo. **UI honesta**: lo que se guarda pero esta versión no aplica lo dice en la propia
+    pantalla (`PendingNotes`): ReplayGain, URB en vuelo/duración, volumen Software HQ/Fijo y preamp digital con el
+    controlador propio, y que en el DAC «Directo automático»/«Procesado HQ» no procesan salvo SRC. Sí se aplican:
+    el búfer USB (acotado por el quirk), el modo «Sistema» del DAC (no se abre el controlador propio) y el preamp
+    por hardware del DAC (`DacVolumeController.setOffset`, recortado a su máximo: conserva el bit a bit). Pantalla
+    hecha por Codex (gpt-6.2-sol); avisos, cableado y simplificación por Claude. 6 capturas Roborazzi (claro/oscuro).
+95. **Una sola app de prueba, tan fluida como release, y velo del modo Cine sin niebla en claro** (petición del
+    usuario). El tipo de compilación `fluido` desaparece: sus ajustes pasan a `debug`, que sigue siendo
+    `app.ondara.debug` con la clave de debug pero **ya no es depurable** (se aplica el perfil base y Compose no paga
+    el coste de depuración). `-Pondara.debuggable=true` lo vuelve depurable para conectar el depurador. Como
+    `BuildConfig.DEBUG` ya no distingue el APK de prueba, la búsqueda de actualizaciones usa
+    `BuildConfig.CHECK_UPDATES` (solo release). Los diagnósticos de Ajustes (rendimiento) y Salida USB siguen
+    atados a `FLAG_DEBUGGABLE`, así que el APK de prueba no los muestra (el usuario no los quiere). En los temas
+    claros, `CinematicScrim` era un velo blanco al 40‑90 % sobre todo el clip o la portada; ahora es una franja
+    fina bajo la barra de estado (55 % → 0 al 17 % del alto) y el fondo de los controles (desde el 56 %, 36 % en
+    pantallas bajas, hasta el 92 %). El encabezado se lee con un halo blanco en el texto (`headerStyle`), no
+    blanqueando la imagen. El oscuro no cambia.

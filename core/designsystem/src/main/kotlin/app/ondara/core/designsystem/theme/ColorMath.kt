@@ -11,6 +11,15 @@ object ColorMath {
     const val AA_TEXT = 4.5
     const val AA_LARGE = 3.0
 
+    private const val BACKGROUND_TINT = 0.05f
+    private const val SURFACE_TINT = 0.08f
+    private const val ELEVATED_TINT = 0.12f
+    private const val RGB_MAX = 255f
+    private const val LIGHT_TINT_LIGHTNESS = 0.97f
+    private const val MIN_ARTWORK_CHROMA = 0.04f
+    private const val LIGHT_TINT_MIN_SATURATION = 0.24f
+    private const val LIGHT_TINT_MAX_SATURATION = 0.36f
+
     fun parseHex(hex: String): Int {
         val h = hex.trim().removePrefix("#")
         return when (h.length) {
@@ -91,18 +100,41 @@ object ColorMath {
         return if (mx == 0f) 0f else (mx - mn) / mx
     }
 
+    /** Tinte HSL casi blanco para superficies claras. Usa [neutral] si la portada apenas tiene croma. O(1). */
+    fun lightArtworkTint(artwork: Int, neutral: Int): Int {
+        val red = artwork shr 16 and 0xFF
+        val green = artwork shr 8 and 0xFF
+        val blue = artwork and 0xFF
+        val minChannel = minOf(red, green, blue)
+        val range = maxOf(red, green, blue) - minChannel
+        val chroma = range / RGB_MAX
+        if (chroma < MIN_ARTWORK_CHROMA) return neutral
+
+        val saturation = LIGHT_TINT_MIN_SATURATION + chroma * (LIGHT_TINT_MAX_SATURATION - LIGHT_TINT_MIN_SATURATION)
+        val tintRange = (1f - abs(2f * LIGHT_TINT_LIGHTNESS - 1f)) * saturation * RGB_MAX
+        val tintMin = LIGHT_TINT_LIGHTNESS * RGB_MAX - tintRange / 2f
+
+        // Las posiciones relativas de los canales determinan el tono HSL y se conservan al reescalarlos.
+        fun tint(channel: Int) = (tintMin + (channel - minChannel) * tintRange / range).roundToInt()
+        return (0xFF shl 24) or (tint(red) shl 16) or (tint(green) shl 8) or tint(blue)
+    }
+
     /**
      * Deriva una paleta completa y accesible (AA) a partir de dos colores de portada.
      * Así el tema "Dinámico" nunca produce texto ilegible, sea cual sea la carátula.
      */
-    fun paletteFrom(dominant: Int, vibrant: Int, dark: Boolean = true): Palette {
+    fun paletteFrom(dominant: Int, vibrant: Int, dark: Boolean = true, foundation: Palette? = null): Palette {
         val base = if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
-        val bg = mix(dominant, base, if (dark) 0.82f else 0.9f)
-        val surface = mix(dominant, base, if (dark) 0.7f else 0.82f)
-        val surfaceHigh = mix(dominant, base, if (dark) 0.58f else 0.72f)
+
+        // Dinámico conserva una base neutra y reserva el croma fuerte para el acento.
+        fun tinted(neutral: String?, strength: Float, fallback: Float): Int =
+            if (neutral == null) mix(dominant, base, fallback) else mix(parseHex(neutral), dominant, strength)
+        val bg = tinted(foundation?.background, BACKGROUND_TINT, if (dark) 0.82f else 0.9f)
+        val surface = tinted(foundation?.surface, SURFACE_TINT, if (dark) 0.7f else 0.82f)
+        val surfaceHigh = tinted(foundation?.surfaceHigh, ELEVATED_TINT, if (dark) 0.58f else 0.72f)
         val onBg = if (dark) 0xFFF4F4F4.toInt() else 0xFF141414.toInt()
         val accentSeed = if (abs(luminance(vibrant) - luminance(bg)) < 0.02 && saturation(vibrant) < 0.1f) onBg else vibrant
-        val accent = ensureContrast(accentSeed, bg, AA_TEXT)
+        val accent = ensureContrast(accentSeed, if (foundation == null) bg else surfaceHigh, AA_TEXT)
         return Palette(
             background = toHex(bg),
             surface = toHex(surface),
@@ -111,7 +143,7 @@ object ColorMath {
             onMuted = toHex(ensureContrast(mix(onBg, bg, 0.38f), surfaceHigh, AA_TEXT)),
             accent = toHex(accent),
             onAccent = toHex(ensureContrast(onColor(accent), accent, AA_TEXT)),
-            outline = toHex(mix(onBg, bg, 0.82f)),
+            outline = foundation?.outline ?: toHex(mix(onBg, bg, 0.82f)),
         )
     }
 

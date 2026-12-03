@@ -1,6 +1,7 @@
 package app.ondara.feature.player
 
 import androidx.lifecycle.viewModelScope
+import app.ondara.core.designsystem.theme.PlayerLayout
 import app.ondara.core.domain.CanvasController
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
@@ -23,11 +24,11 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
-/** La misma preferencia observable llega al selector y al reproductor abierto; O(1) por actualización. */
+/** La misma preferencia observable llega al selector y al reproductor abierto. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerSettingsViewModelTest {
     @Test
-    fun `elegir Vinilo actualiza repositorio selector y reproductor abierto`() = runTest {
+    fun `elegir o restablecer Cine para Cupertino solo cambia ese tema`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val repository = MemorySettings()
         val player = mockk<PlayerController>(relaxed = true)
@@ -46,14 +47,15 @@ class PlayerSettingsViewModelTest {
         val opened = PlayerViewModel(player, mockk<LibraryRepository>(relaxed = true), canvas, repository, video, mockk(relaxed = true))
         try {
             runCurrent()
-            selector.onEvent(PlayerSettingsEvent.Layout("VINYL"))
+            selector.onEvent(PlayerSettingsEvent.Layout("cupertino", PlayerLayout.CINEMATIC))
             runCurrent()
-            assertEquals("VINYL", repository.settings.value.playerLayout)
-            assertEquals("VINYL", selector.state.value.settings.playerLayout)
-            assertEquals("VINYL", opened.state.value.settings.playerLayout)
-            selector.onEvent(PlayerSettingsEvent.Layout(UserSettings.PLAYER_LAYOUT_THEME))
+            val choices = mapOf("mono" to "VINYL", "cupertino" to "CINEMATIC")
+            assertEquals(choices, repository.settings.value.playerLayoutByTheme)
+            assertEquals(choices, selector.state.value.settings.playerLayoutByTheme)
+            assertEquals(choices, opened.state.value.settings.playerLayoutByTheme)
+            selector.onEvent(PlayerSettingsEvent.Layout("cupertino", null))
             runCurrent()
-            assertEquals("THEME", opened.state.value.settings.playerLayout)
+            assertEquals(mapOf("mono" to "VINYL"), opened.state.value.settings.playerLayoutByTheme)
         } finally {
             selector.viewModelScope.cancel()
             opened.viewModelScope.cancel()
@@ -62,7 +64,7 @@ class PlayerSettingsViewModelTest {
     }
 
     private class MemorySettings : SettingsRepository {
-        override val settings = MutableStateFlow(UserSettings())
+        override val settings = MutableStateFlow(UserSettings(themeId = "cupertino", playerLayoutByTheme = mapOf("mono" to "VINYL")))
         override suspend fun update(transform: (UserSettings) -> UserSettings) {
             settings.value = transform(settings.value)
         }

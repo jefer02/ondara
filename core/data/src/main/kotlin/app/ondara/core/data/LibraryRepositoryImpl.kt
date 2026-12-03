@@ -180,6 +180,8 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
 @Singleton
 class LyricsRepositoryImpl @Inject constructor(
     private val aggregator: LyricsAggregator,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    private val tracks: app.ondara.core.database.LocalTrackDao,
     private val cache: CacheDao,
     private val translator: LyricsTranslator,
     private val settings: SettingsCache,
@@ -191,7 +193,14 @@ class LyricsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun lyrics(song: Song, forceRefresh: Boolean): Lyrics? = withContext(Dispatchers.IO) {
-        if (song.isLocal) return@withContext null
+        if (song.isLocal) {
+            val uri = tracks.get(song.id)?.lyricsUri ?: return@withContext null
+            return@withContext runCatching {
+                context.contentResolver.openInputStream(android.net.Uri.parse(uri))?.bufferedReader()?.use { reader ->
+                    app.ondara.source.lyrics.LrcParser.parse(reader.readText(), "Archivo LRC", song.durationSec * 1000L)
+                }
+            }.getOrNull()
+        }
         if (!forceRefresh) cachedLyrics(song.id)?.let { return@withContext it }
         val query = LyricsQuery(song.id, song.title, song.artists.firstOrNull()?.name.orEmpty(), song.album?.title, song.durationSec)
         val original = aggregator.find(query)?.lyrics ?: return@withContext null

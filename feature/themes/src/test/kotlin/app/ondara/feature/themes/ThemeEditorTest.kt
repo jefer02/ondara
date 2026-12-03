@@ -43,10 +43,12 @@ class ThemeEditorTest {
 
     @Test
     fun `cambiar el layout en el editor lo aplica y si no se respeta el del usuario`() {
-        val fresh = UserSettings()
-        assertEquals(UserSettings.PLAYER_LAYOUT_THEME, settingsAfterThemeSave(fresh, "custom-a", applyPlayerLayout = true).playerLayout)
-        val kept = settingsAfterThemeSave(fresh.copy(playerLayout = "VINYL"), "custom-b", applyPlayerLayout = false)
-        assertEquals("VINYL", kept.playerLayout)
-        assertEquals("custom-b", kept.themeId)
+        val choices = mapOf("cupertino" to "CINEMATIC", "custom-a" to "VINYL")
+        val current = UserSettings(themeId = "cupertino", playerLayoutByTheme = choices)
+        val applied = settingsAfterThemeSave(current, "custom-a", applyPlayerLayout = true)
+        assertEquals(mapOf("cupertino" to "CINEMATIC"), applied.playerLayoutByTheme)
+        assertEquals("custom-a", applied.themeId)
+        val kept = settingsAfterThemeSave(current, "custom-a", applyPlayerLayout = false)
+        assertEquals(choices, kept.playerLayoutByTheme)
     }
 }

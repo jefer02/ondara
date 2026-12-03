@@ -6,23 +6,27 @@
     "mode": "DARK",
     "dynamic": false,
     "dark": {
-      "background": "#1E1611",
-      "surface": "#2A1F17",
-      "surfaceHigh": "#3A2B20",
-      "onBackground": "#F3E7D3",
-      "onMuted": "#BCA68A",
-      "accent": "#E0A458",
+      "background": "#1A120D",
+      "surface": "#2B1E16",
+      "surfaceHigh": "#3A2920",
+      "onBackground": "#FFF0D8",
+      "onMuted": "#DFC7A8",
+      "accent": "#F4BD75",
       "onAccent": "#24160A",
-      "outline": "#4A382A",
-      "error": "#F0816A"
+      "outline": "#68513E",
+      "error": "#F0816A",
+      "blockPrimary": "#F4BD75",
+      "blockLight": "#F4E3C8",
+      "blockMuted": "#403025",
+      "onBlock": "#342116"
     }
   },
   "typography": {
     "display": "SERIF",
     "body": "INTER",
     "mono": "MONO",
-    "displayWeight": 600,
-    "titleWeight": 600,
+    "displayWeight": 700,
+    "titleWeight": 700,
     "bodyWeight": 400,
     "scale": 1.02,
     "displayTracking": -0.01,
@@ -31,17 +35,17 @@
   "shapes": {
     "small": 8,
     "medium": 14,
-    "large": 22,
-    "artwork": 10,
+    "large": 16,
+    "artwork": 8,
     "squircle": false,
     "pillControls": true
   },
   "materials": {
-    "blur": 12,
-    "surfaceOpacity": 0.85,
-    "saturation": 1.1,
-    "hairline": false,
-    "noise": 0.5
+    "blur": 0,
+    "surfaceOpacity": 1.0,
+    "saturation": 1.0,
+    "hairline": true,
+    "noise": 0.0
   },
   "motion": {
     "stiffness": 200,
@@ -58,5 +62,5 @@
   "list": "CARDS",
   "largeTitles": false,
   "accentPulse": false,
-  "grain": 0.55
+  "grain": 0.24
 }

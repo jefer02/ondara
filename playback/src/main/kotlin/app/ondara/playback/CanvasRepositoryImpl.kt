@@ -57,8 +57,15 @@ class CanvasRepositoryImpl @Inject constructor(
     private val mediaCache: CanvasMediaCache,
 ) : CanvasRepository {
     private val environment = VideoEnvironment(context) {}
+
+    /**
+     * Tope de altura de los clips de YouTube que se resuelvan a partir de ahora (0 = sin tope). Lo fija
+     * [CanvasControllerImpl] según el nivel de rendimiento. Un canvas ya guardado en Room conserva su URL hasta
+     * caducar; Apple Music y Tidal sirven un único MP4 sin alternativas.
+     */
+    @Volatile var maxClipHeight: Int = 0
     private val chain = CanvasChain(
-        listOf(AppleMusicCanvasProvider(http), TidalCanvasProvider(http), YouTubeCanvasProvider(resolver, lyrics, ::youtubeAllowed)),
+        listOf(AppleMusicCanvasProvider(http), TidalCanvasProvider(http), YouTubeCanvasProvider(resolver, lyrics, { maxClipHeight }, ::youtubeAllowed)),
         store,
     )
 

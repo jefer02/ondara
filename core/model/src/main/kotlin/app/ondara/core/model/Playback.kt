@@ -14,6 +14,15 @@ enum class AudioQuality(val maxBitrate: Int) {
 
     /** Alta: hasta ~140 kbps, p. ej. AAC 128. */
     ALTA(140_000),
+
+    /**
+     * Lossless (v6, siempre al final: el protobuf guarda el ordinal): FLAC/ALAC original en servidores y
+     * extensiones. YouTube Music no tiene flujos sin pérdida, así que allí equivale a [HIGH].
+     */
+    LOSSLESS(Int.MAX_VALUE);
+
+    /** Calidad que se pide a YouTube Music (nunca hay lossless). */
+    fun forYouTube(): AudioQuality = if (this == LOSSLESS) HIGH else this
 }
 
 /** Resultado de resolver un `videoId` a una URL de audio reproducible. */

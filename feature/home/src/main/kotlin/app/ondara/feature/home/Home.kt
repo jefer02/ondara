@@ -177,7 +177,10 @@ internal fun HomeContent(
             handledScrollRequest = scrollRequest
         }
     }
-    ScreenScaffold("Inicio", modifier, subtitle = subtitle, listState = listState, actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) }) {
+    ScreenScaffold(
+        "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
+        actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
+    ) {
         if (!state.connected && state.settings?.accountsBannerDismissed == false) {
             item(key = "accounts", contentType = "banner") { AccountsBanner(send) }
         }
@@ -188,7 +191,7 @@ internal fun HomeContent(
             item(key = "starter-title", contentType = "title") { SectionTitle("Para empezar") }
             items(state.shelves.size, key = { "starter-$it" }, contentType = { "shelf" }) { i ->
                 val shelf = state.shelves[i]
-                Shelf(shelf, { send(HomeEvent.Open(it, shelf)) }, Modifier.staggeredEntry(i, enabled = true))
+                Shelf(shelf, { send(HomeEvent.Open(it, shelf)) }, Modifier.staggeredEntry(i, enabled = true), elevated = true)
             }
         }
         if (state.personal.topPicks.isNotEmpty()) {
@@ -253,7 +256,7 @@ private fun LazyListScope.homeShelf(
                     MusicCard(item, {
                         if (stations && item is MusicItem.ArtistItem) send(HomeEvent.Navigate(Nav.Playlist(MixIds.STATION_PREFIX + item.artist.id)))
                         else send(HomeEvent.Open(item, shelf))
-                    }, size = if (compact) 132.dp else 148.dp)
+                    }, size = if (compact) 132.dp else 148.dp, elevated = true)
                 }
             }
         }
@@ -262,7 +265,11 @@ private fun LazyListScope.homeShelf(
 
 @Composable
 private fun AccountsBanner(send: (HomeEvent) -> Unit) {
-    Surface(Modifier.padding(horizontal = OndaraTheme.spacing.screen).padding(bottom = OndaraTheme.spacing.xl).fillMaxWidth().staggeredEntry(0, enabled = true), shape = OndaraTheme.shapes.large) {
+    Surface(
+        Modifier.padding(horizontal = OndaraTheme.spacing.screen).padding(bottom = OndaraTheme.spacing.xl)
+            .fillMaxWidth().staggeredEntry(0, enabled = true),
+        shape = OndaraTheme.shapes.large, elevation = BrandElevation.CARD,
+    ) {
         Column(Modifier.padding(OndaraTheme.spacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Conecta tus cuentas", Modifier.weight(1f), style = OndaraTheme.type.title)
@@ -284,7 +291,7 @@ private fun ReplayCard(home: PersonalHome, send: (HomeEvent) -> Unit) {
     Surface(
         Modifier.padding(horizontal = OndaraTheme.spacing.screen).fillMaxWidth().staggeredEntry(7, enabled = true)
             .pressable { send(HomeEvent.Navigate(Nav.Playlist(MixIds.REPLAY))) },
-        shape = OndaraTheme.shapes.large, color = colors.blockPrimary, contentColor = colors.onBlock,
+        shape = OndaraTheme.shapes.large, color = colors.blockPrimary, contentColor = colors.onBlock, elevation = BrandElevation.CARD,
     ) {
         Row(Modifier.padding(OndaraTheme.spacing.lg), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm)) {
@@ -303,13 +310,31 @@ private fun ReplayCard(home: PersonalHome, send: (HomeEvent) -> Unit) {
     }
 }
 
+private val MoodLabelMaxWidth = 168.dp
+private val CupertinoMoodWidth = 132.dp
+
 @Composable
 private fun MoodChip(mood: MoodCategory, artwork: String?, onClick: () -> Unit) {
-    Surface(Modifier.heightIn(min = OndaraTheme.spacing.touch).pressable(haptic = true, onClick = onClick), shape = OndaraTheme.shapes.control, color = OndaraTheme.colors.surfaceHigh) {
+    if (OndaraTheme.cupertinoChrome) {
+        Column(Modifier.width(CupertinoMoodWidth).pressable(haptic = true, onClick = onClick)) {
+            Artwork(artwork, Modifier.fillMaxWidth().aspectRatio(1f))
+            val type = OndaraTheme.type
+            Text(
+                mood.title, Modifier.padding(top = OndaraTheme.spacing.xs),
+                style = type.bodyStrong.copy(fontWeight = type.body.fontWeight), maxLines = 2,
+            )
+        }
+        return
+    }
+    val shape = if (OndaraTheme.spec.id == "tinta") OndaraTheme.shapes.medium else OndaraTheme.shapes.control
+    Surface(
+        Modifier.heightIn(min = OndaraTheme.spacing.touch).pressable(haptic = true, onClick = onClick),
+        shape = shape, color = OndaraTheme.colors.surfaceHigh, elevation = BrandElevation.CARD,
+    ) {
         Row(Modifier.padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
             Artwork(artwork, Modifier.size(OndaraTheme.spacing.touch), shape = OndaraTheme.shapes.small)
             Spacer(Modifier.width(OndaraTheme.spacing.sm))
-            Text(mood.title, style = OndaraTheme.type.label, maxLines = 1)
+            FittedTitle(mood.title, style = OndaraTheme.type.label, modifier = Modifier.widthIn(max = MoodLabelMaxWidth))
         }
     }
 }

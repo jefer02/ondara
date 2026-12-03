@@ -45,7 +45,7 @@ internal fun PlayerSingleLine(text: String, style: TextStyle, color: Color, cent
 @Composable
 internal fun PlayerTransport(
     player: PlayerState, onEvent: (PlayerEvent) -> Unit, playModifier: Modifier = Modifier,
-    foreground: Color = OndaraTheme.colors.onBackground, light: Boolean = false,
+    foreground: Color = OndaraTheme.colors.onBackground,
 ) {
     val colors = OndaraTheme.colors
     Row(Modifier.fillMaxWidth().padding(vertical = OndaraTheme.spacing.sm),
@@ -55,7 +55,7 @@ internal fun PlayerTransport(
         OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) }, tint = foreground)
         PlayPauseButton(player.isPlaying, { onEvent(PlayerEvent.TogglePlay) }, playModifier,
             size = OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
-            container = if (light) Color.White else colors.accent, content = if (light) Color.Black else colors.onAccent)
+            container = colors.accent, content = colors.onAccent)
         OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.hasNext)
         OndaraIconButton(if (player.repeatMode == RepeatMode.ONE) OndaraIcons.RepeatOne else OndaraIcons.Repeat,
             "Repetir", { onEvent(PlayerEvent.CycleRepeat) },
@@ -99,7 +99,7 @@ internal fun PlayerSongMenu(
         onAlbum = { onNavigate(Nav.Album(it)) },
         streamDetails = streamInfo?.label(),
         extra = {
-            if (lyricsShown != null && !song.isLocal) {
+            if (lyricsShown != null && song.canShowLyrics) {
                 MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
             }
             MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) })

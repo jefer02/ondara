@@ -191,7 +191,7 @@ internal fun AppUpdatePrompt() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        if (!BuildConfig.DEBUG) update = checkAppUpdate()
+        if (BuildConfig.CHECK_UPDATES) update = checkAppUpdate()
     }
 
     fun install(apk: File) {

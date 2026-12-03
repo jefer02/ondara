@@ -2,6 +2,7 @@
 package app.ondara.playback
 
 import android.content.Context
+import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -9,12 +10,18 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasController
 import app.ondara.core.domain.PerfLog
+import app.ondara.core.domain.PerformanceGovernor
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.VideoModeController
+import app.ondara.core.domain.VideoModeState
+import app.ondara.core.domain.perf.VideoPlan
+import app.ondara.core.domain.perf.videoPlan
 import app.ondara.core.model.Canvas
 import app.ondara.core.model.CanvasSource
 import app.ondara.core.model.CanvasState
@@ -28,7 +35,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** Dos ranuras mudas, independientes de la posición y del estado de reproducción del audio. Confinadas a Main. */
+/**
+ * Ranuras mudas, independientes de la posición y del estado de reproducción del audio. Confinadas a Main.
+ * Cuántas y con qué decodificadores lo decide [videoPlan] según el nivel de rendimiento: dos con cruce en FULL,
+ * una por hardware a ≤ 540/720p y 30 fps en LIGHT, ninguna en MINIMAL.
+ */
 @OptIn(UnstableApi::class)
 @Singleton
 class CanvasControllerImpl @Inject constructor(
@@ -37,6 +48,8 @@ class CanvasControllerImpl @Inject constructor(
     private val repository: CanvasRepositoryImpl,
     private val mediaCache: CanvasMediaCache,
     private val settings: SettingsCache,
+    private val governor: PerformanceGovernor,
+    private val videoMode: VideoModeController,
 ) : CanvasController {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow<CanvasState>(CanvasState.Idle)
@@ -56,24 +69,20 @@ class CanvasControllerImpl @Inject constructor(
     private var pending: Int? = null
     private var transition: Job? = null
     private val environment = VideoEnvironment(context) { main.launch { reconcile() } }
+    private val lowEnd by lazy { HardwareVideo.lowEnd(context) }
+    private var plan: VideoPlan? = null
+    private val slots get() = plan?.slots ?: 0
 
     override fun start() { main.launch {
         if (session != null) return@launch
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         session = scope
-        repeat(2) { slot ->
-            players[slot] = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(mediaCache.factory)).build().also {
-                it.volume = 0f
-                it.repeatMode = Player.REPEAT_MODE_ONE
-                it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).setForceHighestSupportedBitrate(true).build()
-                it.setVideoSurface(targets[slot])
-                it.addListener(listener(slot))
-            }
-        }
         environment.start()
+        applyPlan(currentPlan())
         scope.launch { audio.state.collect { reconcile() } }
         scope.launch { settings.state.collect { reconcile() } }
+        scope.launch { governor.tier.collect { reconcile() } }
+        scope.launch { videoMode.state.collect { reconcile() } }
         scope.launch { while (isActive) { delay(35); loop() } }
     } }
 
@@ -82,7 +91,8 @@ class CanvasControllerImpl @Inject constructor(
         session?.cancel()
         session = null
         environment.stop()
-        repeat(2) { players[it]?.release(); players[it] = null; canvases[it] = null }
+        releasePlayers()
+        plan = null
         load = null
         prefetch = null
         transition = null
@@ -100,6 +110,60 @@ class CanvasControllerImpl @Inject constructor(
         if (surface == null) mutableSurfaces.update { it.copy(firstFrame = it.firstFrame - slot) }
         players[slot]?.setVideoSurface(targets[slot])
     } }
+
+    private fun currentPlan(): VideoPlan {
+        val caps = HardwareVideo.caps()
+        return videoPlan(
+            governor.tier.value, caps.hasDecoder, caps.canDo720, lowEnd, environment.wifi,
+            videoMode.state.value !is VideoModeState.Off,
+        )
+    }
+
+    /**
+     * Cambia de plan: recrea los reproductores solo si cambia su configuración (ranuras, selector de códec o
+     * topes). Al pasar a MINIMAL se liberan todos: ningún decodificador queda reservado. Devuelve si los recreó.
+     */
+    private fun applyPlan(next: VideoPlan): Boolean {
+        val previous = plan
+        plan = next
+        if (previous?.enabled != next.enabled || previous?.reason != next.reason) {
+            Log.d("OndaraPerf", "canvas ${if (next.enabled) "activo" else "desactivado"}: ${next.reason}" +
+                if (next.enabled) " (ranuras=${next.slots}, ≤${next.maxHeight}p, ≤${next.maxFps} fps, hw=${next.hardwareOnly})" else "")
+        }
+        repository.maxClipHeight = if (next.maxHeight == Int.MAX_VALUE) 0 else next.maxHeight
+        val same = previous != null && previous.slots == next.slots && previous.hardwareOnly == next.hardwareOnly &&
+            previous.maxHeight == next.maxHeight && previous.maxFps == next.maxFps
+        if (same) return false
+        releasePlayers()
+        repeat(next.slots) { slot -> players[slot] = buildPlayer(slot, next) }
+        mutableSurfaces.value = CanvasSurfaces()
+        return true
+    }
+
+    private fun buildPlayer(slot: Int, plan: VideoPlan): ExoPlayer {
+        val renderers = DefaultRenderersFactory(context).apply {
+            if (plan.hardwareOnly) setMediaCodecSelector(HardwareVideo.hardwareOnlySelector)
+        }
+        return ExoPlayer.Builder(context, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(mediaCache.factory)).build().also {
+            it.volume = 0f
+            it.repeatMode = Player.REPEAT_MODE_ONE
+            it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setForceHighestSupportedBitrate(plan.maxHeight == Int.MAX_VALUE)
+                .setMaxVideoSize(Int.MAX_VALUE, plan.maxHeight)
+                .setMaxVideoFrameRate(plan.maxFps)
+                .build()
+            it.setVideoSurface(targets[slot])
+            it.addListener(listener(slot))
+        }
+    }
+
+    private fun releasePlayers() {
+        repeat(2) { players[it]?.release(); players[it] = null; canvases[it] = null }
+    }
+
+    /** Ranura donde se prepara el siguiente clip: la libre con dos, siempre la 0 con una. */
+    private fun nextSlot() = if (slots >= 2) 1 - surfaces.value.active else 0
 
     private fun listener(slot: Int) = object : Player.Listener {
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -131,8 +195,10 @@ class CanvasControllerImpl @Inject constructor(
     private fun reconcile() {
         val scope = session ?: return
         val song = audio.state.value.current
-        val newPolicy = settings.value.videoBackground to environment.allowed(true, settings.value.videoWifiOnly)
-        val changed = songId != song?.id || policy != newPolicy
+        val rebuilt = applyPlan(currentPlan())
+        val enabled = plan?.enabled == true
+        val newPolicy = (settings.value.videoBackground && enabled) to environment.allowed(true, settings.value.videoWifiOnly)
+        val changed = rebuilt || songId != song?.id || policy != newPolicy
         if (changed) {
             songId = song?.id
             policy = newPolicy
@@ -142,7 +208,7 @@ class CanvasControllerImpl @Inject constructor(
             pending = null
             prefetch?.cancel()
             prefetched = emptyList()
-            if (song == null || !settings.value.videoBackground) { unavailable(); return }
+            if (song == null || !settings.value.videoBackground || !enabled) { unavailable(); return }
             // La portada ya está debajo de las superficies. Ocultar el vídeo anterior desde la transición.
             mutableState.value = CanvasState.Loading(song.id)
             players.forEach { it?.stop() }
@@ -151,7 +217,7 @@ class CanvasControllerImpl @Inject constructor(
             load = scope.launch {
                 repository.observeCanvas(song).collect { result ->
                     when (result) {
-                        is CanvasState.Ready -> prepare(1 - surfaces.value.active, result.canvas)
+                        is CanvasState.Ready -> prepare(nextSlot(), result.canvas)
                         is CanvasState.None -> unavailable()
                         else -> if (state.value !is CanvasState.Ready) mutableState.value = result
                     }
@@ -168,7 +234,7 @@ class CanvasControllerImpl @Inject constructor(
             player?.playWhenReady = canvases[slot] != null && (slot == surfaces.value.active || slot == pending || transition != null)
         }
         val state = audio.state.value
-        val next = if (settings.value.videoBackground && state.current != null) {
+        val next = if (settings.value.videoBackground && enabled && plan?.preload == true && state.current != null) {
             upcomingIndices(state.currentIndex, state.queue.size, state.repeatMode == RepeatMode.ALL)
                 .map { state.queue[it] }.distinctBy { it.id }
         } else emptyList()
@@ -199,6 +265,7 @@ class CanvasControllerImpl @Inject constructor(
         mutableState.value = CanvasState.Ready(canvas)
         mutableSurfaces.update { it.copy(active = slot, width = dimensions[slot].first, height = dimensions[slot].second) }
         transition?.cancel()
+        if (slots < 2) return // una ranura: el bucle lo hace REPEAT_MODE_ONE sobre el recorte, sin segundo decodificador
         transition = session?.launch {
             delay(CROSSFADE_MS)
             val spare = 1 - slot
@@ -217,6 +284,7 @@ class CanvasControllerImpl @Inject constructor(
     /** Cruza al inicio preparado 350 ms antes del final; O(1) por tick, sin deriva respecto al audio. */
     @Suppress("ReturnCount") // cada guarda corta el tick sin trabajo
     private fun loop() {
+        if (slots < 2) return
         if (!environment.visible || pending != null || transition != null || load?.isActive == true) return
         if (state.value !is CanvasState.Ready) return
         val slot = surfaces.value.active

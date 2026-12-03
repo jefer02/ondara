@@ -1,0 +1,9 @@
+[
+  {
+    "vid": "0644",
+    "pid": "804a",
+    "name": "TEAC UD-301",
+    "rateChangeDelayMs": 20,
+    "note": "ALSA v6.12 aplica QUIRK_FLAG_CTL_MSG_DELAY (20 ms tras una transferencia de control de clase) a este VID:PID. Aquí se aplica la pausa al configurar el reloj. https://github.com/torvalds/linux/blob/v6.12/sound/usb/quirks.c#L1938-L1943 https://github.com/torvalds/linux/blob/v6.12/sound/usb/quirks.c#L2160-L2162"
+  }
+]

@@ -21,6 +21,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 class YouTubeCanvasProvider(
     private val resolver: StreamResolver,
     private val lyrics: LyricsRepository,
+    /** Altura máxima del clip (0 = sin tope); en el modo ligero 540/720p. */
+    private val maxHeight: () -> Int = { 0 },
     private val allowed: () -> Boolean,
 ) : CanvasProvider {
     // Búsqueda + NewPipe (JS + Rhino): en un móvil puede pasar de 6 s. No bloquea nada: el canvas entra al llegar.
@@ -34,7 +36,7 @@ class YouTubeCanvasProvider(
         val video = findVideo(song)
         PerfLog.record(song.id, "resolucion_video", event, PerfLog.now() - start)
         video ?: return null
-        val stream = video.videoOnly ?: video.muxed ?: return null
+        val stream = video.streamFor(maxHeight()) ?: return null
         val words = withTimeoutOrNull(300) { canvasAttempt { lyrics.cachedLyrics(song.id) } }
         val clip = canvasClip(video.durationSec * 1000L, words)
         return CanvasResult(

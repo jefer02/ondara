@@ -72,11 +72,26 @@ class ThemeSpecTest {
     @Test
     fun `themes differ in more than color`() {
         assertTrue(themes.map { it.navigation }.toSet().containsAll(NavStyle.entries))
-        // CINEMATIC no pertenece a ningún tema: es la elección por defecto del usuario.
-        assertTrue(themes.map { it.playerLayout }.toSet().containsAll(PlayerLayout.entries - PlayerLayout.CINEMATIC))
+        assertTrue(themes.map { it.playerLayout }.toSet().containsAll(PlayerLayout.entries))
         assertTrue(themes.map { it.typography.display }.distinct().size >= 4)
         assertTrue(themes.map { it.shapes }.distinct().size == themes.size)
         assertTrue(themes.map { it.motion }.distinct().size >= 5)
+    }
+
+    @Test
+    fun `cada tema declara su layout de reproductor`() {
+        assertEquals(
+            mapOf(
+                "ondara" to PlayerLayout.CINEMATIC,
+                "cupertino" to PlayerLayout.IMMERSIVE,
+                "dinamico" to PlayerLayout.IMMERSIVE,
+                "mono" to PlayerLayout.MINIMAL,
+                "vinilo" to PlayerLayout.VINYL,
+                "neon" to PlayerLayout.ARTWORK_HERO,
+                "tinta" to PlayerLayout.BENTO,
+            ),
+            themes.associate { it.id to it.playerLayout },
+        )
     }
 
     @Test
@@ -93,6 +108,21 @@ class ThemeSpecTest {
             for (dark in listOf(true, false)) {
                 val issues = ColorMath.contrastIssues(ColorMath.paletteFrom(dominant, vibrant, dark))
                 assertEquals(emptyList<String>(), issues, "dominant=${ColorMath.toHex(dominant)} vibrant=${ColorMath.toHex(vibrant)} dark=$dark")
+            }
+        }
+    }
+
+    @Test
+    fun `dynamic artwork tint keeps text and accent readable on elevated surfaces`() {
+        val foundation = themes.first { it.id == "dinamico" }.colors.dark
+        val samples = listOf("#000000", "#FFFFFF", "#D51637", "#E9DB29", "#181F99").map(ColorMath::parseHex)
+        for (dominant in samples) {
+            for (vibrant in samples) {
+                val palette = ColorMath.paletteFrom(dominant, vibrant, foundation = foundation)
+                assertEquals(emptyList<String>(), ColorMath.contrastIssues(palette))
+                val high = ColorMath.parseHex(palette.surfaceHigh)
+                assertTrue(ColorMath.contrast(ColorMath.parseHex(palette.onMuted), high) >= ColorMath.AA_TEXT)
+                assertTrue(ColorMath.contrast(ColorMath.parseHex(palette.accent), high) >= ColorMath.AA_TEXT)
             }
         }
     }

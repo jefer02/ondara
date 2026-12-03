@@ -15,18 +15,20 @@ import javax.inject.Singleton
 
 @Database(
     entities = [
+        LocalTrack::class, LocalTree::class, LocalScanState::class,
         SongEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class,
         HistoryEntity::class, SearchHistoryEntity::class, LyricsEntity::class, DownloadEntity::class, PageCacheEntity::class,
         PinEntity::class, SavedItemEntity::class, RecentItemEntity::class, SpotifyMatchEntity::class,
         SpotifyPlaylistTrackEntity::class, ArtistTagsEntity::class, CanvasCacheEntity::class, RecentSearchItemEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     // v2: columnas de origen en `playlists` (con valor por defecto) y tablas nuevas; no hay transformación de datos.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 @TypeConverters(Converters::class)
 abstract class OndaraDatabase : RoomDatabase() {
+    abstract fun localTracks(): LocalTrackDao
     abstract fun libraryDao(): LibraryDao
     abstract fun cacheDao(): CacheDao
     abstract fun downloadDao(): DownloadDao
@@ -37,6 +39,8 @@ abstract class OndaraDatabase : RoomDatabase() {
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
+    @Provides fun localTracks(db: OndaraDatabase): LocalTrackDao = db.localTracks()
+
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): OndaraDatabase =

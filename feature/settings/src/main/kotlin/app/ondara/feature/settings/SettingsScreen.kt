@@ -1,5 +1,6 @@
 package app.ondara.feature.settings
 
+import android.content.pm.ApplicationInfo
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,13 +34,16 @@ import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Skeleton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.DevicePerformance
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PerformanceMode
+import app.ondara.core.designsystem.theme.labelEs
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.PerformanceReason
+import app.ondara.core.model.PerformanceStatus
 import app.ondara.core.ui.CollectEffects
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
+import java.util.Locale
 
 private enum class Dialog {
     NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
@@ -52,6 +56,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     val settings = state.settings
     val supportsDither = OndaraTheme.spec.ditherArtwork
     val context = LocalContext.current
+    val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     var dialog by remember { mutableStateOf(Dialog.NONE) }
     var pendingCsv by remember { mutableStateOf<String?>(null) }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
@@ -121,26 +126,19 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
         item(key = "performance", contentType = "setting") {
-            val lowEnd = remember(context) { DevicePerformance.isLowEnd(context) }
-            val lite = DevicePerformance.resolveLite(PerformanceMode.from(settings.performanceMode), lowEnd)
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
-                SettingRow(
-                    "Modo ligero",
-                    subtitle = (if (lowEnd) "Este equipo es de gama baja. " else "") +
-                        (if (lite) "Activo: sin desenfoques, vidrio, vídeo de fondo ni animaciones continuas; vídeo hasta 480p"
-                        else "Inactivo: todos los efectos visuales"),
-                    icon = OndaraIcons.Bolt,
-                )
+                SettingRow("Modo ligero", subtitle = "Reduce efectos en equipos modestos", icon = OndaraIcons.Bolt)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
                 ) {
                     listOf(
-                        PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre", PerformanceMode.FULL to "Nunca",
+                        PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre activo", PerformanceMode.FULL to "Desactivado",
                     ).forEach { (mode, label) ->
                         OndaraChip(label, PerformanceMode.from(settings.performanceMode) == mode, { update { it.copy(performanceMode = mode.name) } })
                     }
                 }
+                if (debuggable) PerformanceDetails(state.performance)
             }
         }
         item(key = "setting-2", contentType = "setting") {
@@ -194,6 +192,16 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Ondara Flow", subtitle = "Radio infinita cuando se acaba la cola",
                 icon = OndaraIcons.Radio) { OndaraSwitch(settings.ondaraFlow, { v -> update { it.copy(ondaraFlow = v) } }) } }
 
+        item(key = "servers", contentType = "setting") {
+            SettingRow("Servidores y extensiones", subtitle = "Navidrome, Jellyfin, Subsonic… streaming sin pérdida",
+                icon = OndaraIcons.Library,
+                onClick = { onNavigate(Nav.Servers) })
+        }
+        item(key = "audio-engine", contentType = "setting") {
+            SettingRow("Motor de audio", subtitle = state.audioEngineSummary,
+                icon = OndaraIcons.Equalizer,
+                onClick = { onNavigate(Nav.AudioEngine) })
+        }
         item(key = "audio-effects", contentType = "setting") {
             SettingRow("Ecualizador y efectos", subtitle = "Curva por salida de audio, AutoEQ, espacialidad y efectos",
                 icon = OndaraIcons.Equalizer,
@@ -281,6 +289,12 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 Modifier.padding(OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 8,
             )
         }
+        section("Depuración")
+        item(key = "perf-overlay", contentType = "setting") {
+            SettingRow("Superposición de FPS y tirones", icon = OndaraIcons.Wave) {
+                OndaraSwitch(settings.perfOverlay, { value -> update { it.copy(perfOverlay = value) } })
+            }
+        }
     }
 
     when (dialog) {
@@ -352,4 +366,26 @@ private fun LazyListScope.section(title: String) {
         Spacer(Modifier.height(OndaraTheme.spacing.lg))
         Label(title, Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm), color = OndaraTheme.colors.accent)
     }
+}
+
+@Composable
+private fun PerformanceDetails(status: PerformanceStatus) {
+    val reason = when (status.reason) {
+        PerformanceReason.USER_DISABLED -> "Desactivado por el usuario"
+        PerformanceReason.USER_ALWAYS -> "Siempre activo por elección del usuario"
+        PerformanceReason.HARDWARE -> "Características del equipo"
+        PerformanceReason.PREVIOUS_SESSION -> "Resultado de la sesión anterior"
+        PerformanceReason.JANK -> "Tirones sostenidos"
+        PerformanceReason.THERMAL -> "Temperatura elevada"
+        PerformanceReason.POWER_SAVER -> "Ahorro de batería"
+    }
+    val automatic = if (status.mode == "AUTO") "Automático activo" else "Automático desactivado"
+    val metrics = status.jankPercent?.let {
+        String.format(Locale.getDefault(), "%.0f %% de fotogramas lentos · p95 %.1f ms", it, status.p95FrameMs)
+    } ?: "Esperando fotogramas con interacción"
+    val budget = String.format(Locale.getDefault(), "%.1f ms", status.frameBudgetMs)
+    Text(
+        "${status.tier.labelEs} · $reason · $automatic\nRendimiento: $metrics (presupuesto $budget)",
+        Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, maxLines = 5,
+    )
 }

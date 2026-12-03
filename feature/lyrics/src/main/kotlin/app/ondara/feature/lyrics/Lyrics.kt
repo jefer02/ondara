@@ -135,7 +135,7 @@ class LyricsViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             combine(
-                player.state.map { it.current?.takeUnless(Song::isLocal) }.distinctUntilChanged { a, b -> a?.id == b?.id },
+                player.state.map { it.current?.takeIf(Song::canShowLyrics) }.distinctUntilChanged { a, b -> a?.id == b?.id },
                 settings.settings.map { it.translateLyrics }.distinctUntilChanged(),
             ) { song, translate -> song to translate }.collect { (song, translate) ->
                 val translationChanged = state.value.translate != translate

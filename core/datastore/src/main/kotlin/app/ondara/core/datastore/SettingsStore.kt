@@ -2,6 +2,7 @@ package app.ondara.core.datastore
 
 import android.content.Context
 import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
@@ -45,12 +46,33 @@ object UserSettingsSerializer : Serializer<UserSettings> {
     }
 }
 
+internal object PlayerLayoutMigration : DataMigration<UserSettings> {
+    override suspend fun shouldMigrate(currentData: UserSettings): Boolean =
+        currentData.legacyPlayerLayout != UserSettings.PLAYER_LAYOUT_THEME
+
+    override suspend fun migrate(currentData: UserSettings): UserSettings {
+        if (!shouldMigrate(currentData)) return currentData
+        val legacy = currentData.legacyPlayerLayout
+        val themeId = currentData.themeId
+        // Cine era el valor por defecto, incluso si estaba escrito en un backup antiguo.
+        val layouts = if (legacy != "CINEMATIC" && themeId.isNotBlank() && themeId !in currentData.playerLayoutByTheme) {
+            currentData.playerLayoutByTheme + (themeId to legacy)
+        } else {
+            currentData.playerLayoutByTheme
+        }
+        return currentData.copy(legacyPlayerLayout = UserSettings.PLAYER_LAYOUT_THEME, playerLayoutByTheme = layouts)
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 @Singleton
 class DataStoreSettingsRepository @Inject constructor(private val store: DataStore<UserSettings>) : SettingsRepository {
     override val settings: Flow<UserSettings> = store.data
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
-        store.updateData { transform(it) }
+        // Un backup antiguo también puede traer el campo global después de inicializar DataStore.
+        store.updateData { PlayerLayoutMigration.migrate(transform(it)) }
     }
 }
 
@@ -65,6 +87,7 @@ abstract class DataStoreModule {
         fun dataStore(@ApplicationContext context: Context): DataStore<UserSettings> = DataStoreFactory.create(
             serializer = UserSettingsSerializer,
             corruptionHandler = ReplaceFileCorruptionHandler { UserSettings() },
+            migrations = listOf(PlayerLayoutMigration),
             produceFile = { File(context.filesDir, "datastore/settings.pb") },
         )
     }

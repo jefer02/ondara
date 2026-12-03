@@ -23,9 +23,11 @@ data class Song(
     val thumbnailUrl: String? = null,
     val explicit: Boolean = false,
     val videoType: MusicVideoType = MusicVideoType.UNKNOWN,
+    val hasLocalLyrics: Boolean = false,
 ) {
     val artistLine: String get() = artists.joinToString(", ") { it.name }
     val isLocal: Boolean get() = id.startsWith(LOCAL_PREFIX)
+    val canShowLyrics: Boolean get() = !isLocal || hasLocalLyrics
 
     companion object {
         const val LOCAL_PREFIX = "local:"

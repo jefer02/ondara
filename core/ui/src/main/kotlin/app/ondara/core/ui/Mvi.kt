@@ -66,6 +66,13 @@ sealed interface Nav {
     data object PlayerSettings : Nav
     data object AudioEffects : Nav
 
+    /** v6: servidores personales y extensiones (streaming Lossless). */
+    data object Servers : Nav
+
+    data object UsbOutput : Nav
+    data object AudioEngine : Nav
+    data object SignalPath : Nav
+
     /** Lista de una categoría de la Biblioteca. */
     data class LibraryCategory(val category: String) : Nav
 }

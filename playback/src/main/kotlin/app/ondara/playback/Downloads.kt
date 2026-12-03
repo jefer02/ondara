@@ -36,6 +36,9 @@ import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.StreamResolver
+import app.ondara.core.domain.provider.ServerRepository
+import app.ondara.core.domain.provider.pickCandidate
+import app.ondara.core.domain.provider.toStreamingTier
 import dagger.Binds
 import dagger.Module
 import dagger.assisted.Assisted
@@ -117,17 +120,30 @@ class DownloadWorker @AssistedInject constructor(
     private val caches: PlaybackCaches,
     private val dao: DownloadDao,
     private val okHttp: OkHttpClient,
+    private val servers: ServerRepository,
 ) : CoroutineWorker(context, params) {
+    /**
+     * URL a descargar: YouTube Music por el resolutor; servidores por su versión del nivel pedido. Las extensiones que
+     * prohíben la caché tampoco permiten descargas.
+     */
+    private suspend fun downloadUrl(id: String, quality: AudioQuality): Pair<String, Map<String, String>> {
+        if (!id.startsWith(SERVER_PREFIX)) return resolver.resolve(id, quality.forYouTube()).url to emptyMap()
+        val provider = servers.providers.value.firstOrNull { id.startsWith(it.id + ":") } ?: error("El servidor de esta canción ya no está configurado")
+        check(provider.capabilities.cacheAllowed) { "${provider.displayName} no permite descargas" }
+        val candidate = pickCandidate(provider.streamCandidates(id), quality.toStreamingTier()) ?: error("Sin versiones descargables")
+        return candidate.url to candidate.headers
+    }
+
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
         val quality = runCatching { AudioQuality.valueOf(inputData.getString(KEY_QUALITY).orEmpty()) }.getOrDefault(AudioQuality.HIGH)
         runCatching { setForeground(foregroundInfo()) }
         return try {
             dao.update(id, DownloadStatus.DOWNLOADING.name, 0f, 0, System.currentTimeMillis())
-            val stream = resolver.resolve(id, quality)
+            val (url, headers) = downloadUrl(id, quality)
             val source = CacheDataSource.Factory().setCache(caches.downloads)
                 .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(okHttp)).createDataSource()
-            val spec = DataSpec.Builder().setUri(stream.url.toUri()).setKey(id).build()
+            val spec = DataSpec.Builder().setUri(url.toUri()).setKey(id).setHttpRequestHeaders(headers).build()
             var lastPercent = -1
             var total = 0L
             val writer = CacheWriter(source, spec, null) { length, cached, _ ->

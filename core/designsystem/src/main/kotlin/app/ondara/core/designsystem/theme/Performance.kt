@@ -3,8 +3,10 @@ package app.ondara.core.designsystem.theme
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import app.ondara.core.model.BudgetSoc
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.ondara.core.model.PerformanceTier
 import java.io.File
 
 /**
@@ -21,6 +23,8 @@ data class DeviceSpecs(
     val maxFreqKhz: Long,
     val littleCoresOnly: Boolean,
     val sdk: Int,
+    /** Identificador del SoC (`Build.SOC_MODEL`, `Build.HARDWARE`, `Build.BOARD` o "Hardware" de cpuinfo), en minúsculas. */
+    val soc: String = "",
 )
 
 /** Modo de rendimiento elegido por el usuario (`UserSettings.performanceMode`). */
@@ -53,7 +57,15 @@ object DevicePerformance {
         (specs.cores in 1..4) ||
         specs.littleCoresOnly ||
         (specs.maxFreqKhz in 1 until LOW_FREQ_KHZ) ||
-        specs.sdk < Build.VERSION_CODES.Q
+        specs.sdk < Build.VERSION_CODES.Q ||
+        isBudgetSoc(specs.soc)
+
+    /**
+     * SoC de gama baja/media-baja por identificador: todos los MediaTek **Helio** (A, P y G, de G25 a G99), los Unisoc
+     * de las series SC9863/T3xx/T6xx y los Snapdragon 4xx/6xx antiguos y Exynos 850. Con estos chips la app arranca en
+     * modo ligero aunque tengan 6–8 GB de RAM o núcleos A75/A76 (G90, G96, G99…). Sin datos → `false`. O(k).
+     */
+    fun isBudgetSoc(soc: String): Boolean = BudgetSoc.matches(soc)
 
     /** El modo que manda: el elegido por el usuario o, en automático, lo que diga el hardware. */
     fun resolveLite(mode: PerformanceMode, lowEnd: Boolean): Boolean = when (mode) {
@@ -70,15 +82,24 @@ object DevicePerformance {
     private fun read(context: Context): DeviceSpecs {
         val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memory = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        val cpuinfo = runCatching { File("/proc/cpuinfo").readText() }.getOrNull()
         return DeviceSpecs(
             totalRamBytes = memory.totalMem,
             lowRamFlag = am?.isLowRamDevice == true,
             cores = Runtime.getRuntime().availableProcessors(),
             maxFreqKhz = maxFrequencyKhz(),
-            littleCoresOnly = runCatching { littleCoresOnly(File("/proc/cpuinfo").readText()) }.getOrDefault(false),
+            littleCoresOnly = cpuinfo?.let { littleCoresOnly(it) } ?: false,
             sdk = Build.VERSION.SDK_INT,
+            soc = socId(cpuinfo),
         )
     }
+
+    /** Todas las pistas del SoC juntas: cualquiera puede ser la que lo identifica según el fabricante. O(n). */
+    private fun socId(cpuinfo: String?): String = listOfNotNull(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else null,
+        Build.HARDWARE, Build.BOARD,
+        cpuinfo?.lineSequence()?.firstOrNull { it.startsWith("Hardware") }?.substringAfter(':')?.trim(),
+    ).joinToString(" ").lowercase()
 
     /** Máximo de `cpuinfo_max_freq` entre todos los núcleos; 0 si el sistema no lo expone. O(c). */
     private fun maxFrequencyKhz(): Long = runCatching {
@@ -103,6 +124,7 @@ object DevicePerformance {
  * continuas y la transición de tema, que son lo que más GPU y CPU gasta en equipos de gama baja.
  */
 val LocalLiteMode = staticCompositionLocalOf { false }
+val LocalPerformanceTier = staticCompositionLocalOf { PerformanceTier.FULL }
 
 /** Acceso inyectable a la clase del equipo (para ViewModels y servicios). */
 @javax.inject.Singleton
@@ -114,3 +136,10 @@ class DeviceClass @javax.inject.Inject constructor(
     /** ¿Va en modo ligero con este ajuste (`UserSettings.performanceMode`)? */
     fun lite(performanceMode: String): Boolean = DevicePerformance.resolveLite(PerformanceMode.from(performanceMode), lowEnd)
 }
+
+val PerformanceTier.labelEs: String
+    get() = when (this) {
+        PerformanceTier.FULL -> "Completo"
+        PerformanceTier.LIGHT -> "Ligero"
+        PerformanceTier.MINIMAL -> "Mínimo"
+    }

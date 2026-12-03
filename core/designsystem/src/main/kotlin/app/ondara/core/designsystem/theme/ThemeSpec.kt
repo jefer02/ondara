@@ -36,10 +36,21 @@ data class ThemeSpec(
     val ditherArtwork: Boolean = false,
     /** `true` para los temas creados en el editor. */
     val custom: Boolean = false,
-)
+    /** Cabeceras, pestañas y mini-reproductor del tema Cupertino. */
+    val cupertinoChrome: Boolean = false,
+) {
+    internal val usesCupertinoChrome: Boolean get() = cupertinoChrome && !custom
+}
 
-/** `BENTO` es el reproductor en bloques del tema Tinta; `CINEMATIC` ("Cine") pone el vídeo de la canción a pantalla completa. */
-enum class PlayerLayout { ARTWORK_HERO, IMMERSIVE, MINIMAL, VINYL, BENTO, CINEMATIC }
+/** `BENTO` es el reproductor en bloques de Tinta; `CINEMATIC` muestra un clip o la portada de fondo. */
+enum class PlayerLayout(val displayName: String) {
+    ARTWORK_HERO("Portada"),
+    IMMERSIVE("Inmersivo"),
+    MINIMAL("Mínimo"),
+    VINYL("Vinilo"),
+    BENTO("Bento"),
+    CINEMATIC("Cine"),
+}
 
 enum class IconStyle { STROKE, HAND_DRAWN }
 

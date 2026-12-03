@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,11 +39,14 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.ondara.core.designsystem.component.BrandElevation
+import app.ondara.core.designsystem.component.FittedTitle
 import app.ondara.core.designsystem.component.Hairline
 import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.OndaraIconButton
 import app.ondara.core.designsystem.component.SectionTitle
 import app.ondara.core.designsystem.component.Skeleton
+import app.ondara.core.designsystem.component.Surface
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.component.staggeredEntry
@@ -51,6 +55,7 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.ListStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.HomeShelf
+import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Song
 
@@ -183,23 +188,67 @@ private fun SongRowContent(
 
 /** Tarjeta cuadrada de carrusel (álbum, playlist, canción) o circular (artista). Los mixes llevan portada generada. */
 @Composable
-fun MusicCard(item: MusicItem, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 148.dp, onLongClick: (() -> Unit)? = null) {
+fun MusicCard(
+    item: MusicItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 148.dp,
+    onLongClick: (() -> Unit)? = null,
+    elevated: Boolean = false,
+) {
+    val card = modifier.width(size).pressable(onClick = onClick, onLongClick = onLongClick)
+    val hasMixCover = item is MusicItem.PlaylistItem && MixIds.isVirtual(item.playlist.id)
+    val bento = OndaraTheme.spec.id == "tinta" && !hasMixCover
+    if (elevated && (OndaraTheme.brandBackground || bento)) {
+        Surface(card, shape = OndaraTheme.shapes.artwork, elevation = BrandElevation.CARD) {
+            MusicCardContent(item, size, elevated = true, fitTitle = true)
+        }
+    } else {
+        MusicCardContent(item, size, modifier = card, fitTitle = elevated)
+    }
+}
+
+@Composable
+private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Modifier, elevated: Boolean = false, fitTitle: Boolean = false) {
     val (title, subtitle, image) = item.display()
     val artist = item is MusicItem.ArtistItem
+    val spacing = OndaraTheme.spacing
+    val cupertino = OndaraTheme.cupertinoChrome
+    val cover = if (elevated) {
+        Modifier.fillMaxWidth().padding(spacing.xs).aspectRatio(1f)
+    } else Modifier.size(size)
+    val shape = if (elevated) OndaraTheme.shapes.medium else OndaraTheme.shapes.artwork
     Column(
-        modifier.width(size).pressable(onClick = onClick, onLongClick = onLongClick),
+        modifier,
         horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         if (item is MusicItem.PlaylistItem) {
-            PlaylistCover(item.playlist, Modifier.size(size))
+            PlaylistCover(
+                item.playlist, cover, shape = shape, showTitle = !elevated && !cupertino,
+                mixSurface = if (elevated) OndaraTheme.targetColors.surface else null,
+            )
         } else {
-            Artwork(image, Modifier.size(size), shape = if (artist) CircleShape else OndaraTheme.shapes.artwork, sizePx = 360)
+            Artwork(image, cover, shape = if (artist) CircleShape else shape, sizePx = 360)
         }
-        Spacer(Modifier.height(OndaraTheme.spacing.sm))
-        val generated = item is MusicItem.PlaylistItem && app.ondara.core.model.MixIds.isVirtual(item.playlist.id)
-        if (!generated) Text(title, style = OndaraTheme.type.bodyStrong, maxLines = 1, textAlign = if (artist) TextAlign.Center else null)
-        if (subtitle.isNotEmpty()) {
-            Text(subtitle, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
+        val generated = item is MusicItem.PlaylistItem && MixIds.isVirtual(item.playlist.id)
+        val caption = if (elevated) {
+            Modifier.padding(horizontal = spacing.md).padding(top = spacing.xs, bottom = spacing.sm)
+        } else Modifier.padding(top = spacing.sm)
+        Column(caption, horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start) {
+            if (elevated || !generated || cupertino) {
+                val type = OndaraTheme.type
+                val titleStyle = if (cupertino) type.bodyStrong.copy(fontWeight = type.body.fontWeight) else type.bodyStrong
+                if (fitTitle) {
+                    val style = if (artist) titleStyle.copy(textAlign = TextAlign.Center) else titleStyle
+                    val shortTitle = if (generated) shortMixTitle(item.playlist.id, title) else title
+                    FittedTitle(title, style = style, shortTitle = shortTitle)
+                } else {
+                    Text(title, style = titleStyle, maxLines = if (cupertino && generated) 2 else 1, textAlign = if (artist) TextAlign.Center else null)
+                }
+            }
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
+            }
         }
     }
 }
@@ -240,14 +289,16 @@ private fun MusicItem.display(): Triple<String, String, String?> = when (this) {
 
 /** Estantería horizontal con título. */
 @Composable
-fun Shelf(shelf: HomeShelf, onItem: (MusicItem) -> Unit, modifier: Modifier = Modifier) {
+fun Shelf(shelf: HomeShelf, onItem: (MusicItem) -> Unit, modifier: Modifier = Modifier, elevated: Boolean = false) {
     Column(modifier.padding(bottom = OndaraTheme.spacing.xl)) {
         if (shelf.title.isNotEmpty()) SectionTitle(shelf.title)
         LazyRow(
             contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen),
             horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md),
         ) {
-            items(shelf.items, key = { it.key }, contentType = { it::class }) { item -> MusicCard(item, { onItem(item) }) }
+            items(shelf.items, key = { it.key }, contentType = { it::class }) { item ->
+                MusicCard(item, { onItem(item) }, elevated = elevated)
+            }
         }
     }
 }

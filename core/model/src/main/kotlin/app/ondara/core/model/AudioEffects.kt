@@ -116,13 +116,3 @@ data class AudioEffectsState(
     /** Hay una app de efectos del sistema que responde a `ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`. */
     val systemPanelAvailable: Boolean = false,
 )
-
-/** Calidad real de lo que suena, para el indicador del reproductor. */
-data class StreamInfo(
-    val codec: String,
-    val bitrate: Int,
-    val sampleRateHz: Int? = null,
-    val itag: Int? = null,
-    val lossless: Boolean = false,
-    val bitDepth: Int? = null,
-)

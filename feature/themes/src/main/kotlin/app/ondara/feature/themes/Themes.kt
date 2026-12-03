@@ -81,10 +81,7 @@ sealed interface ThemesEvent {
     data class Delete(val id: String) : ThemesEvent
     data class Import(val json: String) : ThemesEvent
 
-    /**
-     * Guarda y aplica un tema. [applyPlayerLayout] = el usuario cambió el layout del reproductor en el editor:
-     * entonces Ajustes > Reproductor pasa a "Según el tema"; si no, se respeta la elección previa (Cine por defecto).
-     */
+    /** Si [applyPlayerLayout] está activo, el tema guardado usa el layout que se eligió en el editor. */
     data class Save(val spec: ThemeSpec, val applyPlayerLayout: Boolean = false) : ThemesEvent
 }
 
@@ -115,7 +112,12 @@ class ThemesViewModel @Inject constructor(
                 viewModelScope.launch { settings.update { it.copy(themeId = event.id) } }
             }
             is ThemesEvent.Delete -> viewModelScope.launch {
-                if (state.value.activeId == event.id) settings.update { it.copy(themeId = ThemeStore.DEFAULT_ID) }
+                settings.update {
+                    it.copy(
+                        themeId = if (it.themeId == event.id) ThemeStore.DEFAULT_ID else it.themeId,
+                        playerLayoutByTheme = it.playerLayoutByTheme - event.id,
+                    )
+                }
                 store.delete(event.id)
             }
             is ThemesEvent.Import -> viewModelScope.launch {
@@ -295,10 +297,9 @@ fun ThemePreview(spec: ThemeSpec, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Ajustes tras "Guardar y aplicar" un tema. Si el usuario cambió el layout del reproductor en el editor, pasa a
- * "Según el tema": sin esto el layout elegido nunca se veía, porque un `playerLayout` explícito ("CINEMATIC" por
- * defecto) tiene prioridad sobre el del tema en `resolvePlayerLayout` (causa raíz del P7 de v3). O(1).
- */
+/** Al cambiar el layout en el editor se elimina la preferencia del tema guardado. O(n) en el número de preferencias. */
 internal fun settingsAfterThemeSave(current: UserSettings, themeId: String, applyPlayerLayout: Boolean): UserSettings =
-    current.copy(themeId = themeId, playerLayout = if (applyPlayerLayout) UserSettings.PLAYER_LAYOUT_THEME else current.playerLayout)
+    current.copy(
+        themeId = themeId,
+        playerLayoutByTheme = if (applyPlayerLayout) current.playerLayoutByTheme - themeId else current.playerLayoutByTheme,
+    )
