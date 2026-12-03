@@ -34,9 +34,10 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 | 3 | tema-navegacion | Codex gpt-6.2-astra / high | hecha (merge 109a30f): píldora Inicio/Buscar/Biblioteca/Ondara, hub «Ondara», minirreproductor. Codex sin cupo antes de compilar; Claude resolvió el conflicto en `Controls.kt`, compiló y probó. Novedades y Radio quedan en el menú de cuenta hasta tema-inicio |
 | 3 | tema-busqueda | Claude | hecha (56a4a84): Codex sin cupo hasta las 9:39; Claude la hizo. Capturas `search_mochy_*.png` |
 | 3 | tema-inicio | Claude | hecha (a293ba5): héroe, secciones, Novedades y Radio dentro de Inicio. Capturas `home_mochy_*.png` |
-| 3 | tutorial interactivo | Codex | pendiente (después del reproductor Mochy) |
-| 3 | audio-lab | Codex | pendiente |
+| 3 | tutorial interactivo | Claude | hecho (edf90ed): 3 páginas de gestos sobre el reproductor real en un marco de teléfono; desde el onboarding y Ajustes → «Ver tutorial». Capturas `tutorial_1_*.png` |
+| 3 | audio-lab-efectos | Codex gpt-6.2-astra / high | en curso: inventario, página AudioLab, velocidad/tono, reverb, 8D, sonoridad, volumen exponencial, visualizador |
+| 3 | audio-lab-salida | Codex gpt-6.2-astra / high | en curso: AudioPass, espacial/Atmos, AutoEQ, proveedores, escenario 3D, mezclador, transiciones |
 
 ## Siguiente paso exacto
-Tutorial interactivo (gestos de `docs/agentes/v8-tema-reproductor-inventario.md`) y audio-lab (incluye «Velocidad»).
-Después: DESIGN.md, informe final `docs/INFORME_v8.md`, lint y detekt. El tutorial interactivo se hará después del reproductor Mochy, porque usa sus gestos reales.
+Revisar y fusionar las dos tareas del laboratorio de audio (fusionar las filas de `docs/agentes/v8-audio-lab-salida.md`
+en la tabla de `AGENT.md`). Después: DESIGN.md, informe final `docs/INFORME_v8.md`, compilación completa, tests, lint y detekt.

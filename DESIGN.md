@@ -189,6 +189,12 @@ El usuario elige el layout en Ajustes › Reproductor (chips que aplican al inst
 reproductor real); "Según el tema" usa el del `ThemeSpec`. Cambiar el layout en el editor de temas lo aplica
 ("Según el tema").
 
+### Tutorial de gestos (v8)
+Pantalla completa con encabezado «Tutorial», subtítulo «Aprende los gestos del reproductor» y «n/3 · tarea».
+El reproductor real va dentro de un marco de teléfono (bisel de 8 dp, #3B3B3B). Una nota (#2C2C2C, tinta #ADADAD)
+explica cada gesto durante 2 s y luego se retira. «Siguiente paso» se activa al completar las tareas de la página;
+«Omitir» sale en cualquier momento.
+
 ## Perfil
 
 El bento muestra la foto grande, el nombre, el ánimo, la canción del día, las estadísticas y

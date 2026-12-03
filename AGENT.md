@@ -712,3 +712,8 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
 107. Inicio del tema Ondara: héroe al 60 % con lo que suena o «Continuar»; en modo claro el texto del héroe usa
     el color del tema (la referencia solo existe en oscuro). Pendiente: collages 2×2 de listas de la comunidad
     (faltan las portadas de sus canciones).
+108. Tutorial interactivo: tres páginas (portada: mantener y deslizar; letra: abrir y cerrar; chevrón y códec) que
+    se completan con el reproductor `MOCHY` real, escalado dentro de un marco de teléfono con canciones de
+    demostración generadas (no se usan las imágenes del tutorial de Mochy). Las tareas se detectan con los eventos
+    del reproductor y su panel abierto (`onPanel`). Se abre desde el onboarding y desde Ajustes → «Ver tutorial»,
+    junto a «Acerca de Ondara», para no desplazar el resto de Ajustes.
