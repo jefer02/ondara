@@ -694,3 +694,21 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
 99. Kotlin 2.4 mantiene strong skipping por defecto. `-Pondara.composeReports=true` escribe informes y métricas
     en el directorio de compilación de cada módulo Compose. R8 sigue desactivado por defecto en release;
     `-Pondara.minify=true` permite probar el modo completo (predeterminado de AGP 9) en el teléfono.
+100. Reproductor Cupertino: velo adaptativo sobre la portada (20 %, hasta 72 % con portadas claras) en lugar de
+    atenuarla al 40 %; glifos blancos sin cuadro de acento. `CupertinoPlayerContrastTest` exige ≥ 4.5:1.
+101. Descargas: ante 403/410 se vuelve a resolver la URL y se reanuda por rangos; la longitud final se
+    verifica; estados PAUSED y NO_SPACE. Auditoría en `docs/bugs/DESCARGAS_v8.md`.
+102. Onboarding v8 (`onboardingVersion = ONBOARDING_V8`): perfil con tarjeta de identidad, sonda de desenfoque
+    durante la tarjeta (propone desactivarlo si da lento y guarda el % medido), importación y «Todo listo».
+    Quien ya hizo el onboarding anterior ve solo «Bienvenido de nuevo».
+103. La interfaz de Mochy se activa con `ThemeSpec.mochyChrome` (solo `ondara.json`); los temas personalizados
+    (`custom`) y los demás temas conservan la interfaz clásica, que sigue teniendo sus tests.
+104. Tema Ondara: pestañas Inicio, Buscar, Biblioteca y Ondara (hub con laboratorio de audio y ajustes rápidos).
+    Novedades y Radio pasan a secciones de Inicio con acceso a su pantalla (y al menú de cuenta).
+105. Reproductor `PlayerLayout.MOCHY` («Ondara»), predeterminado del tema Ondara; sus gestos están en
+    `docs/agentes/v8-tema-reproductor-inventario.md` y son la base del tutorial interactivo.
+106. Búsqueda del tema Ondara: chips Todo/Música/Artista/Video/Álbum/Playlist, «Resultados principales» con una
+    tarjeta y «Coincidencias exactas». `SearchFilter.VIDEOS` va al final del enum.
+107. Inicio del tema Ondara: héroe al 60 % con lo que suena o «Continuar»; en modo claro el texto del héroe usa
+    el color del tema (la referencia solo existe en oscuro). Pendiente: collages 2×2 de listas de la comunidad
+    (faltan las portadas de sus canciones).

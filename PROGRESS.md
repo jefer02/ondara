@@ -32,9 +32,11 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 | 2 | onboarding | Claude | hecha: Codex se quedó sin cupo antes de empezar; Claude lo escribió (tarjeta de identidad, sonda de desenfoque, importación, versión corta «bienvenido de nuevo»). Capturas `docs/verificacion/v8/onboarding_*.png` |
 | 3 | tema-reproductor | Codex gpt-6.2-astra / high | hecha (merge 3ce8af1): layout `MOCHY` («Ondara») por defecto en el tema Ondara; gestos en `docs/agentes/v8-tema-reproductor-inventario.md`. Codex se quedó sin cupo justo al terminar; Claude revisó y probó (80 tests) |
 | 3 | tema-navegacion | Codex gpt-6.2-astra / high | hecha (merge 109a30f): píldora Inicio/Buscar/Biblioteca/Ondara, hub «Ondara», minirreproductor. Codex sin cupo antes de compilar; Claude resolvió el conflicto en `Controls.kt`, compiló y probó. Novedades y Radio quedan en el menú de cuenta hasta tema-inicio |
-| 3 | tema-inicio, tema-busqueda | Codex | pendiente (después de navegación y reproductor) |
+| 3 | tema-busqueda | Claude | hecha (56a4a84): Codex sin cupo hasta las 9:39; Claude la hizo. Capturas `search_mochy_*.png` |
+| 3 | tema-inicio | Claude | hecha (a293ba5): héroe, secciones, Novedades y Radio dentro de Inicio. Capturas `home_mochy_*.png` |
 | 3 | tutorial interactivo | Codex | pendiente (después del reproductor Mochy) |
 | 3 | audio-lab | Codex | pendiente |
 
 ## Siguiente paso exacto
-Ola 3: tema-inicio (absorbe Novedades y Radio) y tema-busqueda; después tutorial y audio-lab (añadir «Velocidad»). El tutorial interactivo se hará después del reproductor Mochy, porque usa sus gestos reales.
+Tutorial interactivo (gestos de `docs/agentes/v8-tema-reproductor-inventario.md`) y audio-lab (incluye «Velocidad»).
+Después: DESIGN.md, informe final `docs/INFORME_v8.md`, lint y detekt. El tutorial interactivo se hará después del reproductor Mochy, porque usa sus gestos reales.
