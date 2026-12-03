@@ -3,15 +3,18 @@ package app.ondara.feature.player
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
@@ -26,10 +29,15 @@ import kotlin.math.roundToInt
 
 /** Metadatos de altura constante; O(n) al medir los n caracteres. */
 @Composable
-internal fun PlayerMetadata(song: Song, modifier: Modifier = Modifier, foreground: Color = OndaraTheme.colors.onBackground) {
+internal fun PlayerMetadata(
+    song: Song,
+    modifier: Modifier = Modifier,
+    foreground: Color = OndaraTheme.colors.onBackground,
+    secondary: Color = foreground,
+) {
     Column(modifier) {
         PlayerSingleLine(song.title, OndaraTheme.type.title, foreground)
-        PlayerSingleLine(song.artistLine, OndaraTheme.type.body, foreground)
+        PlayerSingleLine(song.artistLine, OndaraTheme.type.body, secondary)
     }
 }
 
@@ -46,26 +54,56 @@ internal fun PlayerSingleLine(text: String, style: TextStyle, color: Color, cent
 internal fun PlayerTransport(
     player: PlayerState, onEvent: (PlayerEvent) -> Unit, playModifier: Modifier = Modifier,
     foreground: Color = OndaraTheme.colors.onBackground,
+    cupertino: Boolean = false,
 ) {
     val colors = OndaraTheme.colors
+    val tokens = OndaraTheme.cupertinoPlayer
+    val accent = if (cupertino) cupertinoPlayerAccent() else colors.accent
     Row(Modifier.fillMaxWidth().padding(vertical = OndaraTheme.spacing.sm),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         OndaraIconButton(OndaraIcons.Shuffle, "Aleatorio", { onEvent(PlayerEvent.ToggleShuffle) },
-            tint = if (player.shuffle) colors.accent else foreground)
-        OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) }, tint = foreground)
-        PlayPauseButton(player.isPlaying, { onEvent(PlayerEvent.TogglePlay) }, playModifier,
-            size = OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
-            container = colors.accent, content = colors.onAccent)
-        OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.hasNext)
+            tint = if (player.shuffle) accent else foreground)
+        if (cupertino) {
+            OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },
+                tint = foreground, size = tokens.skipGlyph)
+            OndaraIconButton(
+                if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play,
+                if (player.isPlaying) "Pausar" else "Reproducir",
+                { onEvent(PlayerEvent.TogglePlay) },
+                playModifier, tint = foreground, size = tokens.playGlyph, haptic = true,
+            )
+            OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) },
+                tint = if (player.hasNext) foreground else tokens.muted, size = tokens.skipGlyph,
+                enabled = player.hasNext, disabledAlpha = tokens.foreground.alpha)
+        } else {
+            OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) }, tint = foreground)
+            PlayPauseButton(player.isPlaying, { onEvent(PlayerEvent.TogglePlay) }, playModifier,
+                size = OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
+                container = colors.accent, content = colors.onAccent)
+            OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.hasNext)
+        }
         OndaraIconButton(if (player.repeatMode == RepeatMode.ONE) OndaraIcons.RepeatOne else OndaraIcons.Repeat,
             "Repetir", { onEvent(PlayerEvent.CycleRepeat) },
-            tint = if (player.repeatMode == RepeatMode.OFF) foreground else colors.accent)
+            tint = if (player.repeatMode == RepeatMode.OFF) foreground else accent)
     }
+}
+
+@Composable
+internal fun cupertinoPlayerAccent(): Color {
+    val accent = OndaraTheme.targetColors.accent
+    val background = OndaraTheme.cupertinoPlayer.lightestBackground
+    return remember(accent, background) { Color(ColorMath.ensureContrast(accent.toArgb(), background.toArgb())) }
 }
 
 /** Acciones comunes sobre la canción real; O(1). */
 @Composable
-internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foreground: Color = OndaraTheme.colors.onBackground, onEffects: () -> Unit = {}) {
+internal fun PlayerBottomActions(
+    song: Song,
+    onPanel: (String) -> Unit,
+    foreground: Color = OndaraTheme.colors.onBackground,
+    onLyrics: (() -> Unit)? = null,
+    onEffects: () -> Unit = {},
+) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         OndaraIconButton(OndaraIcons.Cast, "Dispositivos de audio", { openAudioOutput(context) }, tint = foreground)
@@ -78,6 +116,7 @@ internal fun PlayerBottomActions(song: Song, onPanel: (String) -> Unit, foregrou
                 }, "Compartir canción"))
             }, tint = foreground)
         }
+        if (onLyrics != null) OndaraIconButton(OndaraIcons.Lyrics, "Abrir letra", onLyrics, tint = foreground)
         // Mantener presionado el botón de la cola abre el ecualizador (atajo de v5).
         OndaraIconButton(OndaraIcons.Queue, "Cola · mantén presionado para el ecualizador", { onPanel("Cola") }, tint = foreground, onLongClick = onEffects)
     }

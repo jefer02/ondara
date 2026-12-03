@@ -126,6 +126,7 @@ fun OndaraIconButton(
     enabled: Boolean = true,
     haptic: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    disabledAlpha: Float = 0.35f,
 ) {
     Box(
         modifier
@@ -133,7 +134,7 @@ fun OndaraIconButton(
             .size(maxOf(OndaraTheme.spacing.touch, size + 20.dp))
             .clip(CircleShape)
             .background(container)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.35f },
+            .graphicsLayer { alpha = if (enabled) 1f else disabledAlpha },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription, tint = tint, size = size)
@@ -212,13 +213,20 @@ fun OndaraSlider(
     trackColor: Color = OndaraTheme.colors.onBackground.copy(alpha = 0.18f),
     description: String = "",
     buffered: Float = 0f,
+    cupertino: Boolean = false,
 ) {
     val motion = OndaraTheme.motion
     val haptics = rememberHaptics()
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
-    val shown = if (dragging) dragValue else value.coerceIn(0f, 1f)
-    val thickness by animateFloatAsState(if (dragging) 1f else 0f, motion.bouncy(), label = "sliderThickness")
+    var pressed by remember { mutableStateOf(false) }
+    fun shown() = if (dragging) dragValue else value.coerceIn(0f, 1f)
+    val expanded = dragging || pressed
+    val thickness by animateFloatAsState(
+        if (expanded) 1f else 0f,
+        if (cupertino) motion.spring() else motion.bouncy(),
+        label = "sliderThickness",
+    )
     val currentSeek by rememberUpdatedState(onSeek)
     val currentScrub by rememberUpdatedState(onScrub)
     Canvas(
@@ -227,15 +235,27 @@ fun OndaraSlider(
             .height(OndaraTheme.spacing.touch)
             .semantics {
                 if (description.isNotEmpty()) contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
-                stateDescription = "${(shown * 100).toInt()} %"
+                progressBarRangeInfo = ProgressBarRangeInfo(shown(), 0f..1f)
+                stateDescription = "${(shown() * 100).toInt()} %"
                 setProgress { target ->
                     currentSeek(target.coerceIn(0f, 1f))
                     true
                 }
             }
-            .pointerInput(Unit) {
-                detectTapGestures { offset -> currentSeek((offset.x / size.width).coerceIn(0f, 1f)) }
+            .pointerInput(cupertino) {
+                detectTapGestures(
+                    onPress = {
+                        if (cupertino) {
+                            pressed = true
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                pressed = false
+                            }
+                        }
+                    },
+                    onTap = { offset -> currentSeek((offset.x / size.width).coerceIn(0f, 1f)) },
+                )
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -267,9 +287,12 @@ fun OndaraSlider(
         val radius = CornerRadius(h / 2)
         drawRoundRect(trackColor, Offset(0f, y), Size(size.width, h), radius)
         if (buffered > 0f) drawRoundRect(trackColor, Offset(0f, y), Size(size.width * buffered.coerceIn(0f, 1f), h), radius)
-        drawRoundRect(activeColor, Offset(0f, y), Size(size.width * shown, h), radius)
-        val thumbR = 6.dp.toPx() * (1f - thickness * 0.4f) + 3.dp.toPx() * thickness
-        drawCircle(activeColor, thumbR, Offset((size.width * shown).coerceIn(thumbR, size.width - thumbR), size.height / 2))
+        val filled = size.width * shown()
+        drawRoundRect(activeColor, Offset(0f, y), Size(filled, h), radius)
+        if (!cupertino) {
+            val thumbR = 6.dp.toPx() * (1f - thickness * 0.4f) + 3.dp.toPx() * thickness
+            drawCircle(activeColor, thumbR, Offset(filled.coerceIn(thumbR, size.width - thumbR), size.height / 2))
+        }
     }
 }
 

@@ -60,6 +60,8 @@ object OndaraTheme {
         @Composable @ReadOnlyComposable
         get() = spec.id == ThemeStore.DEFAULT_ID
 
+    val cupertinoPlayer: CupertinoPlayerTokens get() = CupertinoPlayerTokens
+
     val cupertinoChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesCupertinoChrome
 
     /** Colores finales para recursos rasterizados que se generan fuera del hilo principal. */
