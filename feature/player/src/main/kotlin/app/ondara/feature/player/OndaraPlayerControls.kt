@@ -56,9 +56,9 @@ internal fun OndaraSongInfo(
         }
         if (!song.isLocal) OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
             if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos", { onEvent(PlayerEvent.ToggleFavorite) },
-            tint = Color.White.copy(alpha = if (state.favorite) 1f else .85f), size = 18.dp, container = Color.White.copy(alpha = if (state.favorite) .3f else .15f))
+            tint = Color.White.copy(alpha = if (state.favorite) 1f else .85f), size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = if (state.favorite) .3f else .15f))
         OndaraIconButton(OndaraIcons.ChevronDown, "Más opciones", onMenu, tint = Color.White.copy(alpha = .9f),
-            size = 18.dp, container = Color.White.copy(alpha = .15f))
+            size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = .15f))
     }
 }
 
@@ -68,7 +68,7 @@ internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit
         val button = (maxWidth * .21f).coerceIn(64.dp, 96.dp)
         val gap = (maxWidth * .09f).coerceIn(22.dp, 40.dp)
         val motion = OndaraTheme.motion
-        CompositionLocalProvider(LocalOndaraMotion provides motion.copy(pressScale = if (motion.reduced) 1f else .86f)) {
+        CompositionLocalProvider(LocalOndaraMotion provides motion.copy(pressScale = if (motion.reduced) 1f else .86f, pressDamping = .54f, pressStiffness = 720f)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },

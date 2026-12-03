@@ -5,10 +5,10 @@ package app.ondara.feature.player
 import app.ondara.core.model.AudioQualityInfo
 import java.util.Locale
 
-internal fun coverSkip(distance: Float, width: Int, hasNext: Boolean): PlayerEvent? = when {
+internal fun coverSkip(distance: Float, width: Int, hasNext: Boolean, velocity: Float = 0f, fling: Float = Float.POSITIVE_INFINITY): PlayerEvent? = when {
     width <= 0 -> null
-    distance <= -width * .5f && hasNext -> PlayerEvent.Next
-    distance >= width * .5f -> PlayerEvent.Previous
+    (distance <= -width * .5f || velocity < -fling) && velocity < fling && hasNext -> PlayerEvent.Next
+    (distance >= width * .5f || velocity > fling) && velocity > -fling -> PlayerEvent.Previous
     else -> null
 }
 

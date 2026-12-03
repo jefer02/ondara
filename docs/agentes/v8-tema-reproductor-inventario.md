@@ -13,11 +13,11 @@ Referencia GPL-3.0: Mochy Music, árbol app/src/main/kotlin/com/mochyy/mochymusi
 | ui/player/MiniLyricsTicker.kt | Línea activa 17/22 sp, futura 13/17 sp al 38 %, letra sin cantar al 45 %, resorte de línea 0,86/StiffnessLow. |
 | ui/player/PlayerBottomCardStack.kt y PlayerPageTransition.kt | Tarjeta de 46 dp, radio 24 dp, margen 26 dp, texto a 18 dp. Borde 1,15 dp al 8 %, relleno blanco al 2,5 %. Apertura 0,82/230, cierre 1/280. |
 | ui/player/PlayerHandle.kt, SongCarousel.kt | Tirador 100 × 5 dp, centro 10 dp bajo la barra de estado, color en 300 ms. Cambio de pista a media anchura; cambio de página 40 dp en BottomSheetPlayer. |
-| ui/theme/PlayerColorExtractor.kt y CoverThemeColor.kt | Paleta extraída de la carátula y fondo tonal. Ondara dispone de rememberArtworkPalette y ColorMath para la legibilidad. |
+| ui/theme/PlayerColorExtractor.kt y CoverThemeColor.kt | Muestra de 112 px, desde 62 % de altura hasta el borde inferior, máximo 12 colores. Saturación HSL × 0,9 (tope 0,62); luminosidad × 0,5 (0,09–0,3). Ondara dispone de rememberArtworkPalette y ColorMath para la legibilidad. |
 
 ## Gestos del tutorial
 
-- Mantener la portada abre Ajustes de reproductor. Arrastrarla a la izquierda media anchura avanza si hay otra pista; a la derecha retrocede.
+- Mantener la portada abre Ajustes de reproductor. Arrastrarla a la izquierda media anchura avanza si hay otra pista; a la derecha retrocede. También se acepta un lanzamiento que supere 500 dp/s en ese sentido.
 - Tocar el tirador superior minimiza. Arrastrarlo hacia abajo usa el gesto de cierre de Ondara.
 - Tocar el corazón alterna favoritos. Tocar el chevron abre las opciones de la canción.
 - Tocar o arrastrar la barra busca una posición. Tocar la insignia del códec abre Ruta de la señal.

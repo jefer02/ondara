@@ -56,7 +56,7 @@ class PerformanceTierScreenshotTest(private val tier: PerformanceTier) {
         val state = PlayerUiState(
             player = PlayerState(queue = listOf(song), currentIndex = 0, isPlaying = true, durationMs = 214_000),
             canvas = CanvasState.None(song.id),
-            settings = UserSettings(ditherVideo = false),
+            settings = UserSettings(ditherVideo = false, playerLayoutByTheme = mapOf("ondara" to "CINEMATIC")),
             streamInfo = AudioQualityInfo("FLAC", 0, sampleRateHz = 96_000, lossless = true, bitDepth = 24, channels = 2),
         )
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())

@@ -383,6 +383,7 @@ internal fun Progress(
     quality: AudioQualityInfo? = null,
     onSignalPath: (() -> Unit)? = null,
     cupertino: Boolean = false,
+    coverTrack: Boolean = false,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle(0L)
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -394,8 +395,8 @@ internal fun Progress(
         val tokens = OndaraTheme.cupertinoPlayer
         OndaraSlider(
             fraction, onSeek, activeColor = if (cupertino) tokens.progress else foreground,
-            trackColor = if (cupertino) tokens.track else foreground.copy(alpha = .18f),
-            onScrub = { scrub = it }, description = "Posición de reproducción", cupertino = cupertino,
+            trackColor = if (cupertino) tokens.track else foreground.copy(alpha = if (coverTrack) .24f else .18f),
+            onScrub = { scrub = it }, description = "Posición de reproducción", cupertino = cupertino, coverTrack = coverTrack,
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatPosition(scrub?.let { (it * duration).toLong() } ?: position),
