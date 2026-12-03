@@ -32,6 +32,7 @@ internal fun OndaraHubContent(settings: UserSettings, onNavigate: (Nav) -> Unit,
     ScreenScaffold("Ondara", actions = { AvatarButton(onClick = { onNavigate(Nav.Account) }) }) {
         section("Laboratorio de audio")
         item { SettingRow("Ecualizador y efectos", icon = OndaraIcons.Wave, onClick = { onNavigate(Nav.AudioEffects) }) }
+        item { SettingRow("Velocidad", icon = OndaraIcons.Speed, onClick = { onNavigate(Nav.AudioLabSpeed) }) }
         item { SettingRow("Motor de audio", onClick = { onNavigate(Nav.AudioEngine) }) }
         section("Ajustes rápidos")
         item { SettingRow("Tema", onClick = { onNavigate(Nav.Themes) }) }

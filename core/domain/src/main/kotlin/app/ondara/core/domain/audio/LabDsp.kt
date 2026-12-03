@@ -13,6 +13,16 @@ internal class LabDsp(private val rate: Int, channels: Int) {
     private val diffusers = Array(sides) { side -> Array(AllpassTuning.size) { i ->
         Allpass(((AllpassTuning[i] + side * StereoSpread) * rate / 44100.0).roundToInt())
     } }
+    private val predelay = FloatArray((rate * MaxPreDelayMs / 1000).toInt() + 2)
+    private var write = 0
+    private var delay = 0.0
+    private var cutoff = 0.0
+    private var previous = 0f
+    private var highPassed = 0f
+    private val reflected = FloatArray(sides)
+    private var wet = 0.6
+    private var dry = 1.0
+    private var width = 1.0
     private var settings = AudioLabSettings()
     private var phase = 0.0
     private var room = 0.0
@@ -28,6 +38,7 @@ internal class LabDsp(private val rate: Int, channels: Int) {
 
     fun configure(next: AudioLabSettings, position: Float, immediate: Boolean) {
         settings = next
+        cutoff = exp(-2 * PI * next.lowCutHz.coerceIn(20f, 1000f) / rate)
         volumeTarget = next.volumeGain(position).toDouble()
         for (bank in combs) for (comb in bank) {
             comb.set(OffsetRoom + ScaleRoom * next.roomSize.coerceIn(0f, 1f), ScaleDamp * next.damping.coerceIn(0f, 1f))
@@ -39,14 +50,29 @@ internal class LabDsp(private val rate: Int, channels: Int) {
 
     fun process(frame: DoubleArray) {
         val s = settings
-        room = approach(room, if (s.reverb) s.mix.coerceIn(0f, 1f).toDouble() else 0.0)
+        room = approach(room, max(if (s.reverb) s.mix else 0f, if (s.eightD && sides == 2) s.orbitReverb else 0f).coerceIn(0f, 1f).toDouble())
         if (room > 0) {
             val send = ((frame[0] + frame[sides - 1]) * FixedGain).toFloat()
+            predelay[write] = send
+            delay += (s.preDelayMs.coerceIn(0f, 120f) * rate / 1000 - delay).coerceIn(-0.25, 0.25)
+            val read = (write - delay.toInt() + predelay.size) % predelay.size
+            val older = (read - 1 + predelay.size) % predelay.size
+            val delayed = (predelay[read] + (predelay[older] - predelay[read]) * (delay % 1)).toFloat()
+            write = (write + 1) % predelay.size
+            highPassed = (cutoff * (highPassed + delayed - previous)).toFloat()
+            previous = delayed
+            wet = approach(wet, s.wet.coerceIn(0f, 1f).toDouble())
+            dry = approach(dry, s.dry.coerceIn(0f, 1f).toDouble())
+            width = approach(width, s.width.coerceIn(0f, 1f).toDouble())
             for (side in 0 until sides) {
                 var wet = 0f
-                for (comb in combs[side]) wet += comb.process(send + AntiDenormal)
+                for (comb in combs[side]) wet += comb.process(highPassed + AntiDenormal)
                 for (diffuser in diffusers[side]) wet = diffuser.process(wet)
-                frame[side] += room * wet * ScaleWet * 0.6
+                reflected[side] = wet
+            }
+            for (side in 0 until sides) {
+                val reflection = reflected[side] * (1 + width) / 2 + reflected[sides - 1 - side] * (1 - width) / 2
+                frame[side] += room * (reflection * wet * ScaleWet + frame[side] * (dry - 1))
             }
         }
         pan = approach(pan, if (s.eightD) s.depth.coerceIn(0f, 1f).toDouble() else 0.0)
