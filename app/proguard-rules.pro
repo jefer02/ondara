@@ -8,3 +8,19 @@
 -dontwarn org.slf4j.**
 -keepclassmembers class **$$serializer { *; }
 -keepclasseswithmembers class app.ondara.** { kotlinx.serialization.KSerializer serializer(...); }
+
+# Los serializadores de companions y sus tipos genéricos necesitan el contexto de anidación en full mode.
+-keepattributes EnclosingMethod
+-keepclassmembers class app.ondara.** {
+    static ** Companion;
+}
+# Los motores de Ktor se pueden cargar mediante ServiceLoader.
+-keep,allowoptimization class * implements io.ktor.client.engine.HttpClientEngineContainer {
+    public <init>();
+}
+# Room resuelve el nombre de la implementación generada a partir del nombre de la base de datos.
+-keepnames class * extends androidx.room.RoomDatabase
+-keep,allowoptimization class app.ondara.**_Impl extends androidx.room.RoomDatabase { <init>(); }
+# Hilt enlaza las inyecciones en compilación. Sus reglas de consumidor conservan los puntos de entrada.
+# Media3 descubre módulos de decodificación opcionales por nombre.
+-keep,allowoptimization class androidx.media3.decoder.** implements androidx.media3.exoplayer.Renderer { public <init>(...); }

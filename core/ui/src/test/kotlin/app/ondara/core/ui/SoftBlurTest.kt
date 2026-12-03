@@ -5,25 +5,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class SoftBlurTest {
-    @Test
-    fun `un color liso no cambia`() {
-        val src = IntArray(16 * 8) { 0xFF336699.toInt() }
-        val dst = IntArray(src.size)
-        boxBlur(src, dst, 16, 8, 3, horizontal = true)
-        assertTrue(dst.all { it == 0xFF336699.toInt() })
-        boxBlur(dst, src, 16, 8, 3, horizontal = false)
-        assertTrue(src.all { it == 0xFF336699.toInt() })
+    @Test fun conservaUniformesInclusoEnBordesImpares() {
+        for (color in listOf(0, -1, 0x81336699.toInt())) {
+            for (width in listOf(1, 7, 64)) {
+                val src = IntArray(width * 9) { color }
+                assertTrue(dualKawase(src, width, 9).all { it == color })
+            }
+        }
     }
 
-    @Test
-    fun `un punto blanco se reparte en la ventana`() {
-        val w = 11
-        val src = IntArray(w) { if (it == 5) 0xFFFFFFFF.toInt() else 0xFF000000.toInt() }
-        val dst = IntArray(w)
-        boxBlur(src, dst, w, 1, 2, horizontal = true)
-        // 255 / 5 = 51 en las 5 posiciones centrales, negro fuera.
-        assertEquals(0xFF333333.toInt(), dst[3])
-        assertEquals(0xFF333333.toInt(), dst[7])
-        assertEquals(0xFF000000.toInt(), dst[2])
+    @Test fun conservaLaEnergiaDelDameroSinMezclarCanales() {
+        val src = IntArray(64 * 64) { if ((it / 64 + it % 64) % 2 == 0) 0xffff00ff.toInt() else 0xff000000.toInt() }
+        val dst = dualKawase(src, 64, 64)
+        assertTrue(dst.all { it == 0xff800080.toInt() })
+        assertEquals(src.sumOf { it and 255 }.toDouble(), dst.sumOf { it and 255 }.toDouble(), dst.size * 0.5)
     }
 }

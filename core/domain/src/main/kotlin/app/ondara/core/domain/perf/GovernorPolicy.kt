@@ -16,11 +16,12 @@ data class HardwareProfile(
 data class SessionPerformance(val tier: PerformanceTier, val jankPercent: Float)
 
 /** Techo físico y prueba de un solo escalón tras una sesión estable. Tiempo y espacio O(1). */
-fun initialTier(specs: HardwareProfile, previous: SessionPerformance?): PerformanceTier {
+fun initialTier(specs: HardwareProfile, previous: SessionPerformance?, blurProbeJankPercent: Float = -1f): PerformanceTier {
     val ceiling = when {
         specs.lowRam || specs.ramBytes in 1L..(2L shl 30) -> PerformanceTier.MINIMAL
         // Gama baja (incluidos todos los Helio) antes que la clase de rendimiento: siempre arranca en ligero.
         specs.lowEnd || specs.cores in 1..4 || specs.refreshHz in 1f..49f -> PerformanceTier.LIGHT
+        blurProbeJankPercent > BLUR_PROBE_LIMIT -> PerformanceTier.LIGHT
         specs.mediaClass >= 31 -> PerformanceTier.FULL
         else -> PerformanceTier.FULL
     }
@@ -38,11 +39,16 @@ class GovernorPolicy(
     specs: HardwareProfile,
     previous: SessionPerformance?,
     mode: String,
+    blurProbeJankPercent: Float = -1f,
     private val clock: () -> Long = System::nanoTime,
 ) {
-    private var autoTier = initialTier(specs, previous)
+    private var autoTier = initialTier(specs, previous, blurProbeJankPercent)
     private val reactFast = specs.lowEnd || specs.lowRam
-    private var autoReason = if (previous == null) PerformanceReason.HARDWARE else PerformanceReason.PREVIOUS_SESSION
+    private var autoReason = when {
+        autoTier != initialTier(specs, previous) -> PerformanceReason.BLUR_PROBE
+        previous == null -> PerformanceReason.HARDWARE
+        else -> PerformanceReason.PREVIOUS_SESSION
+    }
     private var alwaysTier = PerformanceTier.LIGHT
     private var mode = mode
     private var severe = false
@@ -80,6 +86,14 @@ class GovernorPolicy(
             else -> autoReason
         }
         return PerformanceStatus(if (severe) limited.lower() else limited, reason, mode, percent, p95, 1000f / hz, jankScreen)
+    }
+
+    /** El onboarding puede terminar cuando el gobernador ya está observando la primera sesión. */
+    fun blurProbeMeasured(percent: Float) {
+        if (percent > BLUR_PROBE_LIMIT && autoTier == PerformanceTier.FULL) {
+            autoTier = PerformanceTier.LIGHT
+            autoReason = PerformanceReason.BLUR_PROBE
+        }
     }
 
     fun thermalSevere(value: Boolean) { severe = value }
@@ -184,4 +198,5 @@ class GovernorPolicy(
     private companion object { const val WINDOW = 5_000_000_000L }
 }
 
+private const val BLUR_PROBE_LIMIT = 20f
 private const val SEVERE_RATE = 30f

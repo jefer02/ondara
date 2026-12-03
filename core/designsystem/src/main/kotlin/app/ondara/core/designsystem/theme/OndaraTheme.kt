@@ -33,6 +33,7 @@ data class ArtworkPalette(
     }
 }
 
+private val LocalBlurDisabled = staticCompositionLocalOf { false }
 val LocalThemeSpec = staticCompositionLocalOf<ThemeSpec> { error("OndaraTheme no está en la composición") }
 val LocalOndaraColors = staticCompositionLocalOf<OndaraColors> { error("OndaraTheme no está en la composición") }
 private val LocalTargetColors = staticCompositionLocalOf<OndaraColors?> { null }
@@ -77,10 +78,12 @@ object OndaraTheme {
     /** Compatibilidad con los efectos que distinguen entre completo y ligero. */
     val lite: Boolean @Composable @ReadOnlyComposable get() = LocalLiteMode.current
 
+    val blurDisabled: Boolean @Composable @ReadOnlyComposable get() = LocalBlurDisabled.current
+
     /** `Modifier.blur` en tiempo real permitido: Android 12+ y fuera del modo ligero. */
     val blurEffects: Boolean
         @Composable @ReadOnlyComposable
-        get() = !LocalLiteMode.current && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        get() = !blurDisabled && !LocalLiteMode.current && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
 
     /** Paleta de la portada actual, o una neutra del tema. */
     val artwork: ArtworkPalette
@@ -111,6 +114,7 @@ fun OndaraTheme(
     animateColors: Boolean = true,
     lite: Boolean = LocalLiteMode.current,
     tier: PerformanceTier = if (lite) maxOf(PerformanceTier.LIGHT, LocalPerformanceTier.current) else PerformanceTier.FULL,
+    blurDisabled: Boolean = LocalBlurDisabled.current,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -125,10 +129,16 @@ fun OndaraTheme(
     }
     val shapes = remember(spec.shapes) { spec.shapes.resolve() }
     // En modo ligero el vidrio pasa a mate: todos los componentes ya saben pintarse sin desenfoque (blur = 0).
-    val materials = remember(spec.materials, tier) {
-        spec.materials.resolve().let { if (tier.isLite) it.copy(blur = 0.dp, noise = 0f) else it }
+    val materials = remember(spec.materials, tier, blurDisabled) {
+        val resolved = spec.materials.resolve()
+        when {
+            tier.isLite -> resolved.copy(blur = 0.dp, noise = 0f)
+            blurDisabled -> resolved.copy(blur = 0.dp)
+            else -> resolved
+        }
     }
     CompositionLocalProvider(
+        LocalBlurDisabled provides blurDisabled,
         LocalThemeSpec provides spec,
         LocalOndaraColors provides colors,
         LocalTargetColors provides target,

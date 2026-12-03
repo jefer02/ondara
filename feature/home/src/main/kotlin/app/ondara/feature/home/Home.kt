@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.util.Calendar
 import javax.inject.Inject
 
+@androidx.compose.runtime.Immutable
 data class HomeUiState(
     val loading: Boolean = true,
     val catalogLoading: Boolean = true,

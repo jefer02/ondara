@@ -12,6 +12,22 @@ class GovernorPolicyTest {
     private fun policy(hz: Float = 60f, mode: String = "AUTO") =
         GovernorPolicy(device.copy(refreshHz = hz), null, mode) { now }
 
+    @Test fun laSondaLimitaSoloPorEncimaDelUmbral() {
+        val stable = SessionPerformance(PerformanceTier.LIGHT, 0f)
+        for (probe in listOf(-1f, 0f, 20f)) assertEquals(PerformanceTier.FULL, initialTier(device, stable, probe))
+        assertEquals(PerformanceTier.LIGHT, initialTier(device, stable, 20.1f))
+        assertEquals(PerformanceTier.MINIMAL, initialTier(device.copy(lowRam = true), null, 90f))
+    }
+
+    @Test fun laSondaNuevaRespetaElModoManual() {
+        val policy = policy(mode = "FULL")
+        policy.blurProbeMeasured(35f)
+        assertEquals(PerformanceTier.FULL, policy.status.tier)
+        policy.configure("AUTO", 60f)
+        assertEquals(PerformanceReason.BLUR_PROBE, policy.status.reason)
+        assertEquals(PerformanceTier.LIGHT, policy.status.tier)
+    }
+
     private fun window(policy: GovernorPolicy, startSeconds: Int, slow: Int, ms: Int = 35, active: Boolean = true) {
         now = startSeconds * SECOND
         if (active) policy.interaction()

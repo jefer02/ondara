@@ -10,3 +10,15 @@ plugins {
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.roborazzi) apply false
 }
+
+subprojects {
+    pluginManager.withPlugin("org.jetbrains.kotlin.plugin.compose") {
+        // Kotlin 2.0.20+ activa strong skipping por defecto.
+        if (providers.gradleProperty("ondara.composeReports").orNull.toBoolean()) {
+            extensions.configure<org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension> {
+                reportsDestination.set(layout.buildDirectory.dir("compose-reports"))
+                metricsDestination.set(layout.buildDirectory.dir("compose-metrics"))
+            }
+        }
+    }
+}

@@ -138,6 +138,7 @@ data class AppUiState(
     val ditherArtwork: Boolean = true,
     /** `null` mientras DataStore no ha entregado el primer valor: evita mostrar el onboarding por error. */
     val onboardingDone: Boolean? = null,
+    val blurDisabled: Boolean = false,
     val perfOverlay: Boolean = false,
     val usbBitPerfect: Boolean = false,
     val usbDirect: Boolean = false,
@@ -165,6 +166,7 @@ class AppViewModel @Inject constructor(
             profile = ProfileBadge(prefs, linked.anyConnected),
             ditherArtwork = prefs.ditherArtwork,
             onboardingDone = prefs.onboardingDone,
+            blurDisabled = prefs.blurDisabled,
             perfOverlay = prefs.perfOverlay,
             usbBitPerfect = prefs.usbBitPerfect,
             usbDirect = prefs.usbDirect,
@@ -367,7 +369,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
     val theme = state.theme
 
     ThemeTransitionHost(transition, reduceMotion, themeKey = { viewModel.state.value.theme.id }) {
-        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite, tier = tier) {
+        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite, tier = tier, blurDisabled = state.blurDisabled) {
             val dark = OndaraTheme.colors.isDark
             val view = LocalView.current
             SideEffect {
@@ -409,7 +411,7 @@ private fun AppScaffold(
 ) {
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
-    val haze = if (OndaraTheme.brandBackground || (cupertino && OndaraTheme.lite)) null else rememberHazeState()
+    val haze = if (OndaraTheme.brandBackground || OndaraTheme.materials.blur == 0.dp) null else rememberHazeState()
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -509,7 +511,7 @@ private fun AppScaffold(
         OndaraBackground(
             if (haze != null) Modifier.hazeSource(haze) else Modifier,
             blurredArtwork = {
-                if (state.artworkUrl != null && OndaraTheme.lite) {
+                if (state.artworkUrl != null && !OndaraTheme.blurEffects) {
                     SoftBlurArtwork(state.artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f })
                 } else if (state.artworkUrl != null && OndaraTheme.blurEffects) {
                     Artwork(

@@ -4,7 +4,10 @@ package app.ondara
 
 import android.app.Application
 import android.content.Context
+import android.os.StrictMode
 import android.util.Log
+import app.ondara.core.domain.PerformanceGovernor
+import app.ondara.core.model.PerformanceTier
 import androidx.core.content.edit
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -18,6 +21,9 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.intercept.Interceptor
+import coil3.request.maxBitmapSize
+import coil3.size.Size
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
 import java.io.File
@@ -42,6 +48,8 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     @Inject lateinit var newPipe: dagger.Lazy<NewPipeStrategy>
 
     @Inject lateinit var okHttp: OkHttpClient
+
+    @Inject lateinit var governor: dagger.Lazy<PerformanceGovernor>
 
     @Inject lateinit var settings: SettingsRepository
 
@@ -71,6 +79,10 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     override fun onCreate() {
         super.onCreate()
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
+            StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())
+        }
         PerfLog.sink = { Log.d("OndaraPerf", it) }
         scope.launch { newPipe.get().warmUp() }
         // Espejo del ajuste en SharedPreferences: es lo único legible de forma síncrona en attachBaseContext.
@@ -88,10 +100,30 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
      */
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val lowEnd = DevicePerformance.isLowEnd(this)
+        val tiers = governor.get().tier
+        fun budget(tier: PerformanceTier): Long {
+            val fraction = when (tier) {
+                PerformanceTier.FULL -> 0.25
+                PerformanceTier.LIGHT -> LOW_END_IMAGE_CACHE
+                PerformanceTier.MINIMAL -> 0.08
+            }
+            return (Runtime.getRuntime().maxMemory() * fraction).toLong()
+        }
         return ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { okHttp })) }
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { okHttp }))
+                add(Interceptor { chain ->
+                    val limit = tiers.value.maxArtworkPx
+                    val request = chain.request.newBuilder().maxBitmapSize(Size(limit, limit)).build()
+                    chain.withRequest(request).proceed()
+                })
+            }
             .crossfade(!lowEnd)
-            .apply { if (lowEnd) memoryCache { MemoryCache.Builder().maxSizePercent(context, LOW_END_IMAGE_CACHE).build() } }
+            .memoryCache {
+                MemoryCache.Builder().maxSizeBytes(budget(tiers.value)).build().also { cache ->
+                    scope.launch { tiers.collect { cache.maxSize = budget(it) } }
+                }
+            }
             .build()
     }
 

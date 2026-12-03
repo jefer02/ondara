@@ -127,7 +127,12 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         }
         item(key = "performance", contentType = "setting") {
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
-                SettingRow("Modo ligero", subtitle = "Reduce efectos en equipos modestos", icon = OndaraIcons.Bolt)
+                SettingRow("Modo ligero", subtitle = buildString {
+                    append("Nivel: ${state.performance.tier.labelEs}")
+                    if (settings.blurProbeJankPercent >= 0f) {
+                        append(" · Sonda de desenfoque: %.1f %% de tirones".format(settings.blurProbeJankPercent))
+                    }
+                }, icon = OndaraIcons.Bolt)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
@@ -139,6 +144,11 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                     }
                 }
                 if (debuggable) PerformanceDetails(state.performance)
+            }
+        }
+        item(key = "blur-disabled", contentType = "setting") {
+            SettingRow("Desactivar desenfoque", icon = OndaraIcons.Palette) {
+                OndaraSwitch(settings.blurDisabled, { value -> update { it.copy(blurDisabled = value) } })
             }
         }
         item(key = "setting-2", contentType = "setting") {
@@ -375,6 +385,7 @@ private fun PerformanceDetails(status: PerformanceStatus) {
         PerformanceReason.USER_ALWAYS -> "Siempre activo por elección del usuario"
         PerformanceReason.HARDWARE -> "Características del equipo"
         PerformanceReason.PREVIOUS_SESSION -> "Resultado de la sesión anterior"
+        PerformanceReason.BLUR_PROBE -> "Resultado de la sonda de desenfoque"
         PerformanceReason.JANK -> "Tirones sostenidos"
         PerformanceReason.THERMAL -> "Temperatura elevada"
         PerformanceReason.POWER_SAVER -> "Ahorro de batería"
