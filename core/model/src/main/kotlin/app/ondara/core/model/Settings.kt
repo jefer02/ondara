@@ -75,10 +75,24 @@ data class UserSettings(
     /** Layout elegido por id de tema. Sin entrada se usa el layout definido por el tema. */
     val playerLayoutByTheme: Map<String, String> = emptyMap(),
     val usbDirect: Boolean = false,
+    // --- v8 (Mochy): perfil con tarjeta de identidad, onboarding nuevo y tutorial. ---
+    /** Número de la tarjeta de identidad ("PERFIL USR#<n>"); 0 = aún sin asignar (se genera al crear el perfil). */
+    val profileTag: Long = 0,
+    /** Versión del onboarding completada: 0 = ninguno, 1 = el de v2–v7, [ONBOARDING_V8] = el de Mochy. */
+    val onboardingVersion: Int = 0,
+    /** El usuario terminó u omitió el tutorial interactivo del reproductor. */
+    val tutorialDone: Boolean = false,
+    /** "Desactivar desenfoque" (aviso de rendimiento del onboarding o Ajustes): sin blur en ningún nivel. */
+    val blurDisabled: Boolean = false,
+    /** Resultado de la medición del onboarding: % de fotogramas lentos con blur (−1 = sin medir). */
+    val blurProbeJankPercent: Float = -1f,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"
         const val PLAYER_LAYOUT_THEME = "THEME"
         const val PERFORMANCE_AUTO = "AUTO"
+
+        /** Versión del onboarding de Mochy (v8). Quien tenga `onboardingDone` y una versión menor ve la versión corta. */
+        const val ONBOARDING_V8 = 2
     }
 }
