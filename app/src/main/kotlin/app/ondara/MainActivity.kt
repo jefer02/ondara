@@ -64,6 +64,10 @@ import app.ondara.core.designsystem.component.LocalHazeState
 import app.ondara.core.designsystem.component.LocalSnackbar
 import app.ondara.core.designsystem.component.LocalStartInset
 import app.ondara.core.designsystem.component.LocalThemeTransition
+import app.ondara.core.designsystem.component.OndaraTabPill
+import app.ondara.core.designsystem.component.OndaraPillGap
+import app.ondara.core.designsystem.component.OndaraPillSide
+import app.ondara.core.designsystem.component.OndaraPillHeight
 import app.ondara.core.designsystem.component.NavItem
 import app.ondara.core.designsystem.component.NavPillHeight
 import app.ondara.core.designsystem.component.NavPillMargin
@@ -351,6 +355,13 @@ private val TABS = listOf(
 )
 private val SEARCH_TAB = NavItem(OndaraIcons.Search, "Buscar")
 
+private val ONDARA_TABS = listOf(
+    NavItem(OndaraIcons.Home, "Inicio") to HomeRoute,
+    SEARCH_TAB to SearchRoute,
+    NavItem(OndaraIcons.Library, "Biblioteca") to LibraryRoute,
+    NavItem(OndaraIcons.Wave, "Ondara") to HubRoute,
+)
+
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
@@ -455,13 +466,16 @@ private fun AppScaffold(
         }
     }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
+    val ondara = OndaraTheme.mochyChrome
     val selected = when {
+        ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
         else -> TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
     }
-    val collapsed = pill && chrome.collapsed
+    val collapsed = pill && !ondara && chrome.collapsed
     val navHeight = when {
         fullscreen -> 0.dp
+        ondara -> OndaraPillHeight + OndaraPillGap
         pill -> NavPillHeight + NavPillMargin
         cupertino -> CupertinoTabBarHeight
         theme.navigation == NavStyle.BOTTOM_BAR -> 58.dp
@@ -552,7 +566,10 @@ private fun AppScaffold(
 
         CompositionLocalProvider(LocalHazeState provides haze, LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp) {
             if (!fullscreen && (!playerExpanded || rail)) {
-                OndaraNavigation(
+                if (ondara) OndaraTabPill(
+                    remember { ONDARA_TABS.map { it.first } }, selected,
+                    { selectTab(ONDARA_TABS[it].second) }, Modifier.align(Alignment.BottomCenter),
+                ) else OndaraNavigation(
                     items = remember { TABS.map { it.first } },
                     selected = selected,
                     onSelect = { index -> selectTab(if (index == TABS.size) SearchRoute else TABS[index].second) },
@@ -569,6 +586,7 @@ private fun AppScaffold(
                 val motion = OndaraTheme.motion
                 val side by animateDpAsState(
                     when {
+                        ondara -> OndaraPillSide
                         collapsed -> NavPillMargin + NavPillHeight + 8.dp
                         cupertino -> OndaraTheme.spacing.sm
                         else -> NavPillMargin
@@ -641,6 +659,7 @@ internal fun NavHostController.navigateTo(nav: Nav) {
 
 /** Pantallas que no deben apilarse dos veces si se abren repetidamente. */
 private fun singleTopRoute(nav: Nav): Any? = when (nav) {
+    Nav.News -> NewsRoute
     Nav.Settings -> SettingsRoute
     Nav.Themes -> ThemesRoute
     Nav.Login -> LoginRoute

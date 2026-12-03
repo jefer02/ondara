@@ -58,6 +58,7 @@ sealed interface Nav {
     data object Account : Nav
     data object Profile : Nav
     data object Search : Nav
+    data object News : Nav
     data object Radio : Nav
     data object SpotifyConnect : Nav
     data object Unmatched : Nav

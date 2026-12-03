@@ -44,6 +44,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object HomeRoute
 
+@Serializable data object HubRoute
+
 @Serializable data object SearchRoute
 
 @Serializable data object LibraryRoute
@@ -117,6 +119,7 @@ fun OndaraNavHost(
         },
     ) {
         composable<HomeRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { HomeScreen(onNavigate, scrollRequest = homeScrollRequest) }
+        composable<HubRoute> { app.ondara.feature.settings.OndaraHub(onNavigate) }
         composable<SearchRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { SearchScreen(onNavigate) }
         composable<LibraryRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { LibraryScreen(onNavigate) }
         composable<NewsRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { NewsScreen(onNavigate) }
