@@ -20,8 +20,8 @@ private val BrandResizableElevation = 12.dp
 private const val BRAND_RESIZABLE_SPOT_ALPHA = 0.42f
 private const val BRAND_OUTLINE_ALPHA = 0.40f
 
-internal val BrandDarkCardSurface = Color(0xFF0F2A32)
-internal val BrandDarkFloatingSurface = Color(0xFF12303A)
+internal val BrandDarkCardSurface = Color(0xFF1C1C1E)
+internal val BrandDarkFloatingSurface = Color(0xFF2C2C2E)
 internal val BrandDarkOutline = Color.White.copy(alpha = 0.08f)
 internal const val BRAND_DARK_NAV_HIGHLIGHT_ALPHA = 0.07f
 

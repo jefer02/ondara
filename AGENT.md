@@ -754,3 +754,6 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
 | Medición (parte 2) | Picos reales, LUFS momentáneo, corto, integrado y rango | Medidores de nivel por bus a partir del PCM procesado; sin LUFS | nueva (parcial) |
 | Cadena del bus (parte 2) | Añade, edita, mueve y elimina efectos; ajusta controles y decaimiento | Ranuras fijas del bus maestro que abren los efectos existentes | nueva (parcial) |
 | Scripts y mezclas (parte 2) | Editor, diagnóstico, importación y guardado de programas y presets | — | excluida · LiveprogEditor depende de un motor de scripts externo |
+109. El tema Ondara pasa a negro (petición del usuario, 2026-12-03): fondo `#000000`, superficies `#1C1C1E` y
+    `#2C2C2E`, texto `#F5F5F7`, acento coral sin cambios y fondo sólido en vez del mesh gradient, para que la
+    portada no tiña el negro. El modo claro no cambia.

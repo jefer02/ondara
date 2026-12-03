@@ -56,7 +56,7 @@ largeTitles, accentPulse, grain
 
 | Tema | Color | Tipografía | Formas | Navegación | Reproductor | Fondo | Rasgo |
 |---|---|---|---|---|---|---|---|
-| **Ondara** | petróleo `#071A20` + coral `#FF6B57` | Space Grotesk / Inter | redondas 12–30, píldoras | píldora de vidrio flotante | `ARTWORK_HERO` | mesh gradient | por defecto |
+| **Ondara** | negro `#000000` (superficies `#1C1C1E`/`#2C2C2E`) + coral `#FF6B57` | Space Grotesk / Inter | redondas 12–30, píldoras | píldora de vidrio flotante | `MOCHY` | sólido | por defecto |
 | **Cupertino** | blanco/negro según sistema + rojo-rosado | Inter 800 | *squircle* | barra inferior de vidrio | `IMMERSIVE` | portada difuminada | títulos grandes que colapsan, separadores finos |
 | **Mono** | negro/blanco + rojo `#FF3B30` | Doto (matriz de puntos) | 2–6 dp, sin blur | riel lateral | `MINIMAL` | sólido | etiquetas en mayúsculas, springs secos |
 | **Vinilo** | marrón cálido + ámbar | Fraunces (serif) | 8–22 | barra inferior | `VINYL` (disco que gira) | sólido + grano | filas en tarjetas |

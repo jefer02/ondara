@@ -812,8 +812,8 @@ fun OndaraDialog(
 }
 
 private val BrandLightBackgroundBottom = Color(0xFFF1F5F6)
-internal val BrandDarkBackgroundTop = Color(0xFF0B232A)
-internal val BrandDarkBackgroundBottom = Color(0xFF061519)
+internal val BrandDarkBackgroundTop = Color(0xFF000000)
+internal val BrandDarkBackgroundBottom = Color(0xFF000000)
 
 internal fun brandBackgroundBottom(dark: Boolean): Color = if (dark) BrandDarkBackgroundBottom else BrandLightBackgroundBottom
 
@@ -845,7 +845,7 @@ fun OndaraBackground(
 }
 
 private fun Modifier.brandBackground(dark: Boolean): Modifier = drawWithCache {
-    // El petróleo gana luz detrás de la cabecera y profundidad bajo los controles flotantes.
+    // En oscuro es negro puro; en claro, el blanco baja a un gris frío bajo los controles flotantes.
     val top = if (dark) BrandDarkBackgroundTop else Color.White
     val brush = Brush.verticalGradient(listOf(top, brandBackgroundBottom(dark)))
     onDrawBehind { drawRect(brush) }
