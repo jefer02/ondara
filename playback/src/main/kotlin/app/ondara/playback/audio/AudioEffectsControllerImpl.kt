@@ -195,6 +195,9 @@ class AudioEffectsControllerImpl @Inject constructor(
         persist()
     }
 
+    override fun mixerPeaks() = hub.mixerPeaks()
+    override fun monitorMixer(active: Boolean) = hub.monitorMixer(active)
+
     private fun saveProfile(profile: EqProfile) {
         val output = _state.value.output
         stored = stored.copy(profiles = stored.profiles + (output.id to profile))

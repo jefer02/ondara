@@ -45,7 +45,7 @@ internal fun CrossmixContent(settings: UserSettings, update: ((UserSettings) -> 
                 }) {
                     Text("Solapamiento · $seconds s", style = OndaraTheme.type.caption)
                     if (!auto) OndaraValueSlider(seconds.toFloat().coerceIn(range), { value -> update { it.copy(crossfadeSeconds = value.roundToInt()) } },
-                        range, steps = (range.endInclusive - range.start).toInt() - 1, description = "Duración del fundido")
+                        range, steps = (range.endInclusive - range.start).toInt(), description = "Duración del fundido")
                 }
             }
         }
