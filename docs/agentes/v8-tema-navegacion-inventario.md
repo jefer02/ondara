@@ -15,4 +15,4 @@ Referencia local GPL-3.0 de realidkroo/Mochy-Music. Rutas relativas al paquete c
 
 La integración mantiene los tres modificadores de transición compartida de Ondara. La tinta procede de su paleta clara u oscura y el glifo de la cuarta pestaña es la onda usada en sus créditos.
 
-El título usa 14/20 sp semibold y la segunda línea 12/16 sp regular (ui/theme/Type.kt). El radio inicial de portada es 6 dp (constants/Dimensions.kt). La presión de barra usa spring 1/420; la de pestaña entra con 1/1600, completa el toque corto en 70 ms y vuelve con 0,38/520 (Press3D.kt y TouchFeedback.kt).
+El título usa 14/20 sp semibold y la segunda línea 12/16 sp semibold, ambos con tracking −0,05 em (ui/theme/Type.kt). El radio inicial de portada es 6 dp (constants/Dimensions.kt). La presión de barra usa spring 1/420; la de pestaña entra con 1/1600, completa el toque corto en 70 ms y vuelve con 0,38/520 (Press3D.kt y TouchFeedback.kt).

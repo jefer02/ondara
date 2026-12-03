@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -117,14 +118,14 @@ internal fun Modifier.navHighlight(pill: NavPillState, tabCount: Int, ink: Color
 internal fun tabPosition(x: Float, slot: Float, tabCount: Int): Float =
     (x / slot - 0.5f).coerceIn(0f, tabCount - 1f)
 
-private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedIndex: () -> Int, onPick: (Int) -> Unit): Modifier =
-    pointerInput(pill, tabCount) {
+private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, rtl: Boolean, selectedIndex: () -> Int, onPick: (Int) -> Unit): Modifier =
+    pointerInput(pill, tabCount, rtl) {
         if (tabCount == 0) return@pointerInput
         coroutineScope {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val slot = size.width.toFloat() / tabCount
-                fun tabAt(x: Float) = tabPosition(if (layoutDirection == LayoutDirection.Rtl) size.width - x else x, slot, tabCount)
+                fun tabAt(x: Float) = tabPosition(if (rtl) size.width - x else x, slot, tabCount)
                 if (!pill.reduced) launch { smoothFrames { pill.lift.animateTo(1f, PillRise) } }
                 launch { pill.moveTo(tabAt(down.position.x)) }
                 var dragging = false
@@ -162,7 +163,7 @@ private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, selectedI
 internal fun Modifier.navPillDrag(pill: NavPillState, tabCount: Int, selectedIndex: Int, onPick: (Int) -> Unit): Modifier {
     val lit by rememberUpdatedState(selectedIndex)
     val pick by rememberUpdatedState(onPick)
-    return navPillGesture(pill, tabCount, { lit }) { pick(it) }
+    return navPillGesture(pill, tabCount, LocalLayoutDirection.current == LayoutDirection.Rtl, { lit }) { pick(it) }
 }
 
 val OndaraPillHeight = 64.dp
