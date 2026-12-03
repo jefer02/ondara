@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -43,6 +44,8 @@ import app.ondara.feature.themes.ThemesScreen
 import kotlinx.serialization.Serializable
 
 @Serializable data object HomeRoute
+
+@Serializable data object HubRoute
 
 @Serializable data object SearchRoute
 
@@ -117,6 +120,13 @@ fun OndaraNavHost(
         },
     ) {
         composable<HomeRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { HomeScreen(onNavigate, scrollRequest = homeScrollRequest) }
+        composable<HubRoute> {
+            if (OndaraTheme.mochyChrome) {
+                app.ondara.feature.settings.OndaraHub(onNavigate)
+            } else {
+                LaunchedEffect(Unit) { navController.popBackStack(HomeRoute, inclusive = false) }
+            }
+        }
         composable<SearchRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { SearchScreen(onNavigate) }
         composable<LibraryRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { LibraryScreen(onNavigate) }
         composable<NewsRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { NewsScreen(onNavigate) }
