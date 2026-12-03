@@ -39,5 +39,5 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 | 3 | audio-lab-salida | Codex gpt-6.2-astra / high + Claude | hecha (merge af8191f): AudioPass, espacial/Atmos, AutoEQ, orden de fuentes, escenario 3D, mezclador, transiciones. Codex sin cupo; Claude revisó, compiló y probó, y reescribió las filas «parte 2» de AGENT.md según lo entregado |
 
 ## Siguiente paso exacto
-Revisar y fusionar las dos tareas del laboratorio de audio (fusionar las filas de `docs/agentes/v8-audio-lab-salida.md`
-en la tabla de `AGENT.md`). Después: DESIGN.md, informe final `docs/INFORME_v8.md`, compilación completa, tests, lint y detekt.
+v8 terminada: informe final en `docs/INFORME_v8.md` (709 tests en verde, detekt y lint en verde). Queda la
+verificación en un teléfono real (sección 6 del informe) y los pendientes de la sección 7.
