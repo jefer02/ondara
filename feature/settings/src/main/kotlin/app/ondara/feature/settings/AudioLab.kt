@@ -40,6 +40,7 @@ fun AudioLab(onNavigate: (Nav) -> Unit, effectsPage: Boolean = false, settings: 
     val lab = prefs.settings.audioLab
     AudioLabContent(lab, effectsPage, state.effects.enabled, state.effects.profile.name, onNavigate,
         { effects.onEvent(AudioEffectsEvent.Enable(it)) }) { transform ->
+        if (!state.effects.enabled && transform(lab).hasEffects && !lab.hasEffects) effects.onEvent(AudioEffectsEvent.Enable(true))
         settings.onEvent(SettingsEvent.Update { it.copy(audioLab = transform(it.audioLab)) })
     }
 }
@@ -56,7 +57,15 @@ internal fun AudioLabContent(lab: AudioLabSettings, effectsPage: Boolean, enable
                 SettingRow("Calidad y transiciones", onClick = { navigate(Nav.Settings) })
             } }
         } else {
-            item { LabCard { Stage { LabVisualizer() }; SwitchRow("Procesamiento de efectos", enabled, enable) } }
+            item { LabCard {
+                FxCardStack(buildList {
+                    if (enabled && lab.reverb) add("Reverberación")
+                    if (enabled && lab.loudness) add("Sonoridad")
+                    if (enabled && lab.eightD) add("Audio 8D")
+                    if (lab.rate != 1f || lab.pitch != 1f) add("Velocidad")
+                    if (enabled && lab.volumeCurve) add("Volumen")
+                })
+                SwitchRow("Procesamiento de efectos", enabled, enable) } }
             item { SpeedCard(lab, edit) }
             item { RoomCard(lab, edit) }
             item { EffectCard("Audio 8D", lab.eightD, { edit { s -> s.copy(eightD = it) } }, { OrbitPicture(lab) }) {
@@ -74,10 +83,11 @@ internal fun AudioLabContent(lab: AudioLabSettings, effectsPage: Boolean, enable
                 Slider("Realce (dB)", lab.boostDb, 0f..12f) { edit { s -> s.copy(boostDb = it) } }
                 Slider("Compresión", lab.compression) { edit { s -> s.copy(compression = it) } }
             } }
-            item { EffectCard("Volumen exponencial", lab.volumeCurve, { edit { s -> s.copy(volumeCurve = it) } }, { VolumeCurvePicture(lab, labVolumePosition()) }) {
+            item { EffectCard("Volumen exponencial", lab.volumeCurve, { edit { s -> s.copy(volumeCurve = it) } }, { VolumeCurvePicture(lab, lab.volumePosition) }) {
                 val presets = listOf(1.6f, 2.2f, 3.2f)
                 Choices(listOf("Suave", "Exponencial", "Pronunciada"), presets.indexOf(lab.exponent)) { i -> edit { it.copy(exponent = presets[i]) } }
                 Slider("Exponente", lab.exponent, 1f..4f) { edit { s -> s.copy(exponent = (it * 10).roundToInt() / 10f) } }
+                Slider("Volumen", lab.volumePosition) { edit { s -> s.copy(volumePosition = it) } }
                 Slider("Límite", lab.limit, 0.2f..1f) { edit { s -> s.copy(limit = it) } }
             } }
         }
@@ -183,23 +193,4 @@ private fun Slider(label: String, value: Float, range: ClosedFloatingPointRange<
     display: String = String.format(Locale.ROOT, "%.2f", value), change: (Float) -> Unit) {
     Label("$label · $display")
     OndaraValueSlider(value, change, range, modifier = Modifier.heightIn(min = 48.dp), description = label)
-}
-
-@Composable
-private fun labVolumePosition(): Float {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    return produceState(1f, context) {
-        val manager = context.getSystemService(android.media.AudioManager::class.java) ?: return@produceState
-        fun refresh() {
-            val stream = android.media.AudioManager.STREAM_MUSIC
-            value = manager.getStreamVolume(stream).toFloat() / manager.getStreamMaxVolume(stream).coerceAtLeast(1)
-        }
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) = refresh()
-        }
-        androidx.core.content.ContextCompat.registerReceiver(context, receiver,
-            android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-        refresh()
-        awaitDispose { context.unregisterReceiver(receiver) }
-    }.value
 }

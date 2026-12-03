@@ -103,7 +103,7 @@ class AudioEffectsControllerImpl @Inject constructor(
             context,
             object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, intent: Intent?) {
-                    if (_state.value.tone.loudness || settings.value.audioLab.volumeCurve) push()
+                    if (_state.value.tone.loudness) push()
                 }
             },
             IntentFilter(VOLUME_CHANGED),
@@ -225,7 +225,7 @@ class AudioEffectsControllerImpl @Inject constructor(
             EffectsConfig(
                 enabled = s.enabled, bypass = s.bypass, bands = bands, preampDb = EqCurve.autoPreampDb(bands),
                 spatial = s.spatial, spatialAllowed = !systemSpatializing,
-                lab = settings.value.audioLab, volume = volume01(),
+                lab = settings.value.audioLab,
             ),
         )
     }

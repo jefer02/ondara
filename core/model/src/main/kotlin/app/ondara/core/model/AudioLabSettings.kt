@@ -28,6 +28,7 @@ data class AudioLabSettings(
     val preDelayMs: Float = 12f,
     val lowCutHz: Float = 180f,
     val orbitReverb: Float = 0.4f,
+    val volumePosition: Float = 1f,
 ) {
     fun room(preset: RoomPreset) = copy(
         mix = preset.mix, roomSize = preset.roomSize, damping = preset.damping,
@@ -38,9 +39,9 @@ data class AudioLabSettings(
     val pitch get() = if (preservePitch) 2f.pow(semitones.coerceIn(-12, 12) / 12f) else rate
     val hasEffects get() = reverb || eightD || loudness || volumeCurve
 
-    /** Atenuación adicional sobre el nivel lineal del control de volumen. */
-    fun volumeGain(position: Float) = if (volumeCurve) {
-        position.coerceIn(0f, 1f).pow(exponent.coerceIn(1f, 4f) - 1f) * limit.coerceIn(0.2f, 1f)
+    /** Ganancia del control digital del laboratorio; el volumen del sistema sigue independiente. */
+    fun volumeGain(position: Float = volumePosition) = if (volumeCurve) {
+        position.coerceIn(0f, 1f).pow(exponent.coerceIn(1f, 4f)) * limit.coerceIn(0.2f, 1f)
     } else 1f
 }
 

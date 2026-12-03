@@ -36,10 +36,10 @@ internal class LabDsp(private val rate: Int, channels: Int) {
     private val step = 1.0 / (rate * 0.05)
     private val release = exp(-1.0 / (rate * 0.12))
 
-    fun configure(next: AudioLabSettings, position: Float, immediate: Boolean) {
+    fun configure(next: AudioLabSettings, immediate: Boolean) {
         settings = next
         cutoff = exp(-2 * PI * next.lowCutHz.coerceIn(20f, 1000f) / rate)
-        volumeTarget = next.volumeGain(position).toDouble()
+        volumeTarget = next.volumeGain().toDouble()
         for (bank in combs) for (comb in bank) {
             comb.set(OffsetRoom + ScaleRoom * next.roomSize.coerceIn(0f, 1f), ScaleDamp * next.damping.coerceIn(0f, 1f))
         }

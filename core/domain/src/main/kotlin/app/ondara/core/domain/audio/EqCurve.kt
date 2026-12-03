@@ -19,7 +19,6 @@ data class EffectsConfig(
     /** `false` cuando el sistema ya espacializa: Ondara Spatial se omite para no duplicar el efecto. */
     val spatialAllowed: Boolean = true,
     val lab: app.ondara.core.model.AudioLabSettings = app.ondara.core.model.AudioLabSettings(),
-    val volume: Float = 1f,
 ) {
     /** Hay algo que procesar (si no, el motor es identidad exacta). */
     val processing: Boolean

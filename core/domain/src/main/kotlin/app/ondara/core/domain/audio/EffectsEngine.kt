@@ -152,7 +152,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             width = if (s.stereoWidth) s.stereoWidthAmount.toDouble() else 0.5,
             spatial = if (s.ondaraSpatial && next.spatialAllowed) s.spatialAmount.toDouble() else 0.0,
         )
-        lab.configure(next.lab, next.volume, immediate)
+        lab.configure(next.lab, immediate)
         config = next
         if (immediate) {
             for (b in 0 until maxBands) { start[b] = target[b]; current[b] = target[b] }
