@@ -13,3 +13,5 @@
 | core/ui/SongMenu.kt, feature/library/Library.kt | Un fallo solo permite quitar. Pendientes y activos comparten porcentaje, sin controles de pausa ni total ocupado. | No se puede gestionar la cola desde Biblioteca. |
 
 Álbum y playlist envían las canciones de la página al repositorio y artista envía sus canciones populares. Los tres leen la calidad de descarga configurada. WorkManager ya persiste las solicitudes aceptadas y el manifiesto declara dataSync. Room v5 guarda estado y calidad como texto.
+
+Al seguir la lista remota hasta InnerTubeClient.playlist se detectó otro límite: la vista carga hasta unas 500 canciones y conserva un token; PlaylistViewModel.Download ignora esa continuación y encola solo lo visible.
