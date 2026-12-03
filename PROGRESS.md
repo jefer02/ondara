@@ -30,10 +30,11 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 | 1 | descargas | Codex gpt-6.2-astra / high | hecha (merge 647e2de): URL fresca ante 403/410, rangos, verificación de longitud, pausa/reanudar, sin espacio; auditoría en `docs/bugs/DESCARGAS_v8.md` |
 | 2 | rendimiento | Codex gpt-6.2-astra / high + Claude | hecha (5b90fcc + merge 565d1d9): Codex se quedó sin cupo a mitad; Claude rescató el trabajo sin commit, lo terminó y resolvió conflictos |
 | 2 | onboarding | Claude | hecha: Codex se quedó sin cupo antes de empezar; Claude lo escribió (tarjeta de identidad, sonda de desenfoque, importación, versión corta «bienvenido de nuevo»). Capturas `docs/verificacion/v8/onboarding_*.png` |
-| 3 | tema-ondara (subtareas) | Codex | pendiente |
+| 3 | tema-reproductor | Codex gpt-6.2-astra / high | hecha (merge 3ce8af1): layout `MOCHY` («Ondara») por defecto en el tema Ondara; gestos en `docs/agentes/v8-tema-reproductor-inventario.md`. Codex se quedó sin cupo justo al terminar; Claude revisó y probó (80 tests) |
+| 3 | tema-navegacion | Codex gpt-6.2-astra / high | hecha (merge 109a30f): píldora Inicio/Buscar/Biblioteca/Ondara, hub «Ondara», minirreproductor. Codex sin cupo antes de compilar; Claude resolvió el conflicto en `Controls.kt`, compiló y probó. Novedades y Radio quedan en el menú de cuenta hasta tema-inicio |
+| 3 | tema-inicio, tema-busqueda | Codex | pendiente (después de navegación y reproductor) |
 | 3 | tutorial interactivo | Codex | pendiente (después del reproductor Mochy) |
 | 3 | audio-lab | Codex | pendiente |
 
 ## Siguiente paso exacto
-Ola 3: añadir `ThemeSpec.mochyChrome` (Claude) y lanzar tema-navegacion y tema-reproductor en paralelo; después
-tema-inicio y tema-busqueda. El tutorial interactivo se hará después del reproductor Mochy, porque usa sus gestos reales.
+Ola 3: tema-inicio (absorbe Novedades y Radio) y tema-busqueda; después tutorial y audio-lab (añadir «Velocidad»). El tutorial interactivo se hará después del reproductor Mochy, porque usa sus gestos reales.

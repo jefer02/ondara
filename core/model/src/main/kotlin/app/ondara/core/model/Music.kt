@@ -121,7 +121,8 @@ data class ArtistPage(
 @Serializable
 data class PlaylistPage(val playlist: Playlist, val songs: List<Song>, val continuation: String? = null)
 
-enum class SearchFilter { ALL, SONGS, ALBUMS, ARTISTS, PLAYLISTS }
+/** `VIDEOS` (v8) va al final para no alterar el orden de los anteriores. */
+enum class SearchFilter { ALL, SONGS, ALBUMS, ARTISTS, PLAYLISTS, VIDEOS }
 
 data class SearchPage(val items: List<MusicItem>, val continuation: String?, val correction: SearchCorrection? = null)
 
