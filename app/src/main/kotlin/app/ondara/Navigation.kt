@@ -27,6 +27,13 @@ import app.ondara.feature.news.NewsScreen
 import app.ondara.feature.player.PlayerSettingsScreen
 import app.ondara.feature.player.PlayerTutorial
 import app.ondara.feature.settings.AudioEffectsScreen
+import app.ondara.feature.settings.AudioPassScreen
+import app.ondara.feature.settings.SpatialDeviceScreen
+import app.ondara.feature.settings.AutoEqScreen
+import app.ondara.feature.settings.ProviderOrderScreen
+import app.ondara.feature.settings.stage.StageScreen
+import app.ondara.feature.settings.mixer.MixerScreen
+import app.ondara.feature.settings.CrossmixSettingsScreen
 import app.ondara.feature.settings.AudioEngineScreen
 import app.ondara.feature.settings.SignalPathScreen
 import app.ondara.feature.settings.ServersScreen
@@ -94,6 +101,13 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object UsbOutputRoute
 
+@Serializable data object AudioPassRoute
+@Serializable data object SpatialDeviceRoute
+@Serializable data object AutoEqRoute
+@Serializable data object ProviderOrderRoute
+@Serializable data object StageRoute
+@Serializable data object MixerRoute
+@Serializable data object CrossmixSettingsRoute
 @Serializable data object AudioEngineRoute
 
 @Serializable data object SignalPathRoute
@@ -147,6 +161,13 @@ fun OndaraNavHost(
         composable<AudioEffectsRoute> { AudioEffectsScreen(onNavigate) }
         composable<ServersRoute> { ServersScreen(onNavigate) }
         composable<UsbOutputRoute> { UsbOutputScreen(onNavigate) }
+        composable<AudioPassRoute> { AudioPassScreen(onNavigate) }
+        composable<SpatialDeviceRoute> { SpatialDeviceScreen(onNavigate) }
+        composable<AutoEqRoute> { AutoEqScreen(onNavigate) }
+        composable<ProviderOrderRoute> { ProviderOrderScreen(onNavigate) }
+        composable<StageRoute> { StageScreen(onNavigate) }
+        composable<MixerRoute> { MixerScreen(onNavigate) }
+        composable<CrossmixSettingsRoute> { CrossmixSettingsScreen(onNavigate) }
         composable<AudioEngineRoute> { AudioEngineScreen(onNavigate) }
         composable<SignalPathRoute> { SignalPathScreen(onNavigate) }
         composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onNavigate) }

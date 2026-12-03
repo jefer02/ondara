@@ -71,6 +71,13 @@ sealed interface Nav {
     data object Servers : Nav
 
     data object UsbOutput : Nav
+    data object AudioPass : Nav
+    data object SpatialDevice : Nav
+    data object AutoEq : Nav
+    data object ProviderOrder : Nav
+    data object Stage : Nav
+    data object Mixer : Nav
+    data object CrossmixSettings : Nav
     data object AudioEngine : Nav
     data object SignalPath : Nav
     /** Tutorial interactivo del reproductor (Ajustes → Ver tutorial). */
