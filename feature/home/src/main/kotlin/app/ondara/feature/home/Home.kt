@@ -60,6 +60,7 @@ sealed interface HomeEvent {
     data class Navigate(val nav: Nav) : HomeEvent
     data object DismissBanner : HomeEvent
     data object PlayReplay : HomeEvent
+
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
     data object HeroPlay : HomeEvent
 }

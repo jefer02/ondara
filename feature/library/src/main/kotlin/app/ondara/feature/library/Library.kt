@@ -40,7 +40,6 @@ import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.ButtonStyle
 import app.ondara.core.designsystem.component.EmptyState
 import app.ondara.core.designsystem.component.Hairline
-import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.OndaraChip
@@ -148,6 +147,7 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { downloads.downloads().collect { setState { copy(downloads = it) } } }
     }
 
+    @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
     override fun onEvent(event: LibraryEvent) {
         when (event) {
             is LibraryEvent.SelectTab -> setState { copy(tab = event.tab) }
@@ -420,6 +420,7 @@ private fun PinNotice(message: String?, onDismiss: () -> Unit, modifier: Modifie
     )
 }
 
+@Suppress("CyclomaticComplexMethod") // cada filtro de la lista añade su bloque de filas
 private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit, onMenu: (Song) -> Unit) {
     val songs = state.songs
     if (songs.isNotEmpty()) {

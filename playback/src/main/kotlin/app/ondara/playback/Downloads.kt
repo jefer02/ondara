@@ -229,6 +229,7 @@ class DownloadWorker @AssistedInject constructor(
         return DownloadSource(candidate.url, "${candidate.cacheKey}:${candidate.tier}:${candidate.quality}", headers = candidate.headers)
     }
 
+    @Suppress("InstanceOfCheckForException") // sin espacio y los demás fallos comparten la misma actualización de estado
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
         val quality = runCatching { AudioQuality.valueOf(inputData.getString(KEY_QUALITY).orEmpty()) }.getOrDefault(AudioQuality.HIGH)
@@ -291,15 +292,12 @@ class DownloadWorker @AssistedInject constructor(
                         }
                     } finally { tmp.delete() }
                 }
-            } catch (e: CancellationException) { throw e }
-            catch (_: java.io.IOException) { /* La portada puede no estar disponible. */ }
+            } catch (e: CancellationException) { throw e } catch (_: java.io.IOException) { /* La portada puede no estar disponible. */ }
         }
         try {
             val cached = lyrics.cachedLyrics(song.id)
             if (cached?.synced != true) lyrics.lyrics(song, forceRefresh = cached != null)
-        }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Algunos proveedores carecen de letra. */ }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Algunos proveedores carecen de letra. */ }
     }
 
     private fun foregroundInfo(percent: Int): ForegroundInfo {

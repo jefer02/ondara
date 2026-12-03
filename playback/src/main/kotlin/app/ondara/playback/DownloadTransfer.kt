@@ -60,6 +60,7 @@ internal class DownloadTransfer(
         return try { attempt() } catch (_: Expired) { attempt() }
     }
 
+    @Suppress("CyclomaticComplexMethod", "ThrowsCount", "ComplexCondition") // cada respuesta HTTP inválida (rango, longitud, 403/410, sin espacio) aborta con su propio error; ver docs/bugs/DESCARGAS_v8.md
     private fun copy(id: String, source: DownloadSource, progress: (Long, Long) -> Unit, active: () -> Unit): Long? {
         val metadata = cache.getContentMetadata(id)
         val previous = metadata.get(EXPECTED, -1L)
@@ -113,6 +114,7 @@ internal class DownloadTransfer(
     }
 
     /** Confirma sólo los bytes escritos al cerrar el fichero, incluso si la lectura fue interrumpida. */
+    @Suppress("NestedBlockDepth") // bucle de lectura con reintento y comprobación de cancelación dentro del flujo abierto
     private fun writeSpan(
         id: String, position: Long, size: Long, input: okio.BufferedSource, buffer: ByteArray, active: () -> Unit,
     ): Long {

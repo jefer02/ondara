@@ -49,7 +49,7 @@ internal fun searchResults(items: List<MusicItem>, filter: SearchFilter, query: 
     }
     val top = equivalentTop ?: firstSong ?: rows.firstOrNull()
     val hero = heroArtist(rows, query)
-    if (mochy) return SearchResults(mochyRows(rows, groups, top, hero), equivalents.toMap())
+    if (mochy) return SearchResults(mochyRows(groups, top, hero), equivalents.toMap())
     return SearchResults(buildList {
         if (hero != null) add(hero.copy(hero = true))
         if (top != null) {
@@ -72,7 +72,7 @@ internal fun searchResults(items: List<MusicItem>, filter: SearchFilter, query: 
  * demás grupos conservan su título. O(n).
  */
 private fun mochyRows(
-    rows: List<SearchResultRow>, groups: Map<String, List<SearchResultRow>>, top: SearchResultRow?, hero: SearchResultRow?,
+    groups: Map<String, List<SearchResultRow>>, top: SearchResultRow?, hero: SearchResultRow?,
 ): List<SearchResultRow> = buildList {
     val card = hero ?: top
     if (card != null) {

@@ -37,7 +37,6 @@ internal class PictureClock {
     }
 }
 
-
 internal class LevelFollower {
     private val scratch = FloatArray(1024)
     var level = 0f
@@ -56,7 +55,6 @@ internal class LevelFollower {
         punch = if (p > punch) p else (punch - dt * 3f).coerceAtLeast(0f)
     }
 }
-
 
 @Composable
 internal fun PictureCanvas(draw: DrawScope.(Float, PictureClock) -> Unit) {
@@ -390,7 +388,6 @@ internal fun OrbitPicture(settings: AudioLabSettings) {
         )
     }
 }
-
 
 @Composable
 internal fun LabVisualizer() {

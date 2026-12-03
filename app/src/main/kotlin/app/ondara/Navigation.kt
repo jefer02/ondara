@@ -97,7 +97,9 @@ import kotlinx.serialization.Serializable
 @Serializable data object PlayerSettingsRoute
 
 @Serializable data object AudioLabSpeedRoute
+
 @Serializable data object AudioEqualizerRoute
+
 @Serializable data object AudioEffectsRoute
 
 @Serializable data object ServersRoute
@@ -105,12 +107,19 @@ import kotlinx.serialization.Serializable
 @Serializable data object UsbOutputRoute
 
 @Serializable data object AudioPassRoute
+
 @Serializable data object SpatialDeviceRoute
+
 @Serializable data object AutoEqRoute
+
 @Serializable data object ProviderOrderRoute
+
 @Serializable data object StageRoute
+
 @Serializable data object MixerRoute
+
 @Serializable data object CrossmixSettingsRoute
+
 @Serializable data object AudioEngineRoute
 
 @Serializable data object SignalPathRoute

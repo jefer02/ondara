@@ -43,7 +43,6 @@ import app.ondara.core.model.PerformanceStatus
 import app.ondara.core.ui.CollectEffects
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
-import java.util.Locale
 
 private enum class Dialog {
     NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
@@ -400,10 +399,11 @@ private fun PerformanceDetails(status: PerformanceStatus) {
         PerformanceReason.POWER_SAVER -> "Ahorro de batería"
     }
     val automatic = if (status.mode == "AUTO") "Automático activo" else "Automático desactivado"
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val metrics = status.jankPercent?.let {
-        String.format(Locale.getDefault(), "%.0f %% de fotogramas lentos · p95 %.1f ms", it, status.p95FrameMs)
+        String.format(locale, "%.0f %% de fotogramas lentos · p95 %.1f ms", it, status.p95FrameMs)
     } ?: "Esperando fotogramas con interacción"
-    val budget = String.format(Locale.getDefault(), "%.1f ms", status.frameBudgetMs)
+    val budget = String.format(locale, "%.1f ms", status.frameBudgetMs)
     Text(
         "${status.tier.labelEs} · $reason · $automatic\nRendimiento: $metrics (presupuesto $budget)",
         Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, maxLines = 5,

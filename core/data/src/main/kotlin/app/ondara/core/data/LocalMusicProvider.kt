@@ -9,7 +9,6 @@ import app.ondara.core.domain.provider.ProviderRegistry
 import app.ondara.core.domain.provider.ProviderSearchResult
 import app.ondara.core.domain.provider.StreamCandidate
 import app.ondara.core.domain.provider.StreamingTier
-import app.ondara.core.model.orderedProviders
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import app.ondara.core.model.Album

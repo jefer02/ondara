@@ -41,6 +41,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-xhdpi")
 class OndaraPlayerScreenshotTest(private val appearance: String, private val cover: String, private val color: Int) {
     @get:Rule val compose = createComposeRule()
+
     @get:Rule val files = TemporaryFolder()
 
     @Test

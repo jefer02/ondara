@@ -3,7 +3,6 @@ package app.ondara.feature.settings.stage
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max

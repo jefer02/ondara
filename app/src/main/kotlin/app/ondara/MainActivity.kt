@@ -315,6 +315,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Falso positivo de lint: es el override público de Activity, no la API restringida de androidx.core.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val steps = when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> 1
@@ -662,6 +664,7 @@ internal fun NavHostController.navigateTo(nav: Nav) {
 }
 
 /** Pantallas que no deben apilarse dos veces si se abren repetidamente. */
+@Suppress("CyclomaticComplexMethod") // tabla plana Nav → ruta, una rama por destino
 private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.News -> NewsRoute
     Nav.Settings -> SettingsRoute

@@ -140,7 +140,6 @@ internal class LabDsp(private val rate: Int, channels: Int) {
 
     companion object {
 
-
         // jezar's freeverb tunings, in samples at 44.1 khz
         private val CombTuning = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617)
         private val AllpassTuning = intArrayOf(556, 441, 341, 225)
@@ -151,8 +150,6 @@ internal class LabDsp(private val rate: Int, channels: Int) {
         private const val ScaleRoom = 0.28f
         private const val OffsetRoom = 0.7f
         private const val MaxPreDelayMs = 150f
-        private const val ToggleSeconds = 0.15f
         private const val AntiDenormal = 1e-18f
-
     }
 }

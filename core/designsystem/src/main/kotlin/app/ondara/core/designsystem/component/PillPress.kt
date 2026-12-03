@@ -51,7 +51,6 @@ private fun Modifier.press3D(
         .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
-
                     val down = awaitPointerEvent(PointerEventPass.Initial)
                         .changes.firstOrNull { it.pressed } ?: continue
 

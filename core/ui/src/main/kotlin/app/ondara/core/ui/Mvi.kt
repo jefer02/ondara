@@ -82,6 +82,7 @@ sealed interface Nav {
     data object CrossmixSettings : Nav
     data object AudioEngine : Nav
     data object SignalPath : Nav
+
     /** Tutorial interactivo del reproductor (Ajustes → Ver tutorial). */
     data object Tutorial : Nav
 

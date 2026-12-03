@@ -26,7 +26,9 @@ class EffectsHub @Inject constructor() {
     val wantsProcessor: Boolean get() = config.enabled
 
     private val meterClients = java.util.concurrent.atomic.AtomicInteger()
+
     @Volatile private var peaks = FloatArray(3)
+
     @Volatile private var measuredAt = 0L
 
     fun monitorMixer(active: Boolean) {

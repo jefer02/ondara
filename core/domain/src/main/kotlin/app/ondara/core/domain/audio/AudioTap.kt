@@ -20,9 +20,12 @@ object AudioTap {
     private val ring = FloatArray(RingSize)
 
     @Volatile private var writeIndex = 0L
+
     @Volatile var sampleRate = 44_100
         private set
+
     @Volatile private var owner = 0
+
     @Volatile private var lastWriteNanos = 0L
 
     @Volatile var listeners = 0

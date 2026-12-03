@@ -11,8 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -162,6 +160,7 @@ class OnboardingViewModel @Inject constructor(
         viewModelScope.launch { accounts.accounts.collect { setState { copy(accounts = it) } } }
     }
 
+    @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
     override fun onEvent(event: OnboardingEvent) {
         when (event) {
             is OnboardingEvent.Name -> setState { copy(name = event.name.take(MAX_USERNAME)) }

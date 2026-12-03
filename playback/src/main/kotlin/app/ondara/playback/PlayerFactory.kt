@@ -122,7 +122,6 @@ class PlaybackCaches @Inject constructor(@ApplicationContext context: Context) {
     val downloads = SimpleCache(File(context.filesDir, "downloads"), NoOpCacheEvictor(), database)
     internal val files = DownloadFiles(downloads)
     val streaming = SimpleCache(File(context.cacheDir, "stream"), LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024), database)
-
 }
 
 /**

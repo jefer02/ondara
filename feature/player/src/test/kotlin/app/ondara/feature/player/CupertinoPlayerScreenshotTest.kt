@@ -46,6 +46,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-xhdpi")
 class CupertinoPlayerScreenshotTest(private val cover: String, private val start: Int, private val end: Int) {
     @get:Rule val compose = createComposeRule()
+
     @get:Rule val files = TemporaryFolder()
 
     @Test

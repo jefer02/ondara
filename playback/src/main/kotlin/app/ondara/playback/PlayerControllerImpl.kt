@@ -569,6 +569,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
+    @Suppress("ComplexCondition") // el offload exige que ninguna etapa altere la señal
     private fun applyOffload(s: UserSettings) {
         // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
         val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && s.audioLab.rate == 1f && s.audioLab.pitch == 1f && !s.skipSilence && s.crossfadeSeconds == 0) {
@@ -598,6 +599,7 @@ class PlayerControllerImpl @Inject constructor(
     /** Bit a bit: un solo AudioTrack; el crossfade mezclaría dos pistas. */
     private fun crossfadeSeconds() = if (routes.cleanAudioRequested) 0 else settings.value.crossfadeSeconds
 
+    @Suppress("CyclomaticComplexMethod") // un bucle de fundido: manual, automático y CrossMix comparten el reloj
     private suspend fun crossfadeLoop() {
         while (scope.isActive) {
             delay(200)

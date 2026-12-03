@@ -141,6 +141,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         for (b in 0 until activeBands) current[b] = start[b].lerp(target[b], t)
     }
 
+    @Suppress("CyclomaticComplexMethod") // fija toda la cadena de una vez para que el cambio sea atómico en el hilo de audio
     private fun apply(next: EffectsConfig, immediate: Boolean) {
         val fs = sampleRate.toDouble()
         val t = if (rampPos >= rampLength) 1.0 else rampPos.toDouble() / rampLength
