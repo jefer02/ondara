@@ -424,7 +424,9 @@ private fun AppScaffold(
 ) {
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
-    val haze = if (OndaraTheme.brandBackground || OndaraTheme.materials.blur == 0.dp) null else rememberHazeState()
+    val ondara = OndaraTheme.mochyChrome
+    val glassEnabled = if (ondara) OndaraTheme.blurEffects else !OndaraTheme.brandBackground
+    val haze = if (glassEnabled && OndaraTheme.materials.blur > 0.dp) rememberHazeState() else null
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -466,7 +468,6 @@ private fun AppScaffold(
         }
     }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
-    val ondara = OndaraTheme.mochyChrome
     val selected = when {
         ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size

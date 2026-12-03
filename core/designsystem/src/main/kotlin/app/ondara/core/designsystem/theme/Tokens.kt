@@ -38,6 +38,9 @@ data class OndaraColors(
     val onBlockMuted: Color = onBackground,
 ) {
     /** Velo para superponer sobre imágenes y que el texto siga siendo legible. */
+    val chromeSurface: Color get() = if (isDark) Color(0xFF131313) else surface
+    val chromeInk: Color get() = if (isDark) Color.White else onBackground
+
     val scrim: Color get() = background.copy(alpha = 0.72f)
 }
 

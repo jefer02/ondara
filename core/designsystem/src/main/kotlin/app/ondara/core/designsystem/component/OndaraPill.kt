@@ -173,12 +173,11 @@ val OndaraPillGap = 8.dp
 @Composable
 fun OndaraTabPill(items: List<NavItem>, selectedIndex: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val pill = rememberNavPill(selectedIndex)
-    val ink = OndaraTheme.colors.onBackground
-    GlassSurface(
+    val ink = OndaraTheme.colors.chromeInk
+    OndaraChromeSurface(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = OndaraPillSide)
             .padding(bottom = OndaraPillGap).height(OndaraPillHeight).pillTilt(!pill.reduced),
         shape = CircleShape,
-        opaque = !OndaraTheme.blurEffects,
     ) {
         Row(Modifier.fillMaxSize().padding(horizontal = NavRowPadding)
             .navPillDrag(pill, items.size, selectedIndex, onPick).navHighlight(pill, items.size, ink)) {

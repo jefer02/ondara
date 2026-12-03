@@ -2,11 +2,11 @@
 // Origen: ui/player/MorphingCover.kt, ui/player/SongCarousel.kt y ui/player/styles/ModuleMiniPlayer.kt
 package app.ondara.core.ui
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,7 +16,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import app.ondara.core.designsystem.component.GlassSurface
+import app.ondara.core.designsystem.component.OndaraChromeSurface
 import app.ondara.core.designsystem.component.OndaraIconButton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
@@ -61,9 +61,9 @@ internal fun OndaraMiniPlayer(
         outgoing = null
     }
     val offset = { remaining.floatValue * direction }
-    GlassSurface(modifier.fillMaxWidth().height(OndaraMiniHeight)
+    OndaraChromeSurface(modifier.fillMaxWidth().height(OndaraMiniHeight)
         .pressable(onClickLabel = "Abrir reproductor", onClick = onExpand),
-        shape = CircleShape, opaque = !OndaraTheme.blurEffects) {
+        shape = RoundedCornerShape(20.dp)) {
         Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).then(artworkModifier).clip(RoundedCornerShape(6.dp))) {
                 outgoing?.let { CoverSlot(it) { offset() - direction } }
@@ -75,23 +75,30 @@ internal fun OndaraMiniPlayer(
                 SongLines(song, offset)
             }
             Spacer(Modifier.width(4.dp))
-            if (reduced) {
-                MiniPlayButton(player.isPlaying, onToggle, playModifier)
-            } else {
-                AnimatedContent(player.isPlaying, modifier = playModifier, transitionSpec = {
-                    (fadeIn(tween(160)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.6f))
-                        .togetherWith(fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.6f))
-                }, label = "reproducción") { playing -> MiniPlayButton(playing, onToggle, Modifier) }
-            }
-            OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
+            MiniPlayButton(player.isPlaying, onToggle, playModifier)
+            OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, size = 19.dp, enabled = player.hasNext, haptic = true)
         }
     }
 }
 
 @Composable
 private fun MiniPlayButton(playing: Boolean, toggle: () -> Unit, modifier: Modifier) {
-    OndaraIconButton(if (playing) OndaraIcons.Pause else OndaraIcons.Play,
-        if (playing) "Pausar" else "Reproducir", toggle, modifier, haptic = true)
+    val reduced = OndaraTheme.motion.reduced
+    var pause by remember { mutableStateOf(playing) }
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(playing, reduced) {
+        if (reduced) {
+            pause = playing
+            scale.snapTo(1f)
+        } else if (pause != playing || scale.value != 1f) {
+            scale.animateTo(0.5f, tween(110, easing = FastOutLinearInEasing))
+            pause = playing
+            scale.animateTo(1f, spring(dampingRatio = 0.34f, stiffness = 420f))
+        }
+    }
+    OndaraIconButton(if (pause) OndaraIcons.Pause else OndaraIcons.Play,
+        if (playing) "Pausar" else "Reproducir", toggle, modifier, haptic = true,
+        size = 32.dp, glyphModifier = Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
 }
 
 @Composable
