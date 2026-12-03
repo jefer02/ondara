@@ -93,6 +93,7 @@ import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
 import app.ondara.core.domain.SyncRepository
 import app.ondara.core.model.Song
+import app.ondara.core.model.UserSettings
 import android.view.MotionEvent
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.LocalDitherArtwork
@@ -165,7 +166,8 @@ class AppViewModel @Inject constructor(
             artworkUrl = artwork,
             profile = ProfileBadge(prefs, linked.anyConnected),
             ditherArtwork = prefs.ditherArtwork,
-            onboardingDone = prefs.onboardingDone,
+            // Quien completó un onboarding anterior a v8 ve una vez la versión corta del nuevo.
+            onboardingDone = prefs.onboardingDone && prefs.onboardingVersion >= UserSettings.ONBOARDING_V8,
             blurDisabled = prefs.blurDisabled,
             perfOverlay = prefs.perfOverlay,
             usbBitPerfect = prefs.usbBitPerfect,

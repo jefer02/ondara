@@ -69,5 +69,6 @@
   "list": "PLAIN",
   "largeTitles": false,
   "accentPulse": false,
-  "grain": 0.0
+  "grain": 0.0,
+  "mochyChrome": true
 }

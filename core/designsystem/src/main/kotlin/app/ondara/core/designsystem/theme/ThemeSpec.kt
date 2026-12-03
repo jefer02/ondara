@@ -38,8 +38,11 @@ data class ThemeSpec(
     val custom: Boolean = false,
     /** Cabeceras, pestañas y mini-reproductor del tema Cupertino. */
     val cupertinoChrome: Boolean = false,
+    /** Interfaz de Mochy en el tema Ondara: barra de pestañas, reproductor, inicio y búsqueda (v8). */
+    val mochyChrome: Boolean = false,
 ) {
     internal val usesCupertinoChrome: Boolean get() = cupertinoChrome && !custom
+    internal val usesMochyChrome: Boolean get() = mochyChrome && !custom
 }
 
 /** `BENTO` es el reproductor en bloques de Tinta; `CINEMATIC` muestra un clip o la portada de fondo. */

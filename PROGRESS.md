@@ -27,12 +27,13 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 |---|---|---|---|
 | 0 | preparación, créditos (cade624), campos de perfil (9c34e54), sonda de blur (a8825e8) | Claude | hecha |
 | 1 | cupertino-player | Codex gpt-6.2-sol / medium + Claude | hecha (merge, 3a3eb4a): Claude cambió la portada atenuada al 40 % por un velo adaptativo (20 % salvo portadas claras) |
-| 1 | descargas | Codex gpt-6.2-astra / high | en curso |
-| 2 | rendimiento | Codex gpt-6.2-astra / high | en curso |
-| 2 | onboarding | Codex | pendiente |
+| 1 | descargas | Codex gpt-6.2-astra / high | hecha (merge 647e2de): URL fresca ante 403/410, rangos, verificación de longitud, pausa/reanudar, sin espacio; auditoría en `docs/bugs/DESCARGAS_v8.md` |
+| 2 | rendimiento | Codex gpt-6.2-astra / high + Claude | hecha (5b90fcc + merge 565d1d9): Codex se quedó sin cupo a mitad; Claude rescató el trabajo sin commit, lo terminó y resolvió conflictos |
+| 2 | onboarding | Claude | hecha: Codex se quedó sin cupo antes de empezar; Claude lo escribió (tarjeta de identidad, sonda de desenfoque, importación, versión corta «bienvenido de nuevo»). Capturas `docs/verificacion/v8/onboarding_*.png` |
 | 3 | tema-ondara (subtareas) | Codex | pendiente |
+| 3 | tutorial interactivo | Codex | pendiente (después del reproductor Mochy) |
 | 3 | audio-lab | Codex | pendiente |
 
 ## Siguiente paso exacto
-Revisar e integrar la ola 1 cuando termine; briefs de la ola 2 listos (`v8-rendimiento.md`, `v8-onboarding.md`).
-El tutorial interactivo se hará después del reproductor Mochy (tema-ondara), porque sus tareas usan sus gestos reales.
+Ola 3: añadir `ThemeSpec.mochyChrome` (Claude) y lanzar tema-navegacion y tema-reproductor en paralelo; después
+tema-inicio y tema-busqueda. El tutorial interactivo se hará después del reproductor Mochy, porque usa sus gestos reales.
