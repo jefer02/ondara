@@ -214,6 +214,12 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 icon = OndaraIcons.Download,
                 onClick = { dialog = Dialog.DOWNLOAD_QUALITY }) }
 
+        item(key = "download-wifi", contentType = "setting") {
+            SettingRow("Solo con Wi-Fi", subtitle = "Descargar en redes sin coste medido", icon = OndaraIcons.Download) {
+                OndaraSwitch(settings.downloadsWifiOnly, { value -> update { it.copy(downloadsWifiOnly = value) } })
+            }
+        }
+
         section("Cuentas")
         item(key = "accounts", contentType = "setting") {
             val youtube = state.accounts.youtube.joinToString(", ") { it.name }.ifBlank { "sin conectar" }

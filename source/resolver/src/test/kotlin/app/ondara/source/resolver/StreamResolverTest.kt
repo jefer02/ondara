@@ -87,6 +87,15 @@ class StreamResolverTest {
         assertTrue(slow.cancelled)
     }
 
+    @Test
+    fun `la descarga vuelve a consultar la estrategia aunque la cache siga vigente`() = runTest {
+        val strategy = Fake("audio")
+        val resolver = StreamResolver(listOf(strategy), cache())
+        resolver.resolve("v", AudioQuality.HIGH)
+        resolver.resolveFresh("v", AudioQuality.HIGH)
+        assertEquals(2, strategy.calls)
+    }
+
     private fun cache() = ResolvedStreamCache(capacity = 2, safetyMarginMs = 60_000) { clock }
 
     @Test

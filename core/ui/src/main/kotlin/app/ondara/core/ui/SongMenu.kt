@@ -71,7 +71,12 @@ class SongActionsViewModel @Inject constructor(
     fun startRadio(song: Song) = player.startRadio(song)
 
     fun toggleDownload(song: Song, current: DownloadInfo?) = viewModelScope.launch {
-        if (current == null) downloads.enqueue(listOf(song), settings.settings.first().downloadQuality) else downloads.remove(song.id)
+        when (current?.status) {
+            null -> downloads.enqueue(listOf(song), settings.settings.first().downloadQuality)
+            DownloadStatus.FAILED, DownloadStatus.NO_SPACE, DownloadStatus.PAUSED -> downloads.enqueue(listOf(song), current.quality)
+            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> downloads.pause(song.id)
+            DownloadStatus.COMPLETED -> downloads.remove(song.id)
+        }
     }
 
     fun downloadAll(songs: List<Song>) = viewModelScope.launch { downloads.enqueue(songs, settings.settings.first().downloadQuality) }
@@ -151,8 +156,11 @@ private fun DownloadAction(download: DownloadInfo?, onClick: () -> Unit) {
         when (status) {
             null -> "Descargar"
             DownloadStatus.COMPLETED -> "Eliminar descarga"
-            DownloadStatus.FAILED -> "Descarga fallida · quitar"
-            else -> "Descargando ${(download.progress * 100).toInt()} % · cancelar"
+            DownloadStatus.FAILED -> "Descarga fallida · Reintentar"
+            DownloadStatus.NO_SPACE -> "Espacio insuficiente · Reintentar"
+            DownloadStatus.PAUSED -> "En pausa · Reanudar"
+            DownloadStatus.QUEUED -> "En cola · Pausar"
+            else -> "Descargando ${(download.progress * 100).toInt()} % · Pausar"
         },
         onClick,
         active = status == DownloadStatus.COMPLETED,

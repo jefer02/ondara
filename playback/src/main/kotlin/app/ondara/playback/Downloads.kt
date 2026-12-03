@@ -4,16 +4,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
-import androidx.core.net.toUri
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheWriter
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -28,17 +25,20 @@ import app.ondara.core.database.DownloadEntity
 import app.ondara.core.database.DownloadWithSong
 import app.ondara.core.database.LibraryDao
 import app.ondara.core.database.toEntity
-import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.CanvasController
+import app.ondara.core.domain.DownloadRepository
+import app.ondara.core.domain.KeyedMutex
+import app.ondara.core.domain.LyricsRepository
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.provider.ServerRepository
+import app.ondara.core.domain.provider.pickCandidate
+import app.ondara.core.domain.provider.toStreamingTier
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.StreamResolver
-import app.ondara.core.domain.provider.ServerRepository
-import app.ondara.core.domain.provider.pickCandidate
-import app.ondara.core.domain.provider.toStreamingTier
 import dagger.Binds
 import dagger.Module
 import dagger.assisted.Assisted
@@ -46,54 +46,141 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import javax.inject.Inject
-import javax.inject.Singleton
+import okhttp3.Request
 
+@OptIn(UnstableApi::class)
+internal class DownloadFiles(private val cache: SimpleCache) {
+    private val writers = KeyedMutex()
+
+    suspend fun <T> edit(id: String, block: suspend () -> T): T = writers.withKey(id, block)
+
+    suspend fun remove(id: String, afterRemoval: suspend () -> Unit) = edit(id) {
+        cache.removeResource(id)
+        afterRemoval()
+    }
+}
+
+private fun coverFile(context: Context, id: String) =
+    File(File(context.filesDir, "download-covers"), UUID.nameUUIDFromBytes(id.toByteArray()).toString())
+
+@OptIn(UnstableApi::class)
 @Singleton
 class DownloadRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: DownloadDao,
     private val libraryDao: LibraryDao,
-    private val caches: PlaybackCaches,
+    private val settings: SettingsRepository,
+    private val playbackCaches: dagger.Lazy<PlaybackCaches>,
 ) : DownloadRepository {
-    override fun downloads(): Flow<List<DownloadInfo>> = dao.downloads().map { list -> list.map { it.toModel() } }
+    private val caches get() = playbackCaches.get()
+    private val commands = KeyedMutex()
 
-    override fun download(songId: String): Flow<DownloadInfo?> = dao.download(songId).map { it?.toModel() }
+    override fun downloads(): Flow<List<DownloadInfo>> = dao.downloads().map { list -> list.filterNot { it.status == REMOVING }.map { it.toModel() } }.flowOn(Dispatchers.IO)
 
-    override suspend fun enqueue(songs: List<Song>, quality: AudioQuality) {
-        val remoteSongs = songs.filterNot(Song::isLocal)
-        if (remoteSongs.isEmpty()) return
-        libraryDao.upsertSongs(remoteSongs.map { it.toEntity() })
-        val manager = WorkManager.getInstance(context)
-        for (song in remoteSongs) {
-            if (dao.get(song.id)?.status == DownloadStatus.COMPLETED.name) continue
-            dao.put(DownloadEntity(song.id, DownloadStatus.QUEUED.name, 0f, quality.name, 0, System.currentTimeMillis()))
-            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(workDataOf(DownloadWorker.KEY_ID to song.id, DownloadWorker.KEY_QUALITY to quality.name))
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .addTag(TAG)
-                .build()
-            manager.enqueueUniqueWork(workName(song.id), ExistingWorkPolicy.REPLACE, request)
+    override fun download(songId: String): Flow<DownloadInfo?> = dao.download(songId).map { row -> row?.takeUnless { it.status == REMOVING }?.toModel() }.flowOn(Dispatchers.IO)
+
+    override suspend fun enqueue(songs: List<Song>, quality: AudioQuality) = withContext(Dispatchers.IO) {
+        val remoteSongs = songs.filterNot(Song::isLocal).distinctBy { it.id }
+        if (remoteSongs.isEmpty()) return@withContext
+        libraryDao.upsertSongs(remoteSongs.map { song ->
+            // La vista de Descargas expone la portada local; se conserva la URL original del catálogo.
+            if (song.thumbnailUrl == android.net.Uri.fromFile(coverFile(context, song.id)).toString()) {
+                libraryDao.song(song.id) ?: song.toEntity()
+            } else song.toEntity()
+        })
+        // Persistir todo el lote antes de planificar la primera canción permite reconstruir la cola tras un cierre.
+        val now = System.currentTimeMillis()
+        dao.insertMissing(remoteSongs.map { DownloadEntity(it.id, DownloadStatus.QUEUED.name, 0f, quality.name, 0, now) })
+        for (song in remoteSongs) commands.withKey(song.id) {
+            val old = dao.get(song.id) ?: return@withKey
+            if (old.status == REMOVING) return@withKey
+            if (old.status == DownloadStatus.COMPLETED.name && caches.downloads.completeLength(song.id) > 0) return@withKey
+            val selected = old.quality
+            if (old.status !in activeStates) {
+                dao.put(old.copy(status = DownloadStatus.QUEUED.name, updatedAt = now))
+            }
+            schedule(song.id, selected, replace = old.status !in activeStates)
         }
     }
 
-    @OptIn(UnstableApi::class)
+    private suspend fun schedule(id: String, quality: String, replace: Boolean = false) {
+        val network = if (settings.settings.first().downloadsWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+        val manager = WorkManager.getInstance(context)
+        val active = manager.getWorkInfosForUniqueWork(workName(id)).await().firstOrNull { !it.state.isFinished }
+        val networkTag = "descarga-red-${network.name}"
+        if (!replace && active != null && networkTag in active.tags) return
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(workDataOf(DownloadWorker.KEY_ID to id, DownloadWorker.KEY_QUALITY to quality))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag(TAG)
+            .addTag(networkTag)
+            .build()
+        manager.enqueueUniqueWork(workName(id), if (replace || active != null) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request).result.await()
+    }
+
+    override suspend fun restorePending() {
+        for (entry in dao.downloads().first()) commands.withKey(entry.songId) {
+            val row = dao.get(entry.songId) ?: return@withKey
+            if (row.status == DownloadStatus.COMPLETED.name && caches.downloads.completeLength(row.songId) == 0L) {
+                dao.put(row.copy(status = DownloadStatus.QUEUED.name, progress = 0f, bytes = 0))
+                schedule(row.songId, row.quality)
+            } else if (row.status == REMOVING) {
+                removeLocked(row.songId)
+            } else if (row.status in activeStates) {
+                schedule(row.songId, row.quality)
+            }
+        }
+    }
+
+    override suspend fun pause(songId: String): Unit = commands.withKey(songId) {
+        val row = dao.get(songId) ?: return@withKey
+        if (row.status !in activeStates) return@withKey
+        dao.update(songId, DownloadStatus.PAUSED.name, row.progress, row.bytes, System.currentTimeMillis())
+        WorkManager.getInstance(context).cancelUniqueWork(workName(songId)).result.await()
+        caches.files.edit(songId) {
+            dao.get(songId)?.takeIf { it.status == DownloadStatus.PAUSED.name }?.let { paused ->
+                dao.put(paused.copy(bytes = caches.downloads.getCachedBytes(songId, 0, Long.MAX_VALUE)))
+            }
+        }
+    }
+
     override suspend fun remove(songId: String) = withContext(Dispatchers.IO) {
-        WorkManager.getInstance(context).cancelUniqueWork(workName(songId))
-        caches.downloads.removeResource(songId)
-        dao.delete(songId)
+        commands.withKey(songId) {
+            dao.get(songId)?.let { dao.put(it.copy(status = REMOVING)) }
+            removeLocked(songId)
+        }
+    }
+
+    private suspend fun removeLocked(songId: String) {
+        WorkManager.getInstance(context).cancelUniqueWork(workName(songId)).result.await()
+        caches.files.remove(songId) {
+            coverFile(context, songId).delete()
+            dao.delete(songId)
+        }
     }
 
     private fun DownloadWithSong.toModel() = DownloadInfo(
-        song.toModel(),
+        song.toModel().let { track ->
+            val cover = coverFile(context, songId)
+            if (cover.isFile) track.copy(thumbnailUrl = android.net.Uri.fromFile(cover).toString()) else track
+        },
         runCatching { DownloadStatus.valueOf(status) }.getOrDefault(DownloadStatus.FAILED),
         progress,
         runCatching { AudioQuality.valueOf(quality) }.getOrDefault(AudioQuality.HIGH),
@@ -103,6 +190,8 @@ class DownloadRepositoryImpl @Inject constructor(
     private fun workName(id: String) = "download_$id"
 
     private companion object {
+        val activeStates = setOf(DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name)
+        const val REMOVING = "REMOVING"
         const val TAG = "ondara_download"
     }
 }
@@ -121,60 +210,99 @@ class DownloadWorker @AssistedInject constructor(
     private val dao: DownloadDao,
     private val okHttp: OkHttpClient,
     private val servers: ServerRepository,
+    private val library: LibraryDao,
+    private val lyrics: LyricsRepository,
 ) : CoroutineWorker(context, params) {
     /**
      * URL a descargar: YouTube Music por el resolutor; servidores por su versión del nivel pedido. Las extensiones que
      * prohíben la caché tampoco permiten descargas.
      */
-    private suspend fun downloadUrl(id: String, quality: AudioQuality): Pair<String, Map<String, String>> {
-        if (!id.startsWith(SERVER_PREFIX)) return resolver.resolve(id, quality.forYouTube()).url to emptyMap()
+    private suspend fun downloadUrl(id: String, quality: AudioQuality): DownloadSource {
+        if (!id.startsWith(SERVER_PREFIX)) {
+            val wanted = quality.forYouTube()
+            val stream = resolver.resolveFresh(id, wanted)
+            return DownloadSource(stream.url, "${stream.itag}:${stream.mimeType}:${stream.bitrate}", stream.contentLength?.takeIf { it > 0 })
+        }
         val provider = servers.providers.value.firstOrNull { id.startsWith(it.id + ":") } ?: error("El servidor de esta canción ya no está configurado")
         check(provider.capabilities.cacheAllowed) { "${provider.displayName} no permite descargas" }
         val candidate = pickCandidate(provider.streamCandidates(id), quality.toStreamingTier()) ?: error("Sin versiones descargables")
-        return candidate.url to candidate.headers
+        return DownloadSource(candidate.url, "${candidate.cacheKey}:${candidate.tier}:${candidate.quality}", headers = candidate.headers)
     }
 
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
         val quality = runCatching { AudioQuality.valueOf(inputData.getString(KEY_QUALITY).orEmpty()) }.getOrDefault(AudioQuality.HIGH)
-        runCatching { setForeground(foregroundInfo()) }
-        return try {
-            dao.update(id, DownloadStatus.DOWNLOADING.name, 0f, 0, System.currentTimeMillis())
-            val (url, headers) = downloadUrl(id, quality)
-            val source = CacheDataSource.Factory().setCache(caches.downloads)
-                .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(okHttp)).createDataSource()
-            val spec = DataSpec.Builder().setUri(url.toUri()).setKey(id).setHttpRequestHeaders(headers).build()
-            var lastPercent = -1
-            var total = 0L
-            val writer = CacheWriter(source, spec, null) { length, cached, _ ->
-                total = cached
-                val percent = if (length > 0) (cached * 100 / length).toInt() else 0
-                if (percent >= lastPercent + 4) {
-                    lastPercent = percent
-                    runBlocking { dao.update(id, DownloadStatus.DOWNLOADING.name, percent / 100f, cached, System.currentTimeMillis()) }
-                }
+        return caches.files.edit(id) {
+            val row = dao.get(id)
+            if (row == null || row.status !in setOf(DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name)) {
+                return@edit Result.success()
             }
+            var percent = (row.progress * 100).toInt()
             try {
-                runInterruptible(Dispatchers.IO) { writer.cache() }
+                setForeground(foregroundInfo(percent))
+                dao.update(id, DownloadStatus.DOWNLOADING.name, row.progress, row.bytes, System.currentTimeMillis())
+                val transfer = DownloadTransfer(caches.downloads, okHttp) { applicationContext.filesDir.usableSpace }
+                val total = transfer.fetch(id, { downloadUrl(id, quality) }) { bytes, length ->
+                    val next = (100.0 * bytes / length).toInt()
+                    if (next != percent) {
+                        percent = next
+                        runBlocking {
+                            dao.update(id, DownloadStatus.DOWNLOADING.name, next / 100f, bytes, System.currentTimeMillis())
+                            setForeground(foregroundInfo(next))
+                        }
+                    }
+                }
+                library.song(id)?.toModel()?.let { song ->
+                    saveExtras(song)
+                }
+                dao.update(id, DownloadStatus.COMPLETED.name, 1f, total, System.currentTimeMillis())
+                Result.success()
             } catch (e: CancellationException) {
-                writer.cancel()
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    dao.update(id, DownloadStatus.QUEUED.name, percent / 100f, caches.downloads.getCachedBytes(id, 0, Long.MAX_VALUE), System.currentTimeMillis())
+                }
                 throw e
-            }
-            dao.update(id, DownloadStatus.COMPLETED.name, 1f, total, System.currentTimeMillis())
-            Result.success()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (runAttemptCount < 2) {
-                Result.retry()
-            } else {
-                dao.update(id, DownloadStatus.FAILED.name, 0f, 0, System.currentTimeMillis())
-                Result.failure()
+            } catch (e: Exception) {
+                val status = when {
+                    e is StorageFull -> DownloadStatus.NO_SPACE
+                    runAttemptCount < 4 -> DownloadStatus.QUEUED
+                    else -> DownloadStatus.FAILED
+                }
+                dao.update(id, status.name, percent / 100f, caches.downloads.getCachedBytes(id, 0, Long.MAX_VALUE), System.currentTimeMillis())
+                if (status == DownloadStatus.QUEUED) Result.retry() else Result.failure()
             }
         }
     }
 
-    private fun foregroundInfo(): ForegroundInfo {
+    /** Portada y letra son opcionales: un proveedor sin resultados no impide escuchar el audio. */
+    private suspend fun saveExtras(song: Song) {
+        song.thumbnailUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { url ->
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    val cover = coverFile(applicationContext, song.id)
+                    cover.parentFile?.mkdirs()
+                    val tmp = File(cover.parentFile, cover.name + ".tmp")
+                    try {
+                        okHttp.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                            if (response.isSuccessful) response.body.byteStream().use { input ->
+                                tmp.outputStream().use { input.copyTo(it) }
+                                tmp.renameTo(cover)
+                            }
+                        }
+                    } finally { tmp.delete() }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: java.io.IOException) { /* La portada puede no estar disponible. */ }
+        }
+        try {
+            val cached = lyrics.cachedLyrics(song.id)
+            if (cached?.synced != true) lyrics.lyrics(song, forceRefresh = cached != null)
+        }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Algunos proveedores carecen de letra. */ }
+    }
+
+    private fun foregroundInfo(percent: Int): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, applicationContext.getString(R.string.download_channel), NotificationManager.IMPORTANCE_LOW),
@@ -183,12 +311,12 @@ class DownloadWorker @AssistedInject constructor(
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle(applicationContext.getString(R.string.download_title))
             .setOngoing(true)
-            .setProgress(0, 0, true)
+            .setProgress(100, percent, false)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(id.hashCode(), notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
+            ForegroundInfo(id.hashCode(), notification)
         }
     }
 
@@ -196,7 +324,6 @@ class DownloadWorker @AssistedInject constructor(
         const val KEY_ID = "id"
         const val KEY_QUALITY = "quality"
         private const val CHANNEL = "downloads"
-        private const val NOTIFICATION_ID = 4201
     }
 }
 

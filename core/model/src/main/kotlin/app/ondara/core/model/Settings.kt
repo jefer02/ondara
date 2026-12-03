@@ -86,6 +86,8 @@ data class UserSettings(
     val blurDisabled: Boolean = false,
     /** Resultado de la medición del onboarding: % de fotogramas lentos con blur (−1 = sin medir). */
     val blurProbeJankPercent: Float = -1f,
+    /** Descargas solo con Wi‑Fi (redes no medidas). */
+    val downloadsWifiOnly: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

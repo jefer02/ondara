@@ -210,9 +210,11 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads WHERE songId = :songId") suspend fun get(songId: String): DownloadEntity?
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertMissing(downloads: List<DownloadEntity>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(download: DownloadEntity)
 
-    @Query("UPDATE downloads SET status = :status, progress = :progress, bytes = :bytes, updatedAt = :now WHERE songId = :songId")
+    @Query("UPDATE downloads SET status = :status, progress = :progress, bytes = :bytes, updatedAt = :now WHERE songId = :songId AND status IN ('QUEUED', 'DOWNLOADING')")
     suspend fun update(songId: String, status: String, progress: Float, bytes: Long, now: Long)
 
     @Query("DELETE FROM downloads WHERE songId = :songId") suspend fun delete(songId: String)

@@ -123,6 +123,8 @@ class CatalogRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun playlistContinuation(token: String) = innerTube.playlistContinuation(token)
+
     private fun youTubePlaylist(playlistId: String): Flow<Resource<PlaylistPage>> =
         cached("playlist:$playlistId", PlaylistPage.serializer(), HOME_TTL_MS, false) { innerTube.playlist(playlistId) }
 
