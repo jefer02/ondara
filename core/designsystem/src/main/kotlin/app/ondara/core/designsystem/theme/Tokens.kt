@@ -77,6 +77,8 @@ data class OndaraTypography(
     val largeTitle: TextStyle = hero,
     /** Códigos (hex, ids): siempre monoespaciada legible, también en el tema de matriz de puntos. */
     val code: TextStyle = mono,
+    val miniTitle: TextStyle = bodyStrong,
+    val miniSubtitle: TextStyle = caption,
 )
 
 internal fun TypographyTokens.resolve(cupertino: Boolean = false): OndaraTypography {
@@ -102,6 +104,8 @@ internal fun TypographyTokens.resolve(cupertino: Boolean = false): OndaraTypogra
         title = style(displayFamily, sectionSize * wide, 27 * wide, titleWeight, displayTracking / 2),
         headline = style(bodyFamily, 17f, 23f, titleWeight),
         body = style(bodyFamily, bodySize, 21f, bodyWeight),
+        miniTitle = style(bodyFamily, 14f, 20f, 600),
+        miniSubtitle = style(bodyFamily, 12f, 16f, 400),
         bodyStrong = style(bodyFamily, 15f, 21f, (bodyWeight + 200).coerceAtMost(700)),
         caption = style(bodyFamily, 13f, 17f, bodyWeight),
         label = style(bodyFamily, 12f, 15f, 600, if (uppercaseLabels) 0.08f else 0.01f),

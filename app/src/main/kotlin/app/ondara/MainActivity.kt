@@ -483,7 +483,8 @@ private fun AppScaffold(
     }
     val hasPlayer = state.nowPlaying.songId != null && !fullscreen
     // Lo que las listas deben dejar libre abajo: barra + mini-reproductor + márgenes.
-    val bottomInset = systemBottom + navHeight + if (hasPlayer) MiniPlayerHeight + 12.dp else 0.dp
+    val miniHeight = if (ondara) app.ondara.core.ui.OndaraMiniHeight else MiniPlayerHeight
+    val bottomInset = systemBottom + navHeight + if (hasPlayer) miniHeight + 12.dp else 0.dp
 
     fun selectTab(route: Any) {
         accountOpen = false
