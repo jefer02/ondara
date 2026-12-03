@@ -44,7 +44,12 @@ data class HomeUiState(
     val hasHistory: Boolean = false,
     val historyLoaded: Boolean = false,
     val error: String? = null,
+    /** Lo que suena (héroe del tema Ondara, v8). */
+    val nowPlaying: Song? = null,
+    val isPlaying: Boolean = false,
 ) {
+    /** Canción del héroe: la que suena o, si no hay, la última escuchada («Continuar»). */
+    val heroSong: Song? get() = nowPlaying ?: recent.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
     val beginner: Boolean get() = historyLoaded && settings != null && !hasHistory && !connected
 }
 
@@ -55,6 +60,8 @@ sealed interface HomeEvent {
     data class Navigate(val nav: Nav) : HomeEvent
     data object DismissBanner : HomeEvent
     data object PlayReplay : HomeEvent
+    /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
+    data object HeroPlay : HomeEvent
 }
 
 sealed interface HomeEffect {
@@ -80,6 +87,9 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { library.playlists().collect { setState { copy(playlists = it.filter { p -> p.source != PlaylistSource.ONDARA }) } } }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(connected = it.anyConnected) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
+        viewModelScope.launch {
+            player.state.collect { p -> setState { copy(nowPlaying = p.current, isPlaying = p.isPlaying) } }
+        }
         load(false)
     }
 
@@ -94,6 +104,11 @@ class HomeViewModel @Inject constructor(
             is HomeEvent.Navigate -> emit(HomeEffect.Navigate(event.nav))
             is HomeEvent.Open -> open(event.item, event.shelf)
             HomeEvent.DismissBanner -> viewModelScope.launch { settings.update { it.copy(accountsBannerDismissed = true) } }
+            HomeEvent.HeroPlay -> {
+                val current = state.value
+                if (current.nowPlaying != null) player.togglePlayPause()
+                else current.heroSong?.let { player.play(listOf(it), context = PlaybackContext("Inicio", "Continuar")) }
+            }
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
         }
     }
@@ -177,6 +192,10 @@ internal fun HomeContent(
             listState.scrollToItem(0)
             handledScrollRequest = scrollRequest
         }
+    }
+    if (OndaraTheme.mochyChrome) {
+        MochyHomeContent(state, send, modifier, listState)
+        return
     }
     ScreenScaffold(
         "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,

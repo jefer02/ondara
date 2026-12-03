@@ -91,7 +91,8 @@ class OndaraLightScreenshotTest {
 
     private val portadas = mutableMapOf<String, BitmapImage>()
     private var imageLoader: ImageLoader? = null
-    private val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())
+    // Inicio clásico (temas personalizados basados en Ondara); el de Mochy está en HomeMochyScreenshotTest.
+    private val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).copy(mochyChrome = false)
 
     @Before
     fun prepararCapturas() {
