@@ -26,9 +26,9 @@ Referencias: `docs/referencias/ref9_onboarding_mochy.png` y `ref10_interfaz_moch
 | Ola | Tarea | Responsable | Estado |
 |---|---|---|---|
 | 0 | preparación, créditos (cade624), campos de perfil (9c34e54), sonda de blur (a8825e8) | Claude | hecha |
-| 1 | cupertino-player | Codex gpt-6.2-sol / medium | en curso |
+| 1 | cupertino-player | Codex gpt-6.2-sol / medium + Claude | hecha (merge, 3a3eb4a): Claude cambió la portada atenuada al 40 % por un velo adaptativo (20 % salvo portadas claras) |
 | 1 | descargas | Codex gpt-6.2-astra / high | en curso |
-| 2 | rendimiento | Codex | pendiente |
+| 2 | rendimiento | Codex gpt-6.2-astra / high | en curso |
 | 2 | onboarding | Codex | pendiente |
 | 3 | tema-ondara (subtareas) | Codex | pendiente |
 | 3 | audio-lab | Codex | pendiente |
