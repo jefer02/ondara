@@ -38,6 +38,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
     private val width = StereoWidth()
     private var spatial: OndaraSpatial? = null
     private var limiter: SoftLimiter? = null
+    private var lab = LabDsp(sampleRate, channels)
     private var dry = DoubleArray(2)
     private var frameBuffer = DoubleArray(2)
 
@@ -59,6 +60,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         crossfeed = Crossfeed(sampleRate.toDouble())
         spatial = OndaraSpatial(sampleRate.toDouble())
         limiter = SoftLimiter(sampleRate, channels)
+        lab = LabDsp(sampleRate, channels)
         dry = DoubleArray(channels)
         frameBuffer = DoubleArray(channels)
         rampLength = (RAMP_MS * sampleRate / 1000).coerceAtLeast(1)
@@ -104,6 +106,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             frameBuffer[c] = y
         }
         if (channels == 2) spatialize(amounts)
+        lab.process(frameBuffer)
         limiter?.processFrame(frameBuffer)
         for (c in 0 until channels) {
             val mixed = if (wet >= 1.0) frameBuffer[c] else dry[c] + (frameBuffer[c] - dry[c]) * wet
@@ -149,6 +152,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             width = if (s.stereoWidth) s.stereoWidthAmount.toDouble() else 0.5,
             spatial = if (s.ondaraSpatial && next.spatialAllowed) s.spatialAmount.toDouble() else 0.0,
         )
+        lab.configure(next.lab, next.volume, immediate)
         config = next
         if (immediate) {
             for (b in 0 until maxBands) { start[b] = target[b]; current[b] = target[b] }

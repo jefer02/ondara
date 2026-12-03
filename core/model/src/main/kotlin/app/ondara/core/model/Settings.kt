@@ -90,6 +90,7 @@ data class UserSettings(
     val downloadsWifiOnly: Boolean = false,
     /** El usuario cambió a mano «Clip de fondo»: en MINIMAL solo se reproduce el vídeo si lo activó él. */
     val videoBackgroundExplicit: Boolean = false,
+    val audioLab: AudioLabSettings = AudioLabSettings(),
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

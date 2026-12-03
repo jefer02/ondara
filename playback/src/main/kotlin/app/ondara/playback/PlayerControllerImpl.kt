@@ -544,7 +544,9 @@ class PlayerControllerImpl @Inject constructor(
         val skip = s.skipSilence && !clean
         val changed = player.skipSilenceEnabled != skip
         player.skipSilenceEnabled = skip
-        if (clean && player.playbackParameters.speed != 1f) player.playbackParameters = PlaybackParameters.DEFAULT
+        val lab = s.audioLab
+        val parameters = if (clean) PlaybackParameters.DEFAULT else PlaybackParameters(lab.rate, lab.pitch)
+        if (player.playbackParameters != parameters) player.playbackParameters = parameters
         if (changed) rebuildAudioChain()
         prefetchNext()
         player.currentMediaItem?.mediaId?.let(::updateNormalization)
@@ -569,7 +571,7 @@ class PlayerControllerImpl @Inject constructor(
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
     private fun applyOffload(s: UserSettings) {
         // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
-        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
+        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && s.audioLab.rate == 1f && s.audioLab.pitch == 1f && !s.skipSilence && s.crossfadeSeconds == 0) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -608,6 +610,7 @@ class PlayerControllerImpl @Inject constructor(
             if (remaining > seconds * 1000L) continue
             crossfadingFrom = item.mediaId
             val outGain = normalizationGain
+            outgoing.playbackParameters = player.playbackParameters
             outgoing.setMediaItem(item, player.currentPosition)
             outgoing.volume = outGain
             outgoing.prepare()
