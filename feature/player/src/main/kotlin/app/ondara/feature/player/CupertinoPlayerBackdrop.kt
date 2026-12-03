@@ -48,8 +48,8 @@ internal fun CupertinoPlayerBackdrop(url: String?, active: Boolean, modifier: Mo
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(tokens.saturation) })
     }
     Box(modifier.clipToBounds().background(tokens.backdropBase)) {
-        // Se limita la intensidad de la portada completa antes del velo para sostener AA incluso con blanco puro.
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = tokens.artworkOpacity }) {
+        // La portada a plena intensidad; el velo se adapta a lo clara que sea (AA sin lavar los colores).
+        Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(artwork.dominant, artwork.vibrant))))
             if (url != null && realTimeBlur) {
                 val context = LocalContext.current
@@ -77,6 +77,7 @@ internal fun CupertinoPlayerBackdrop(url: String?, active: Boolean, modifier: Mo
                 key(url) { SoftBlurArtwork(url, Modifier.fillMaxSize(), colorFilter = saturation) }
             }
         }
-        Box(Modifier.fillMaxSize().background(tokens.scrim))
+        val scrim = remember(artwork.dominant, artwork.vibrant) { tokens.scrimAlpha(artwork.dominant, artwork.vibrant) }
+        Box(Modifier.fillMaxSize().background(tokens.backdropBase.copy(alpha = scrim)))
     }
 }
