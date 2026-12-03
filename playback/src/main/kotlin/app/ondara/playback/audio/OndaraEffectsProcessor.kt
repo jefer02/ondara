@@ -116,6 +116,9 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
         }
         engine.process(scratch, samples / channels)
         hub.measure(scratch, samples - samples % channels, channels)
+        if (app.ondara.core.domain.audio.AudioTap.wanted) {
+            app.ondara.core.domain.audio.AudioTap.write(hashCode(), scratch, samples / channels, channels, inputAudioFormat.sampleRate)
+        }
         val output = replaceOutputBuffer(samples * bytesPerSample)
         if (sixteen) {
             for (i in 0 until samples) output.putShort(Pcm16.quantize(scratch[i], dither))

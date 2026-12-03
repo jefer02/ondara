@@ -31,6 +31,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,6 +69,7 @@ class AudioEffectsControllerImpl @Inject constructor(
     private val hub: EffectsHub,
     private val okHttp: OkHttpClient,
     routes: AudioRouteMonitorImpl,
+    private val settings: app.ondara.core.data.SettingsCache,
 ) : AudioEffectsController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -92,6 +95,7 @@ class AudioEffectsControllerImpl @Inject constructor(
             systemPanelAvailable = systemPanelAvailable(),
         )
         push()
+        scope.launch { settings.state.map { it.audioLab }.distinctUntilChanged().collect { push() } }
         // Un único AudioDeviceCallback en la app: el del monitor de salidas (v6).
         routes.addListener(::onRouteChanged)
         registerSpatializerListener()
@@ -224,6 +228,7 @@ class AudioEffectsControllerImpl @Inject constructor(
             EffectsConfig(
                 enabled = s.enabled, bypass = s.bypass, bands = bands, preampDb = EqCurve.autoPreampDb(bands),
                 spatial = s.spatial, spatialAllowed = !systemSpatializing,
+                lab = settings.value.audioLab,
             ),
         )
     }

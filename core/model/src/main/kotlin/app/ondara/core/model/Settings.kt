@@ -92,6 +92,7 @@ data class UserSettings(
     val videoBackgroundExplicit: Boolean = false,
     val audioProviderOrder: List<String> = emptyList(),
     val transitionStyle: String = "manual",
+    val audioLab: AudioLabSettings = AudioLabSettings(),
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

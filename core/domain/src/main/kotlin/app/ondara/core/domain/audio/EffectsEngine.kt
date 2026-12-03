@@ -39,6 +39,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
     private var spatial: OndaraSpatial? = null
     private var stage = StereoStage(48_000)
     private var limiter: SoftLimiter? = null
+    private var lab = LabDsp(sampleRate, channels)
     private var dry = DoubleArray(2)
     private var frameBuffer = DoubleArray(2)
 
@@ -64,6 +65,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         spatial = OndaraSpatial(sampleRate.toDouble())
         stage = StereoStage(sampleRate)
         limiter = SoftLimiter(sampleRate, channels)
+        lab = LabDsp(sampleRate, channels)
         dry = DoubleArray(channels)
         frameBuffer = DoubleArray(channels)
         rampLength = (RAMP_MS * sampleRate / 1000).coerceAtLeast(1)
@@ -109,6 +111,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             frameBuffer[c] = y
         }
         if (channels == 2) spatialize(amounts)
+        lab.process(frameBuffer)
         for (c in frameBuffer.indices) frameBuffer[c] *= amounts.master
         limiter?.processFrame(frameBuffer)
         for (c in 0 until channels) {
@@ -164,6 +167,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             side = s.sideGain.coerceIn(0f, 1f).toDouble(),
             master = s.masterGain.coerceIn(0f, 1f).toDouble(),
         )
+        lab.configure(next.lab, immediate)
         config = next
         if (immediate) {
             for (b in 0 until maxBands) { start[b] = target[b]; current[b] = target[b] }

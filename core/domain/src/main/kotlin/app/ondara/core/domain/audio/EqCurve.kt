@@ -18,10 +18,11 @@ data class EffectsConfig(
     val spatial: SpatialEffects = SpatialEffects(),
     /** `false` cuando el sistema ya espacializa: Ondara Spatial se omite para no duplicar el efecto. */
     val spatialAllowed: Boolean = true,
+    val lab: app.ondara.core.model.AudioLabSettings = app.ondara.core.model.AudioLabSettings(),
 ) {
     /** Hay algo que procesar (si no, el motor es identidad exacta). */
     val processing: Boolean
-        get() = enabled && !bypass && (bands.isNotEmpty() || preampDb != 0f || spatial.crossfeed || spatial.stereoWidth ||
+        get() = enabled && !bypass && (lab.hasEffects || bands.isNotEmpty() || preampDb != 0f || spatial.crossfeed || spatial.stereoWidth ||
             (spatial.ondaraSpatial && spatialAllowed) || spatial.stageEnabled ||
             spatial.centerGain != 1f || spatial.sideGain != 1f || spatial.masterGain != 1f)
 }

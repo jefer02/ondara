@@ -65,6 +65,8 @@ sealed interface Nav {
     data object Downloads : Nav
     data object About : Nav
     data object PlayerSettings : Nav
+    data object AudioLabSpeed : Nav
+    data object AudioEqualizer : Nav
     data object AudioEffects : Nav
 
     /** v6: servidores personales y extensiones (streaming Lossless). */

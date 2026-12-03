@@ -26,6 +26,7 @@ import app.ondara.feature.library.LibraryCategoryScreen
 import app.ondara.feature.news.NewsScreen
 import app.ondara.feature.player.PlayerSettingsScreen
 import app.ondara.feature.player.PlayerTutorial
+import app.ondara.feature.settings.AudioLab
 import app.ondara.feature.settings.AudioEffectsScreen
 import app.ondara.feature.settings.AudioPassScreen
 import app.ondara.feature.settings.SpatialDeviceScreen
@@ -95,6 +96,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object PlayerSettingsRoute
 
+@Serializable data object AudioLabSpeedRoute
+@Serializable data object AudioEqualizerRoute
 @Serializable data object AudioEffectsRoute
 
 @Serializable data object ServersRoute
@@ -158,7 +161,9 @@ fun OndaraNavHost(
         composable<UnmatchedRoute> { UnmatchedScreen(onNavigate) }
         composable<AboutRoute> { AboutScreen(onNavigate) }
         composable<PlayerSettingsRoute> { PlayerSettingsScreen(onNavigate) }
-        composable<AudioEffectsRoute> { AudioEffectsScreen(onNavigate) }
+        composable<AudioEffectsRoute> { AudioLab(onNavigate) }
+        composable<AudioLabSpeedRoute> { AudioLab(onNavigate, effectsPage = true) }
+        composable<AudioEqualizerRoute> { AudioEffectsScreen(onNavigate) }
         composable<ServersRoute> { ServersScreen(onNavigate) }
         composable<UsbOutputRoute> { UsbOutputScreen(onNavigate) }
         composable<AudioPassRoute> { AudioPassScreen(onNavigate) }

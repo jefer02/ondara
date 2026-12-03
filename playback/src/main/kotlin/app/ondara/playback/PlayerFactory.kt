@@ -324,7 +324,8 @@ class PlayerFactory @Inject constructor(
                     sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested },
                     internal = internal?.let { route -> route::plan },
                 ) {
-                    !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence)
+                    !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence ||
+                        settings.value.audioLab.rate != 1f || settings.value.audioLab.pitch != 1f)
                 }
             }
 

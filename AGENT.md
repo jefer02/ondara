@@ -717,3 +717,40 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
     demostración generadas (no se usan las imágenes del tutorial de Mochy). Las tareas se detectan con los eventos
     del reproductor y su panel abierto (`onPanel`). Se abre desde el onboarding y desde Ajustes → «Ver tutorial»,
     junto a «Acerca de Ondara», para no desplazar el resto de Ajustes.
+
+
+## Laboratorio de audio v8: equivalencias
+
+Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contra lo que entregó la tarea de salida (merge af8191f). El [inventario por archivo](docs/agentes/v8-audio-lab-inventario.md) identifica los recursos y los componentes correspondientes.
+
+| Opción de Mochy | Qué hace | Equivalente en Ondara | Estado |
+|---|---|---|---|
+| Laboratorio | Abre el ecualizador, los efectos, la calidad, las transiciones y la salida | Laboratorio de audio desde el hub y el reproductor | nueva |
+| Visualizador y abanico | Muestra las bandas de frecuencia y los efectos activos | Cabecera del laboratorio y de efectos, estática en MINIMAL | nueva |
+| EQ y perfil por salida | Edita bandas y recupera curvas | Ecualizador simple, gráfico y paramétrico con perfil por dispositivo | ya existía, se mejora |
+| Presets de EQ | Crear, aplicar, renombrar o eliminar una curva | Presets del ecualizador | ya existía, se mejora |
+| Presets de toda la cadena FX | Guardar y editar todos los efectos con un nombre | Los presets rápidos solo cambian los controles de su tarjeta | excluida · No hay almacenamiento de cadenas nombradas en esta entrega |
+| Velocidad | Pasos de 0,05 y deslizador logarítmico de 0,1× a 8× | Velocidad y tono | nueva |
+| Preservar tono, semitonos y restablecer | Independiza el tono del tempo, de −12 a +12 semitonos | Parámetros Sonic/Media3 | nueva |
+| Normal, lento, lento con sala, acelerado y multiplicadores | Cambia tempo, seguimiento del tono y sala | Presets de velocidad | nueva |
+| Reverberación | Mezcla, tamaño, amortiguación, húmedo/seco, amplitud, retardo y corte bajo | Sala con ocho presets Freeverb | nueva |
+| Audio 8D | Panorámica giratoria con velocidad, profundidad y ambiente; tres presets | Órbita estéreo | nueva |
+| Loudness | Realce y compresión enlazada, cuatro presets | Sonoridad, además del loudness tonal del ecualizador | nueva |
+| Curva de volumen | Potencia, tres formas, límite y gráfico del nivel | Volumen exponencial | nueva |
+| Normalizar, ReplayGain pista/álbum y preamp | Iguala sonoridad entre canciones | Normalización de Ondara; los modos ReplayGain no forman parte de la tarjeta Sonoridad | ya existía, se mejora |
+| Audio espacial y mono (parte 2) | Crossfeed, ángulo de altavoces, sombra de cabeza y escucha mono | Ondara Spatial, crossfeed y amplitud; la sombra de cabeza vive en el escenario 3D | ya existía, se mejora |
+| Surround/Atmos (parte 2) | Decodificación y espacializador de auriculares | «Audio espacial de Android» y «Decodificadores del dispositivo» (E-AC3 JOC, AC-4): solo informativo, Disponible / No disponible | nueva |
+| AutoEQ (parte 2) | Busca y aplica corrección de auriculares | Pantalla AutoEQ con búsqueda de modelo sobre los datos AutoEq existentes (MIT) | ya existía, se mejora |
+| Calidades (parte 2) | Elige streaming y descarga por red/proveedor | Calidad Wi-Fi, móvil y descarga | ya existía, se mejora |
+| Orden de proveedores (parte 2) | Prioriza fuentes disponibles | Orden de YouTube Music, archivos locales y servidores propios (`audioProviderOrder`); el resolvedor conserva el respaldo | nueva |
+| Apple Music, Monochrome y JioSaavn | Activación, cuenta y niveles de esos módulos | Sin proveedor equivalente | excluida · fuentes de pago o sin licencia autorizada |
+| Transiciones (parte 2) | Desactivado, automático, manual y Crossmix | Tarjetas animadas Sin fundido / Automático / Manual / CrossMix sobre el crossfade de Ondara (`transitionStyle`) | ya existía, se mejora |
+| AudioPass (parte 2) | Identifica salida, DAC, firmware, potencia, codec, calidad y formato real | AudioPass sobre el motor v7: salida, DAC USB, bit a bit y códec Bluetooth negociado (Android 13+, permiso BLUETOOTH_CONNECT) | ya existía, se mejora |
+| AudioPass USB (parte 2) | Permiso, driver, volumen fijo o del DAC, remuestreo y passthrough | Controles USB y modo exclusivo v7 | ya existía, se mejora |
+| Modos y bloqueos (parte 2) | Frecuencia de canción, bit-perfect, directo y exclusivo; suspende/restaura procesadores incompatibles | Diagnóstico del motor y política de ruta limpia | ya existía, se mejora |
+| Escenario (parte 2) | Posiciona fuentes y oyente en tres ejes; orientación, mezcla, solo y mute | Escenario 3D: una fuente estéreo en tres ejes (retardo interaural y sombra de cabeza) | nueva |
+| Sala del escenario (parte 2) | Material, tamaño, cantidad, perfil, salida y nivel por dispositivo | La sala la da la tarjeta Reverberación del laboratorio | excluida · se evita duplicar la reverberación |
+| Mezclador (parte 2) | Buses, paneo, solo, mute, envíos y canales de entrada | Buses Centro, Laterales y Maestro sobre la señal estéreo | nueva |
+| Medición (parte 2) | Picos reales, LUFS momentáneo, corto, integrado y rango | Medidores de nivel por bus a partir del PCM procesado; sin LUFS | nueva (parcial) |
+| Cadena del bus (parte 2) | Añade, edita, mueve y elimina efectos; ajusta controles y decaimiento | Ranuras fijas del bus maestro que abren los efectos existentes | nueva (parcial) |
+| Scripts y mezclas (parte 2) | Editor, diagnóstico, importación y guardado de programas y presets | — | excluida · LiveprogEditor depende de un motor de scripts externo |
