@@ -94,6 +94,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+@androidx.compose.runtime.Immutable
 data class SearchUiState(
     val query: String = "",
     /** Consulta enviada; vacía = se muestran historial y sugerencias. */

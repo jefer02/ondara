@@ -36,7 +36,7 @@ private fun MacrobenchmarkScope.criticalJourney() {
 }
 
 /**
- * Arranque en frío. Objetivo: `timeToInitialDisplayMs` < 600 ms con Baseline Profile.
+ * Arranque en frío. Objetivo con perfil: < 1 s en gama alta y < 2 s en gama baja.
  * Ejecutar: `./gradlew :benchmark:connectedBenchmarkAndroidTest` en un dispositivo físico.
  */
 @RunWith(AndroidJUnit4::class)
@@ -60,8 +60,8 @@ class StartupBenchmark {
 }
 
 /**
- * Fluidez del scroll del inicio. Objetivo: `frameOverrunMs` P99 ≤ 0 (frames lentos < 1 %)
- * y `frameDurationCpuMs` P90 por debajo de 8.3 ms en pantallas de 120 Hz.
+ * Fluidez del scroll del inicio. Objetivo: < 5 % de frames lentos en gama alta y < 10 % en gama baja,
+ * sin frames congelados (> 700 ms).
  */
 @RunWith(AndroidJUnit4::class)
 class ScrollBenchmark {
@@ -89,12 +89,18 @@ class ScrollBenchmark {
 
 /**
  * Genera el Baseline Profile real recorriendo el camino crítico. El resultado sustituye al perfil
- * escrito a mano en `app/src/main/baseline-prof.txt`.
+ * escrito a mano en `app/src/main/baseline-prof.txt`. Solo la prueba de arranque genera startup-prof.txt.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
     @get:Rule val rule = BaselineProfileRule()
 
     @Test
-    fun generate() = rule.collect(packageName = PACKAGE, includeInStartupProfile = true) { criticalJourney() }
+    fun startup() = rule.collect(packageName = PACKAGE, includeInStartupProfile = true) {
+        pressHome()
+        startActivityAndWait()
+    }
+
+    @Test
+    fun generate() = rule.collect(packageName = PACKAGE, includeInStartupProfile = false) { criticalJourney() }
 }

@@ -1,0 +1,14 @@
+# Clases del primer fotograma. Regenerar con BaselineProfileGenerator en el teléfono.
+Lapp/ondara/OndaraApp;
+Lapp/ondara/Hilt_OndaraApp;
+Lapp/ondara/MainActivity;
+Lapp/ondara/Hilt_MainActivity;
+Lapp/ondara/MainActivityKt;
+Lapp/ondara/AppViewModel;
+Lapp/ondara/AppUiState;
+Lapp/ondara/AppPerformanceGovernor;
+Lapp/ondara/NavigationKt;
+Lapp/ondara/core/designsystem/theme/OndaraThemeKt;
+Lapp/ondara/core/designsystem/theme/DevicePerformance;
+Lapp/ondara/feature/home/HomeKt;
+Lapp/ondara/feature/home/HomeViewModel;

@@ -12,7 +12,7 @@ import app.ondara.core.model.PerformanceTier
  * - LIGHT en gama baja (Helio, Unisoc, Snapdragon 4xx…): **también conserva los clips** (el usuario lo pidió
  *   expresamente tras probarlo en su teléfono), pero más ligeros: ≤ 480p, ≤ 30 fps, una ranura, solo hardware y
  *   precarga solo con Wi‑Fi. 480p ocupa menos de la mitad de ancho de banda de memoria que 720p.
- * - MINIMAL: igual que LIGHT en gama baja, sin precarga nunca: el clip solo se decodifica mientras se ve.
+ * - MINIMAL: solo al activar expresamente el vídeo. Entonces funciona igual que LIGHT en gama baja, sin precarga nunca: el clip solo se decodifica mientras se ve.
  */
 data class VideoPlan(
     val enabled: Boolean,
@@ -41,10 +41,13 @@ fun videoPlan(
     lowEnd: Boolean,
     wifi: Boolean,
     videoModeOn: Boolean,
+    videoExplicitlyEnabled: Boolean = false,
 ): VideoPlan {
     if (tier == PerformanceTier.FULL) return VideoPlan(enabled = true, reason = "completo")
     val name = if (tier == PerformanceTier.MINIMAL) "mínimo" else "ligero"
     return when {
+        tier == PerformanceTier.MINIMAL && !videoExplicitlyEnabled ->
+            VideoPlan(enabled = false, slots = 0, preload = false, reason = "mínimo: vídeo desactivado por defecto")
         videoModeOn -> VideoPlan(enabled = false, slots = 0, preload = false, reason = "$name: modo vídeo activo")
         !hasHardwareDecoder -> VideoPlan(enabled = false, slots = 0, preload = false, reason = "$name: sin decodificador por hardware")
         else -> VideoPlan(

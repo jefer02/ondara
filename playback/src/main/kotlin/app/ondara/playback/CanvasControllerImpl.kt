@@ -116,6 +116,7 @@ class CanvasControllerImpl @Inject constructor(
         return videoPlan(
             governor.tier.value, caps.hasDecoder, caps.canDo720, lowEnd, environment.wifi,
             videoMode.state.value !is VideoModeState.Off,
+            videoExplicitlyEnabled = settings.value.videoBackgroundExplicit && settings.value.videoBackground,
         )
     }
 
@@ -236,6 +237,7 @@ class CanvasControllerImpl @Inject constructor(
         val state = audio.state.value
         val next = if (settings.value.videoBackground && enabled && plan?.preload == true && state.current != null) {
             upcomingIndices(state.currentIndex, state.queue.size, state.repeatMode == RepeatMode.ALL)
+                .take(if (governor.tier.value.isLite) 1 else 2)
                 .map { state.queue[it] }.distinctBy { it.id }
         } else emptyList()
         val ids = next.map { it.id }

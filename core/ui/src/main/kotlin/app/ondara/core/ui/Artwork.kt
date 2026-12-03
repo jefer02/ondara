@@ -78,8 +78,7 @@ fun Artwork(
     val colors = OndaraTheme.colors
     val dither = OndaraTheme.spec.ditherArtwork && LocalDitherArtwork.current
     val lite = OndaraTheme.lite
-    // Modo ligero: portadas de como mucho 720 px (en un teléfono de gama baja no se distingue más) y sin fundido.
-    val sizePx = if (lite) sizePx.coerceAtMost(LITE_MAX_ARTWORK_PX) else sizePx
+    val sizePx = sizePx.coerceAtMost(OndaraTheme.tier.maxArtworkPx)
     Box(modifier.clip(shape).background(colors.surfaceHigh), contentAlignment = Alignment.Center) {
         if (url == null) {
             Icon(OndaraIcons.Wave, null, tint = colors.onMuted, size = 22.dp)
@@ -91,8 +90,8 @@ fun Artwork(
             val context = LocalContext.current
             val amount by animateFloatAsState(if (playing) 0f else 1f, tween(300), label = "dither")
             AsyncImage(
-                model = remember(candidates, attempt, lite) {
-                    ImageRequest.Builder(context).data(candidates[attempt]).crossfade(!lite).build()
+                model = remember(candidates, attempt, lite, sizePx) {
+                    ImageRequest.Builder(context).data(candidates[attempt]).size(sizePx).crossfade(!lite).build()
                 },
                 contentDescription = contentDescription,
                 modifier = Modifier.matchParentSize().then(
@@ -140,5 +139,3 @@ fun rememberArtworkPalette(url: String?): ArtworkPalette? {
         palette
     }
 }
-
-private const val LITE_MAX_ARTWORK_PX = 720

@@ -88,6 +88,8 @@ data class UserSettings(
     val blurProbeJankPercent: Float = -1f,
     /** Descargas solo con Wi‑Fi (redes no medidas). */
     val downloadsWifiOnly: Boolean = false,
+    /** El usuario cambió a mano «Clip de fondo»: en MINIMAL solo se reproduce el vídeo si lo activó él. */
+    val videoBackgroundExplicit: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

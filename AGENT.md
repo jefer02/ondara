@@ -678,3 +678,19 @@ el código pesado de `driver-nucleo` y `dsp-limpio` hasta agotar su cuota (las t
     fina bajo la barra de estado (55 % → 0 al 17 % del alto) y el fondo de los controles (desde el 56 %, 36 % en
     pantallas bajas, hasta el 92 %). El encabezado se lee con un halo blanco en el texto (`headerStyle`), no
     blanqueando la imagen. El oscuro no cambia.
+
+## Decisiones v8 (estilo Mochy)
+
+96. En AUTO, una sonda de desenfoque con más del 20 % de fotogramas con tirón limita el arranque a LIGHT.
+    FULL usa blur en GPU desde Android 12. LIGHT y Android anteriores usan Dual-Kawase sobre portadas de
+    hasta 64 px. MINIMAL y «Desactivar desenfoque» usan los colores de la portada.
+97. Los presupuestos de caché de Coil son 25 %, 15 % y 8 % del heap para FULL, LIGHT y MINIMAL.
+    MINIMAL requiere activar expresamente el vídeo de fondo y evita precargar clips.
+98. Metas en teléfono físico: arranque en frío hasta el primer fotograma < 1 s en gama alta y < 2 s en
+    gama baja; fotogramas lentos < 5 % y < 10 % respectivamente; cero fotogramas congelados (> 700 ms).
+    Se medirán con StartupTimingMetric y FrameTimingMetric de `:benchmark` y JankStats durante la interacción.
+    Son objetivos pendientes de medir: este equipo no tiene adb. Recoger el perfil de arranque por separado
+    del recorrido de navegación y reemplazar las reglas manuales con las del dispositivo.
+99. Kotlin 2.4 mantiene strong skipping por defecto. `-Pondara.composeReports=true` escribe informes y métricas
+    en el directorio de compilación de cada módulo Compose. R8 sigue desactivado por defecto en release;
+    `-Pondara.minify=true` permite probar el modo completo (predeterminado de AGP 9) en el teléfono.

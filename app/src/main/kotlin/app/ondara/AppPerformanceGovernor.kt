@@ -15,6 +15,7 @@ import app.ondara.core.domain.PerformanceGovernor
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.perf.FrameStats
 import app.ondara.core.domain.perf.GovernorPolicy
+import app.ondara.core.domain.perf.initialTier
 import app.ondara.core.domain.perf.HardwareProfile
 import app.ondara.core.domain.perf.SessionPerformance
 import app.ondara.core.model.PerformanceReason
@@ -47,12 +48,18 @@ class AppPerformanceGovernor @Inject constructor(
 ) : PerformanceGovernor {
     private val hardware = DevicePerformance.specs(context)
 
+    private fun hardwareProfile(refreshHz: Float) = HardwareProfile(
+        hardware.totalRamBytes, hardware.lowRamFlag, hardware.cores,
+        if (Build.VERSION.SDK_INT >= 31) Build.VERSION.MEDIA_PERFORMANCE_CLASS else 0,
+        refreshHz, DevicePerformance.isLowEnd(hardware),
+    )
+
     /**
      * Antes de leer los ajustes y el refresco de la pantalla ya se aplica el nivel del hardware: un equipo de gama
      * baja no pasa por FULL durante el arranque (era el peor momento: todo se compone y anima a la vez).
      */
-    override val tier = MutableStateFlow(if (DevicePerformance.isLowEnd(hardware)) PerformanceTier.LIGHT else PerformanceTier.FULL)
-    override val status = MutableStateFlow(PerformanceStatus())
+    override val tier = MutableStateFlow(initialTier(hardwareProfile(60f), null))
+    override val status = MutableStateFlow(PerformanceStatus(tier = tier.value))
     override val showLiteNotice = MutableStateFlow(false)
     val fps = mutableIntStateOf(0)
     val overlayJank = mutableIntStateOf(0)
@@ -129,17 +136,15 @@ class AppPerformanceGovernor @Inject constructor(
         val mode = PerformanceMode.from(prefs.performanceMode).name
         val current = policy
         if (current == null) {
-            val specs = HardwareProfile(
-                hardware.totalRamBytes, hardware.lowRamFlag, hardware.cores,
-                if (Build.VERSION.SDK_INT >= 31) Build.VERSION.MEDIA_PERFORMANCE_CLASS else 0,
-                refresh, DevicePerformance.isLowEnd(hardware),
-            )
             val previous = PerformanceTier.from(prefs.perfLastTier)?.let { SessionPerformance(it, prefs.perfLastJankPercent) }
-            policy = GovernorPolicy(specs, previous, mode).apply {
+            policy = GovernorPolicy(hardwareProfile(refresh), previous, mode, prefs.blurProbeJankPercent).apply {
                 thermalSevere(severe)
                 powerSave(saving)
             }
-        } else current.configure(mode, refresh)
+        } else {
+            current.blurProbeMeasured(prefs.blurProbeJankPercent)
+            current.configure(mode, refresh)
+        }
         publish()
     }
 

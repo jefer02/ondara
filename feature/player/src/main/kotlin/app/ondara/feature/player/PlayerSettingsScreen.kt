@@ -64,7 +64,7 @@ class PlayerSettingsViewModel @Inject constructor(
                             ?: (choices - event.themeId)
                         it.copy(playerLayoutByTheme = updated)
                     }
-                    is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled)
+                    is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled, videoBackgroundExplicit = true)
                     is PlayerSettingsEvent.Wifi -> it.copy(videoWifiOnly = event.enabled)
                     is PlayerSettingsEvent.Dither -> it.copy(ditherVideo = event.enabled)
                     is PlayerSettingsEvent.Lyrics -> it.copy(playerLyrics = event.enabled)
@@ -130,7 +130,8 @@ internal fun PlayerSettingsContent(
         }
         item(key = "video", contentType = "switch") {
             SettingRow("Clip de fondo en Cine", trailing = {
-                OndaraSwitch(state.settings.videoBackground, { onEvent(PlayerSettingsEvent.Video(it)) })
+                OndaraSwitch(state.settings.videoBackground &&
+                    (state.settings.videoBackgroundExplicit || OndaraTheme.tier != app.ondara.core.model.PerformanceTier.MINIMAL), { onEvent(PlayerSettingsEvent.Video(it)) })
             })
         }
         item(key = "wifi", contentType = "switch") {
