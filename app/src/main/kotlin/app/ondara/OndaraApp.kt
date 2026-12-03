@@ -41,6 +41,8 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     @Inject lateinit var okHttp: OkHttpClient
 
+    @Inject lateinit var downloads: dagger.Lazy<app.ondara.core.domain.DownloadRepository>
+
     @Inject lateinit var settings: SettingsRepository
 
     @Inject @ApplicationScope
@@ -70,6 +72,11 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     override fun onCreate() {
         super.onCreate()
         PerfLog.sink = { Log.d("OndaraPerf", it) }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            settings.settings.map { it.downloadsWifiOnly }.distinctUntilChanged().collect {
+                downloads.get().restorePending()
+            }
+        }
         scope.launch { newPipe.get().warmUp() }
         // Espejo del ajuste en SharedPreferences: es lo único legible de forma síncrona en attachBaseContext.
         scope.launch {

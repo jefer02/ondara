@@ -62,6 +62,15 @@ class StreamResolver(
         }
     }
 
+    /** Las descargas solicitan una URL nueva aun si la anterior sigue dentro del TTL. */
+    suspend fun resolveFresh(videoId: String, quality: AudioQuality): ResolvedStream {
+        val key = cacheKey(videoId, quality)
+        return locks.withKey(key) {
+            cache.invalidate(key)
+            runChain(videoId, quality, skip = null).also { cache.put(key, it) }
+        }
+    }
+
     /**
      * Recuperación tras un HTTP 403 de [failed]: invalida su entrada y reintenta **con la siguiente
      * estrategia** de la cadena (la que falló se salta). Quien llama decide hacerlo una sola vez.

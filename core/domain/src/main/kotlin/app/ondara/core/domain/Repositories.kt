@@ -43,6 +43,7 @@ interface CatalogRepository {
     fun album(browseId: String): Flow<Resource<AlbumPage>>
     fun artist(browseId: String): Flow<Resource<ArtistPage>>
     fun playlist(playlistId: String): Flow<Resource<PlaylistPage>>
+    suspend fun playlistContinuation(token: String): Pair<List<Song>, String?>
     fun search(query: String, filter: SearchFilter): Flow<PagingData<MusicItem>> = search(query, filter, null) {}
 
     /**
@@ -209,6 +210,8 @@ interface DownloadRepository {
     fun downloads(): Flow<List<DownloadInfo>>
     fun download(songId: String): Flow<DownloadInfo?>
     suspend fun enqueue(songs: List<Song>, quality: AudioQuality)
+    suspend fun restorePending()
+    suspend fun pause(songId: String)
     suspend fun remove(songId: String)
 }
 

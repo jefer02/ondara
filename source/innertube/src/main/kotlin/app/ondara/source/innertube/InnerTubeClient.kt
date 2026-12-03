@@ -146,14 +146,18 @@ class InnerTubeClient(
         val id = playlistId.removePrefix("VL")
         var page = InnerTubeParser.playlist(id, call("browse") { put("browseId", "VL$id") })
         var token = page.continuation
-        while (token != null && page.songs.size < maxSongs) {
-            val more = InnerTubeParser.playlistContinuation(call("browse", continuation = token) {})
+        val seen = mutableSetOf<String>()
+        while (token != null && page.songs.size < maxSongs && seen.add(token)) {
+            val more = playlistContinuation(token)
             if (more.first.isEmpty()) break
             page = page.copy(songs = page.songs + more.first, continuation = more.second)
             token = more.second
         }
         return page
     }
+
+    suspend fun playlistContinuation(token: String): Pair<List<Song>, String?> =
+        InnerTubeParser.playlistContinuation(call("browse", continuation = token) {})
 
     /** Cola relacionada. Sin [playlistId] se usa la radio automática `RDAMVM<videoId>`. */
     suspend fun next(videoId: String, playlistId: String? = null): List<Song> {
