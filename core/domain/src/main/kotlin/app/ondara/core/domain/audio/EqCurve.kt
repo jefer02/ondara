@@ -22,7 +22,8 @@ data class EffectsConfig(
     /** Hay algo que procesar (si no, el motor es identidad exacta). */
     val processing: Boolean
         get() = enabled && !bypass && (bands.isNotEmpty() || preampDb != 0f || spatial.crossfeed || spatial.stereoWidth ||
-            (spatial.ondaraSpatial && spatialAllowed))
+            (spatial.ondaraSpatial && spatialAllowed) || spatial.stageEnabled ||
+            spatial.centerGain != 1f || spatial.sideGain != 1f || spatial.masterGain != 1f)
 }
 
 /** Traducción de perfiles y efectos a bandas biquad, y curva de respuesta para la UI. */
