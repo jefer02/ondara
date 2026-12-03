@@ -46,7 +46,8 @@ class VideoPlanTest {
     }
 
     @Test fun `MINIMAL conserva los clips a 480p sin precargar nunca`() {
-        val p = plan(PerformanceTier.MINIMAL)
+        assertFalse(plan(PerformanceTier.MINIMAL).enabled)
+        val p = videoPlan(PerformanceTier.MINIMAL, true, true, false, true, false, videoExplicitlyEnabled = true)
         assertTrue(p.enabled); assertEquals(1, p.slots); assertTrue(p.hardwareOnly)
         assertEquals(480, p.maxHeight); assertFalse(p.preload)
         assertFalse(plan(PerformanceTier.MINIMAL, videoMode = true).enabled)

@@ -34,6 +34,7 @@ data class PlaylistUiState(
     val saved: Boolean = false,
     val pinned: Boolean = false,
     val unmatched: Int = 0,
+    val continuation: String? = null,
 )
 
 sealed interface PlaylistEvent {
@@ -79,7 +80,7 @@ class PlaylistViewModel @Inject constructor(
             is PlaylistEvent.Load -> load(event.id, event.retry)
             is PlaylistEvent.Play -> player.play(state.value.songs, event.index, event.shuffle, PlaybackContext("Playlist", state.value.playlist?.title.orEmpty()))
             PlaylistEvent.Share -> share()
-            PlaylistEvent.Download -> viewModelScope.launch { downloads.enqueue(state.value.songs, settings.settings.first().downloadQuality) }
+            PlaylistEvent.Download -> downloadAll(state.value)
             PlaylistEvent.SaveCopy -> viewModelScope.launch {
                 emit(PlaylistEffect.Saved(library.createPlaylist(state.value.playlist?.title.orEmpty(), state.value.songs)))
             }
@@ -89,6 +90,26 @@ class PlaylistViewModel @Inject constructor(
             PlaylistEvent.Pin -> viewModelScope.launch { item?.let { library.togglePin(it) } }
             PlaylistEvent.Radio -> state.value.songs.firstOrNull { !it.isLocal }?.let { player.startRadio(it) }
             else -> if (current != null && editable) edit(event, current)
+        }
+    }
+
+    /** O(n) canciones y O(p) tokens. Resuelve las p páginas restantes antes de persistir la cola. */
+    private fun downloadAll(snapshot: PlaylistUiState) = viewModelScope.launch {
+        try {
+            val songs = snapshot.songs.toMutableList()
+            val seen = mutableSetOf<String>()
+            var token = snapshot.continuation
+            while (token != null) {
+                check(seen.add(token)) { "El catálogo repitió una página de la playlist" }
+                val (page, next) = catalog.playlistContinuation(token)
+                songs.addAll(page)
+                token = next
+            }
+            downloads.enqueue(songs, settings.settings.first().downloadQuality)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            setState { copy(error = error.message ?: "No se pudo descargar la playlist") }
         }
     }
 
@@ -173,7 +194,7 @@ class PlaylistViewModel @Inject constructor(
                 Resource.Loading -> setState { copy(loading = true) }
                 is Resource.Success -> {
                     val playlist = res.data.playlist
-                    setState { copy(loading = false, playlist = playlist, songs = res.data.songs, error = null) }
+                    setState { copy(loading = false, playlist = playlist, songs = res.data.songs, continuation = res.data.continuation, error = null) }
                     if (!recorded) {
                         recorded = true
                         library.recordOpened(MusicItem.PlaylistItem(playlist))

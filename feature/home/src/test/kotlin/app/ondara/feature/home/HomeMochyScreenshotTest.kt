@@ -1,0 +1,141 @@
+package app.ondara.feature.home
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.test.core.app.ApplicationProvider
+import app.ondara.core.designsystem.component.OndaraBackground
+import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.ThemeJson
+import app.ondara.core.designsystem.theme.withAppearance
+import app.ondara.core.model.Album
+import app.ondara.core.model.ArtistRef
+import app.ondara.core.model.MixIds
+import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PersonalHome
+import app.ondara.core.model.Playlist
+import app.ondara.core.model.Song
+import app.ondara.core.model.UserSettings
+import app.ondara.core.ui.LocalMixCoverDispatcher
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.intercept.Interceptor
+import coil3.request.ImageResult
+import coil3.request.SuccessResult
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
+import java.nio.ByteBuffer
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Inicio con la interfaz de Mochy en el tema Ondara (REF 10, paneles 11 y 18), en claro y oscuro. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w393dp-h851dp-xhdpi")
+@OptIn(DelicateCoilApi::class)
+class HomeMochyScreenshotTest(private val appearance: String) {
+    @get:Rule val compose = createComposeRule()
+
+    private var imageLoader: ImageLoader? = null
+
+    @Before
+    fun prepararCapturas() {
+        Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).copyPixelsToBuffer(ByteBuffer.allocate(16))
+        compose.mainClock.autoAdvance = false
+        val images = Colors.mapIndexed { index, color -> cover(index) to portada(color) }.toMap()
+        imageLoader = ImageLoader.Builder(ApplicationProvider.getApplicationContext())
+            .memoryCache(null).diskCache(null).interceptorCoroutineContext(EmptyCoroutineContext)
+            .components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult =
+                        SuccessResult(images.getValue(chain.request.data.toString()), chain.request, DataSource.MEMORY_CACHE)
+                })
+            }
+            .build().also { SingletonImageLoader.setUnsafe(it) }
+    }
+
+    @After
+    fun restaurarCoil() {
+        imageLoader?.let {
+            SingletonImageLoader.reset()
+            it.shutdown()
+        }
+    }
+
+    @Test
+    fun enReproduccion() {
+        val songs = songs()
+        capturar(estado(songs).copy(nowPlaying = songs.first(), isPlaying = true), "playing")
+        compose.onNodeWithText("En reproducción").assertIsDisplayed()
+        compose.onNodeWithText("Otra frecuencia - Aurora").assertIsDisplayed()
+        compose.onNodeWithText("Pausa").assertIsDisplayed()
+        compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
+    }
+
+    @Test
+    fun continuar() {
+        capturar(estado(songs()), "continue")
+        compose.onNodeWithText("Continuar").assertIsDisplayed()
+        compose.onNodeWithText("Reproducir").assertIsDisplayed()
+    }
+
+    private fun capturar(state: HomeUiState, name: String) {
+        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).withAppearance(appearance)
+        compose.setContent {
+            OndaraTheme(spec, reduceMotion = true, animateColors = false) {
+                CompositionLocalProvider(LocalMixCoverDispatcher provides Dispatchers.Unconfined) {
+                    OndaraBackground { HomeContent(state, {}, greetingText = "Buenos días") }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(64)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/home_mochy_${name}_${appearance.lowercase()}.png")
+    }
+
+    private fun songs() = listOf("Otra frecuencia", "Luz de noviembre", "Mar abierto", "Órbita").mapIndexed { i, title ->
+        Song("cancion-$i", title, listOf(ArtistRef("aurora", "Aurora")), thumbnailUrl = cover(i))
+    }
+
+    private fun estado(songs: List<Song>) = HomeUiState(
+        loading = false, catalogLoading = false, historyLoaded = true, hasHistory = true,
+        settings = UserSettings(profileName = "Luna", accountsBannerDismissed = true),
+        recent = songs.map { MusicItem.SongItem(it) },
+        personal = PersonalHome(
+            mixes = listOf(Playlist(MixIds.DISCOVER, "Mix Descubrir", author = "40 canciones", songCount = 40, artworkUrls = listOf(1, 2, 3).map(::cover))),
+            releases = listOf(MusicItem.AlbumItem(Album("al", "Faro", listOf(ArtistRef("b", "Bruma")), year = 2026, thumbnailUrl = cover(4)))),
+        ),
+    )
+
+    private fun cover(index: Int) = "file:///mochy_home_$index.png"
+
+    private fun portada(color: Int) = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply {
+        eraseColor(color)
+        val canvas = Canvas(this)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xB8FFD6A0.toInt() }
+        canvas.drawCircle(width * 0.38f, height * 0.35f, width * 0.27f, paint)
+    }.asImage()
+
+    companion object {
+        private val Colors = listOf(0xFF865576.toInt(), 0xFF344969.toInt(), 0xFF687D62.toInt(), 0xFF306D75.toInt(), 0xFFA85145.toInt())
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun appearances() = listOf("DARK", "LIGHT")
+    }
+}

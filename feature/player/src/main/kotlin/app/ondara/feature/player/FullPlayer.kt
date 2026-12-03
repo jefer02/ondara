@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +64,7 @@ import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.grain
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
+import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.PlayerLayout
@@ -107,12 +107,26 @@ internal fun FullPlayer(
         CinematicPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier, canvasEnabled)
         return
     }
+    if (layout == PlayerLayout.MOCHY) {
+        with(sharedScope) {
+            OndaraPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, dragModifier,
+                artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+                titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
+                playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
+        }
+        return
+    }
     if (layout == PlayerLayout.BENTO) {
         BentoPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier)
         return
     }
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
+    val tokens = OndaraTheme.cupertinoPlayer
+    val foreground = if (cupertino) tokens.foreground else colors.onBackground
+    val muted = if (cupertino) tokens.muted else colors.onMuted
+    val chrome = if (cupertino) foreground else LocalContentColor.current
+    val activeTint = if (cupertino) cupertinoPlayerAccent() else colors.accent
     var showLyrics by rememberSaveable(layout) { mutableStateOf(false) }
     var showQueue by rememberSaveable(layout) { mutableStateOf(false) }
     var showTimer by remember(layout) { mutableStateOf(false) }
@@ -123,19 +137,23 @@ internal fun FullPlayer(
         showQueue = false
     }
     Box(Modifier.fillMaxSize().background(colors.background).grain(OndaraTheme.spec.grain)) {
-        Box(Modifier.fillMaxSize().progressiveBottomBlur()) { PlayerBackdrop(layout, song) }
-        if (!cupertino || !OndaraTheme.lite) ProgressiveBottomScrim()
+        if (cupertino) {
+            CupertinoPlayerBackdrop(song.thumbnailUrl, active, Modifier.fillMaxSize())
+        } else {
+            Box(Modifier.fillMaxSize().progressiveBottomBlur()) { PlayerBackdrop(layout, song) }
+            ProgressiveBottomScrim()
+        }
         PlayerDetails(song, lyrics, { showLyrics = true }, onNavigate) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 // Barra superior (también es la zona de arrastre para colapsar).
                 Row(Modifier.fillMaxWidth().then(dragModifier).padding(horizontal = spacing.sm, vertical = spacing.xs),
                     verticalAlignment = Alignment.CenterVertically) {
-                    OndaraIconButton(OndaraIcons.ChevronDown, "Minimizar reproductor", onCollapse)
+                    OndaraIconButton(OndaraIcons.ChevronDown, "Minimizar reproductor", onCollapse, tint = chrome)
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Label("Reproduciendo")
-                        song.album?.let { Text(it.title, style = OndaraTheme.type.caption, maxLines = 1) }
+                        Label("Reproduciendo", color = muted)
+                        song.album?.let { Text(it.title, style = OndaraTheme.type.caption, color = if (cupertino) foreground else Color.Unspecified, maxLines = 1) }
                     }
-                    OndaraIconButton(OndaraIcons.More, "Más opciones", { showMenu = true })
+                    OndaraIconButton(OndaraIcons.More, "Más opciones", { showMenu = true }, tint = chrome)
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -145,42 +163,56 @@ internal fun FullPlayer(
                             PlayerLayout.ARTWORK_HERO -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 28)
                             PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20, cupertino = cupertino)
                             PlayerLayout.VINYL -> VinylArtwork(song, player.isPlaying, shared)
-                            PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
+                            PlayerLayout.CINEMATIC, PlayerLayout.BENTO, PlayerLayout.MOCHY -> Unit
                             PlayerLayout.MINIMAL -> MinimalArtwork(song, positionFlow, player, shared)
                         }
                     }
                 }
 
                 if (state.settings.playerLyrics && song.canShowLyrics) {
-                    PlayerLyricLine(lyrics.currentLine, colors.onBackground, Modifier.padding(horizontal = spacing.xxl, vertical = spacing.xs))
+                    PlayerLyricLine(lyrics.currentLine, foreground, Modifier.padding(horizontal = spacing.xxl, vertical = spacing.xs))
                 }
                 // Título + favorito.
                 Row(Modifier.fillMaxWidth().padding(horizontal = spacing.xxl), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
-                        PlayerMetadata(song, Modifier.weight(1f)
-                            .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope))
+                        PlayerMetadata(
+                            song, Modifier.weight(1f).sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
+                            foreground, secondary = if (cupertino) muted else foreground,
+                        )
                     }
                     if (!song.isLocal) OndaraIconButton(
                         if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
                         if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos",
                         { onEvent(PlayerEvent.ToggleFavorite) },
-                        tint = if (state.favorite) colors.accent else colors.onBackground,
+                        tint = if (state.favorite) activeTint else foreground,
                         haptic = true,
                     )
                 }
 
-                Progress(player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(horizontal = spacing.xxl), quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
+                Progress(
+                    player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, Modifier.padding(horizontal = spacing.xxl),
+                    foreground = muted, quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) },
+                    cupertino = cupertino,
+                )
 
                 with(sharedScope) {
-                    PlayerTransport(player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
+                    PlayerTransport(
+                        player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
+                        foreground = foreground, cupertino = cupertino,
+                    )
                 }
-                PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, onEffects = { onNavigate(Nav.AudioEffects) }, onPanel = { panel ->
-                    when (panel) {
-                        "Cola" -> showQueue = true
-                        "Temporizador" -> showTimer = true
-                    }
-                })
+                PlayerScrollHint(if (cupertino) foreground else muted)
+                PlayerBottomActions(
+                    song, foreground = if (cupertino) muted else foreground,
+                    onLyrics = if (cupertino && song.canShowLyrics) ({ showLyrics = true }) else null,
+                    onEffects = { onNavigate(Nav.AudioEffects) },
+                    onPanel = { panel ->
+                        when (panel) {
+                            "Cola" -> showQueue = true
+                            "Temporizador" -> showTimer = true
+                        }
+                    },
+                )
                 Spacer(Modifier.height(spacing.lg))
             }
         }
@@ -214,7 +246,7 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
     val colors = OndaraTheme.colors
     when (layout) {
         PlayerLayout.ARTWORK_HERO -> if (!OndaraTheme.spec.accentPulse) MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize()) else NeonGlow()
-        PlayerLayout.IMMERSIVE -> if (!OndaraTheme.cupertinoChrome || !OndaraTheme.lite) {
+        PlayerLayout.IMMERSIVE -> {
             if (OndaraTheme.blurEffects && song.thumbnailUrl != null) {
                 Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }.blur(90.dp), shape = RectangleShape, sizePx = 240)
                 Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.7f)))
@@ -225,7 +257,7 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
         PlayerLayout.VINYL -> Box(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.surfaceHigh, colors.background))),
         )
-        PlayerLayout.MINIMAL, PlayerLayout.CINEMATIC, PlayerLayout.BENTO -> Unit
+        PlayerLayout.MINIMAL, PlayerLayout.CINEMATIC, PlayerLayout.BENTO, PlayerLayout.MOCHY -> Unit
     }
 }
 
@@ -246,23 +278,28 @@ private fun NeonGlow() {
     )
 }
 
-private val CupertinoHeroShape = RoundedCornerShape(10.dp)
-private val CupertinoHeroElevation = 16.dp
-
 /** Portada "que respira": escala 1.0 al reproducir y 0.82 al pausar, con spring (dampingRatio 0.7). */
 @Composable
 private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePadding: Int, cupertino: Boolean = false) {
     val motion = OndaraTheme.motion
-    val scale by animateFloatAsState(if (playing) 1f else 0.82f, motion.bouncy(0.7f, 260f), label = "breathe")
+    val tokens = OndaraTheme.cupertinoPlayer
+    val scale by animateFloatAsState(
+        if (playing) 1f else if (cupertino) tokens.pausedScale else 0.82f,
+        if (cupertino) motion.spring() else motion.bouncy(0.7f, 260f),
+        label = "breathe",
+    )
     val pulse = OndaraTheme.spec.accentPulse
     val amplitude = LocalAudioAmplitude.current
     val accent = OndaraTheme.colors.accent
-    val shape = if (cupertino) CupertinoHeroShape else OndaraTheme.shapes.artwork
-    val shadow = if (cupertino && !OndaraTheme.lite) Modifier.shadow(CupertinoHeroElevation, shape) else Modifier
+    val shape = if (cupertino) tokens.artworkShape else OndaraTheme.shapes.artwork
+    val shadow = if (cupertino) Modifier.shadow(tokens.artworkElevation, shape) else Modifier
     Artwork(
         song.thumbnailUrl,
         Modifier
-            .padding(horizontal = edgePadding.dp, vertical = 12.dp)
+            .padding(
+                horizontal = if (cupertino) OndaraTheme.spacing.screen else edgePadding.dp,
+                vertical = if (cupertino) OndaraTheme.spacing.md else 12.dp,
+            )
             .graphicsLayer {
                 val s = scale * if (pulse) 1f + amplitude() * 0.03f else 1f
                 scaleX = s
@@ -350,6 +387,9 @@ internal fun Progress(
     foreground: Color = OndaraTheme.colors.onMuted,
     quality: AudioQualityInfo? = null,
     onSignalPath: (() -> Unit)? = null,
+    cupertino: Boolean = false,
+    coverTrack: Boolean = false,
+    ghostLine: String? = null,
 ) {
     val position by positionFlow.collectAsStateWithLifecycle(0L)
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -358,21 +398,33 @@ internal fun Progress(
     val duration = player.durationMs
     val fraction = if (duration > 0) position.toFloat() / duration else 0f
     Column(modifier.fillMaxWidth()) {
-        OndaraSlider(fraction, onSeek, activeColor = foreground,
-            trackColor = foreground.copy(alpha = .18f), onScrub = { scrub = it },
-            description = "Posición de reproducción")
+        val tokens = OndaraTheme.cupertinoPlayer
+        val animateTrack = coverTrack && !OndaraTheme.motion.reduced
+        val stretch = remember { mutableFloatStateOf(0f) }
+        val open = animateFloatAsState(if (animateTrack && scrub != null) 1f else 0f,
+            OndaraTheme.motion.bouncy(.72f, 520f), label = "Tiempos de reproducción")
+        Box {
+            if (ghostLine != null) GhostLyric(ghostLine)
+            OndaraSlider(
+                fraction, onSeek, modifier = if (animateTrack) Modifier.seekStretch(stretch) else Modifier,
+                activeColor = if (cupertino) tokens.progress else foreground,
+                trackColor = if (cupertino) tokens.track else foreground.copy(alpha = if (coverTrack) .24f else .18f),
+                onScrub = { scrub = it }, description = "Posición de reproducción", cupertino = cupertino, coverTrack = coverTrack,
+            )
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatPosition(scrub?.let { (it * duration).toLong() } ?: position),
+                modifier = if (animateTrack) Modifier.seekTimeMotion(open, stretch, false) else Modifier,
                 style = OndaraTheme.type.mono, color = foreground)
             Spacer(Modifier.weight(1f))
             when {
-                player.isBuffering -> Label("Cargando…", color = OndaraTheme.colors.accent)
-                player.error != null -> Label(player.error.orEmpty(), color = OndaraTheme.colors.error)
+                player.isBuffering -> Label("Cargando…", color = if (cupertino) foreground else OndaraTheme.colors.accent)
+                player.error != null -> Label(player.error.orEmpty(), color = if (cupertino) foreground else OndaraTheme.colors.error)
                 // REF 9‑C: insignia propia centrada entre los tiempos; solo para fuentes sin pérdida.
                 badge != null -> QualityPill(badge.label, { showInfo = true }, color = foreground)
             }
             Spacer(Modifier.weight(1f))
-            Text(formatPosition(duration), style = OndaraTheme.type.mono, color = foreground)
+            Text(formatPosition(duration), if (animateTrack) Modifier.seekTimeMotion(open, stretch, true) else Modifier, style = OndaraTheme.type.mono, color = foreground)
         }
     }
     val song = player.current

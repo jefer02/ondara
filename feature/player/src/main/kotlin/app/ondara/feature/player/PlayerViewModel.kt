@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+@androidx.compose.runtime.Immutable
 data class PlayerUiState(
     val player: PlayerState = PlayerState(),
     val favorite: Boolean = false,

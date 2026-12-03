@@ -56,7 +56,7 @@ largeTitles, accentPulse, grain
 
 | Tema | Color | Tipografía | Formas | Navegación | Reproductor | Fondo | Rasgo |
 |---|---|---|---|---|---|---|---|
-| **Ondara** | petróleo `#071A20` + coral `#FF6B57` | Space Grotesk / Inter | redondas 12–30, píldoras | píldora de vidrio flotante | `ARTWORK_HERO` | mesh gradient | por defecto |
+| **Ondara** | negro `#000000` (superficies `#1C1C1E`/`#2C2C2E`) + coral `#FF6B57` | Space Grotesk / Inter | redondas 12–30, píldoras | píldora de vidrio flotante | `MOCHY` | sólido | por defecto |
 | **Cupertino** | blanco/negro según sistema + rojo-rosado | Inter 800 | *squircle* | barra inferior de vidrio | `IMMERSIVE` | portada difuminada | títulos grandes que colapsan, separadores finos |
 | **Mono** | negro/blanco + rojo `#FF3B30` | Doto (matriz de puntos) | 2–6 dp, sin blur | riel lateral | `MINIMAL` | sólido | etiquetas en mayúsculas, springs secos |
 | **Vinilo** | marrón cálido + ámbar | Fraunces (serif) | 8–22 | barra inferior | `VINYL` (disco que gira) | sólido + grano | filas en tarjetas |
@@ -169,11 +169,12 @@ muestra el título pequeño centrado. En temas mate la página conserva el fondo
 
 | Layout | Descripción |
 |---|---|
-| `CINEMATIC` ("Cine", por defecto en instalación nueva) | Canvas corto en bucle a pantalla completa (Apple Music, Tidal o un clip de YouTube). El bloque inferior tiene tres líneas transparentes reservadas para la letra sincronizada, con sombra negra al 45 % y radio de 16 dp. Le siguen la fila de canción con ✕ y ⊕, progreso, transporte y acciones. El audio se reproduce con el canvas silenciado como fondo. Sin canvas se muestra la portada. |
+| `MOCHY` ("Ondara", por defecto en el tema Ondara) | Portada a sangre, insignia del códec, transporte de tres botones y tarjeta de letra. Mantener la portada abre los ajustes del reproductor. |
+| `CINEMATIC` ("Cine") | Canvas corto en bucle a pantalla completa (Apple Music, Tidal o un clip de YouTube). El bloque inferior tiene tres líneas transparentes reservadas para la letra sincronizada, con sombra negra al 45 % y radio de 16 dp. Le siguen la fila de canción con ✕ y ⊕, progreso, transporte y acciones. El audio se reproduce con el canvas silenciado como fondo. Sin canvas se muestra la portada. |
 | `BENTO` (Tinta) | bloques: portada, título/artista (claro), progreso (primario), controles (apagado) |
 | `ARTWORK_HERO`, `IMMERSIVE`, `MINIMAL`, `VINYL` | los de la v1 |
 
-Los seis layouts llenan exactamente el primer viewport con los controles. Un chevron discreto encima de
+Los siete layouts llenan exactamente el primer viewport con los controles. Un chevron discreto encima de
 las acciones indica que hay más contenido. Al desplazar se ve la tarjeta "Vista previa de la letra", con
 hasta cinco líneas sincronizadas en blanco al 100 % (activa) y al 55 % (resto) sobre el dominante de
 la portada oscurecido a AA. Debajo están "Créditos" y "Acerca del artista". Los títulos que desbordan
@@ -187,6 +188,12 @@ la carátula, título y artista en una línea cada uno, favorito y menú.
 El usuario elige el layout en Ajustes › Reproductor (chips que aplican al instante y vista previa con el
 reproductor real); "Según el tema" usa el del `ThemeSpec`. Cambiar el layout en el editor de temas lo aplica
 ("Según el tema").
+
+### Tutorial de gestos (v8)
+Pantalla completa con encabezado «Tutorial», subtítulo «Aprende los gestos del reproductor» y «n/3 · tarea».
+El reproductor real va dentro de un marco de teléfono (bisel de 8 dp, #3B3B3B). Una nota (#2C2C2C, tinta #ADADAD)
+explica cada gesto durante 2 s y luego se retira. «Siguiente paso» se activa al completar las tareas de la página;
+«Omitir» sale en cualquier momento.
 
 ## Perfil
 
@@ -246,6 +253,15 @@ shimmer, el stagger y el blur de las líneas de letra. El layout Cine usa la por
 - **Interacción**: tocarla abre "Información de audio" (`OndaraSheet`): fuente, proveedor, códec, bits, frecuencia,
   bitrate, canales, salida, DAC USB, bit-perfect y re-muestreo, con una nota de que la insignia no garantiza la ruta.
 - Mide ~22 dp para no mover los tiempos; la prueba de toque se amplía a 48 dp (`minimumTouchTargetSize`).
+
+## Laboratorio de audio (v8)
+
+Se abre desde el hub «Ondara» y el reproductor. Portada: tarjetas con una escena arriba (visualizador, velocidad)
+y filas debajo: Ecualizador, Velocidad y efectos; Salida, AudioPass, AutoEQ; Escenario 3D, Mezclador, Audio
+espacial del dispositivo; Transiciones, Orden de fuentes, Calidad de streaming. La página de efectos apila arriba
+los efectos activos (abanico) y ofrece Velocidad y tono, Sala, Audio 8D, Sonoridad y Volumen exponencial, cada uno
+con su dibujo animado. En `PerformanceTier.MINIMAL` el visualizador es estático. La equivalencia opción por opción
+está en `AGENT.md` («Laboratorio de audio v8: equivalencias»).
 
 ## Motor de audio y Ruta de la señal (v7)
 

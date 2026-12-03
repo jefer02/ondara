@@ -5,6 +5,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(libs.robolectric)
     implementation(project(":source:resolver"))
     implementation(project(":source:canvas"))
     implementation(project(":core:network"))

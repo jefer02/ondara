@@ -17,6 +17,13 @@ enum class PerformanceTier {
     /** Un nivel por encima (FULL se queda igual). */
     fun higher(): PerformanceTier = entries[maxOf(ordinal - 1, 0)]
 
+    /** Límite del lado mayor de las portadas decodificadas, en píxeles. */
+    val maxArtworkPx: Int get() = when (this) {
+        FULL -> 1440
+        LIGHT -> 720
+        MINIMAL -> 360
+    }
+
     /** Compatibilidad con el modo ligero binario de v5 (`OndaraTheme.lite`). */
     val isLite: Boolean get() = this != FULL
 
@@ -38,6 +45,9 @@ enum class PerformanceReason {
 
     /** Nivel guardado de la sesión anterior. */
     PREVIOUS_SESSION,
+
+    /** La sonda de desenfoque superó el umbral durante el onboarding. */
+    BLUR_PROBE,
 
     /** Bajó por tirones medidos con JankStats. */
     JANK,

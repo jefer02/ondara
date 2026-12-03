@@ -49,6 +49,37 @@ class EffectsEngineTest {
     }
 
     @Test
+    fun `escenario y buses entran y salen sin saltos ni recorte`() {
+        val dry = EffectsConfig(enabled = true)
+        val changes = listOf(SpatialEffects(stageEnabled = true, stageX = 1f, stageY = 0f, stageZ = 1f),
+            SpatialEffects(centerGain = 0f), SpatialEffects(sideGain = 0f), SpatialEffects(masterGain = 0f))
+        for (spatial in changes) {
+            val engine = engine(dry)
+            var last = 0.7f
+            for (config in listOf(dry.copy(spatial = spatial), dry)) {
+                engine.setConfig(config)
+                val frames = FloatArray(9600) { if (it % 2 == 0) 0.7f else 0.2f }
+                engine.process(frames, frames.size / 2)
+                assertTrue(frames.all { abs(it) <= 1f })
+                for (index in frames.indices step 2) {
+                    assertTrue(abs(frames[index] - last) < 0.03f)
+                    last = frames[index]
+                }
+            }
+            assertEquals(0.7f, last, 0.0001f)
+        }
+    }
+
+    @Test
+    fun `el escenario desplaza el sonido al oido elegido y conserva su frecuencia`() {
+        val input = sine(440.0, 1.0)
+        engine(EffectsConfig(enabled = true, spatial = SpatialEffects(stageEnabled = true, stageX = 1f))).process(input, fs)
+        assertTrue(rmsDb(input, ch = 1) - rmsDb(input) > 5)
+        val rises = (fs / 2 until fs - 1).count { input[it * 2] <= 0 && input[it * 2 + 2] > 0 }
+        assertTrue(rises in 219..221)
+    }
+
+    @Test
     fun `cada tipo de filtro coincide con la teoria`() {
         val peak = BiquadCoefficients.design(EqBand(FilterType.PEAKING, 1_000f, 6f, 1f), fs.toDouble())
         assertEquals(6.0, peak.magnitudeDb(1_000.0, fs.toDouble()), 0.1)

@@ -1,3 +1,5 @@
+// Créditos: la interfaz y el onboarding de Ondara v8 están basados en Mochy (github.com/realidkroo/Mochy-Music,
+// GPL-3.0), derivado de ViviMusic y Metrolist. Lista completa en CREDITS.md.
 import java.util.Properties
 
 plugins {
@@ -46,7 +48,7 @@ android {
         }
         release {
             // R8 queda desactivado hasta poder validar las reglas keep (NewPipe/Rhino, Ktor) en un dispositivo.
-            isMinifyEnabled = false
+            isMinifyEnabled = providers.gradleProperty("ondara.minify").orNull.toBoolean()
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
             buildConfigField("boolean", "CHECK_UPDATES", "true")
@@ -54,6 +56,7 @@ android {
         // Variante que mide :benchmark (release no depurable + perfilable).
         create("benchmark") {
             initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             isDebuggable = false
         }

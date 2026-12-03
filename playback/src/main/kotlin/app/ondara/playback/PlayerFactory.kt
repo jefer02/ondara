@@ -19,7 +19,6 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -121,10 +120,8 @@ internal fun MediaItem.toSong(): Song = Song(
 class PlaybackCaches @Inject constructor(@ApplicationContext context: Context) {
     private val database = StandaloneDatabaseProvider(context)
     val downloads = SimpleCache(File(context.filesDir, "downloads"), NoOpCacheEvictor(), database)
+    internal val files = DownloadFiles(downloads)
     val streaming = SimpleCache(File(context.cacheDir, "stream"), LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024), database)
-
-    /** `true` si [songId] está completa en la caché de descargas. */
-    fun isDownloaded(songId: String, length: Long): Boolean = length > 0 && downloads.isCached(songId, 0, length)
 }
 
 /**
@@ -232,18 +229,16 @@ class PlayerFactory @Inject constructor(
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /**
-     * Descargas (clave = id) → streaming (clave = id@calidad) → resolución de URL. Un prefijo local se lee
-     * antes de resolver el primer hueco. Los documentos `content://` los abre `DefaultDataSource`.
+     * Descarga completa (clave = id) o streaming (clave = id@calidad) con resolución en el primer hueco.
+     * Los documentos `content://` los abre `DefaultDataSource`.
      */
     fun dataSourceFactory(): DataSource.Factory {
         val network = ResolvingDataSource.Factory(OkHttpDataSource.Factory(okHttp), ::resolve)
-        val downloads = CacheDataSource.Factory().setCache(caches.downloads)
-            .setUpstreamDataSourceFactory(streamingFactory(network)).setCacheWriteDataSinkFactory(null)
-        val remote = DefaultDataSource.Factory(context, downloads)
-        // Extensiones que no permiten caché: directo a la red, sin pasar por ninguna SimpleCache.
+        val remote = DefaultDataSource.Factory(context, streamingFactory(network))
         val uncached = DefaultDataSource.Factory(context, network)
         return DataSource.Factory {
-            FirstByteSource(RoutingDataSource(remote.createDataSource(), uncached.createDataSource()) { spec ->
+            val cached = downloadOrStream(caches.downloads, remote.createDataSource())
+            FirstByteSource(RoutingDataSource(cached, uncached.createDataSource()) { spec ->
                 spec.key?.let(::providerFor)?.capabilities?.cacheAllowed == false
             })
         }
@@ -257,8 +252,7 @@ class PlayerFactory @Inject constructor(
         // Servidores/extensiones: sin precarga de bytes (puede ser FLAC de decenas de MB; basta con resolver al sonar).
         if (id.startsWith(SERVER_PREFIX)) return
         val quality = requested.forYouTube()
-        val length = ContentMetadata.getContentLength(caches.downloads.getContentMetadata(id))
-        if (caches.isDownloaded(id, length)) return
+        if (caches.downloads.completeLength(id) > 0) return
         val stream = resolver.resolve(id, quality)
         val bytes = minOf(256L * 1024, stream.contentLength?.takeIf { it > 0 } ?: Long.MAX_VALUE)
         val spec = DataSpec.Builder().setUri(stream.url).setKey(id).setLength(bytes).build()
@@ -329,7 +323,8 @@ class PlayerFactory @Inject constructor(
                     sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested },
                     internal = internal?.let { route -> route::plan },
                 ) {
-                    !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence)
+                    !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence ||
+                        settings.value.audioLab.rate != 1f || settings.value.audioLab.pitch != 1f)
                 }
             }
 
@@ -499,6 +494,13 @@ private class RoutingDataSource(
     override fun getUri(): Uri? = active.uri
     override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
     override fun close() = active.close()
+}
+
+/** Una descarga íntegra abre una fuente exclusivamente local, incluso al buscar dentro de la pista. */
+@OptIn(UnstableApi::class)
+internal fun downloadOrStream(cache: SimpleCache, stream: DataSource): DataSource {
+    val local = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(null).createDataSource()
+    return RoutingDataSource(stream, local) { spec -> spec.key?.let { cache.completeLength(it) > 0 } == true }
 }
 
 /** Mide la primera lectura positiva, tanto desde disco como desde la red. */

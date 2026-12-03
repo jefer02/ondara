@@ -11,6 +11,8 @@
     <!-- DAC USB (v6): modo anfitrión opcional; la app funciona igual en equipos sin él. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <application
         android:name=".OndaraApp"
         android:allowBackup="false"

@@ -91,7 +91,9 @@ class OndaraLightScreenshotTest {
 
     private val portadas = mutableMapOf<String, BitmapImage>()
     private var imageLoader: ImageLoader? = null
-    private val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())
+
+    // Inicio clásico (temas personalizados basados en Ondara); el de Mochy está en HomeMochyScreenshotTest.
+    private val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).copy(mochyChrome = false)
 
     @Before
     fun prepararCapturas() {
@@ -266,7 +268,7 @@ class OndaraLightScreenshotTest {
 
     private enum class Apariencia(val modo: ColorMode, val sufijo: String, val fondoSuperior: Int, val fondoInferior: Int, val superficie: Int) {
         CLARA(ColorMode.LIGHT, "light", 0xFFFFFFFF.toInt(), 0xFFF1F5F6.toInt(), 0xFFFFFFFF.toInt()),
-        OSCURA(ColorMode.DARK, "dark", 0xFF0B232A.toInt(), 0xFF061519.toInt(), 0xFF12303A.toInt()),
+        OSCURA(ColorMode.DARK, "dark", 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF2C2C2E.toInt()),
     }
 
     private companion object {

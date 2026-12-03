@@ -43,7 +43,6 @@ import app.ondara.core.model.PerformanceStatus
 import app.ondara.core.ui.CollectEffects
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
-import java.util.Locale
 
 private enum class Dialog {
     NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
@@ -127,7 +126,12 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         }
         item(key = "performance", contentType = "setting") {
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
-                SettingRow("Modo ligero", subtitle = "Reduce efectos en equipos modestos", icon = OndaraIcons.Bolt)
+                SettingRow("Modo ligero", subtitle = buildString {
+                    append("Nivel: ${state.performance.tier.labelEs}")
+                    if (settings.blurProbeJankPercent >= 0f) {
+                        append(" · Sonda de desenfoque: %.1f %% de tirones".format(settings.blurProbeJankPercent))
+                    }
+                }, icon = OndaraIcons.Bolt)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
@@ -139,6 +143,11 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                     }
                 }
                 if (debuggable) PerformanceDetails(state.performance)
+            }
+        }
+        item(key = "blur-disabled", contentType = "setting") {
+            SettingRow("Desactivar desenfoque", icon = OndaraIcons.Palette) {
+                OndaraSwitch(settings.blurDisabled, { value -> update { it.copy(blurDisabled = value) } })
             }
         }
         item(key = "setting-2", contentType = "setting") {
@@ -178,7 +187,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Crossfade", subtitle = if (settings.crossfadeSeconds == 0) "Desactivado · reproducción sin pausas (gapless)" else "${settings.crossfadeSeconds} s · curva de igual potencia",
                 icon = OndaraIcons.Shuffle)
             OndaraValueSlider(
-                settings.crossfadeSeconds.toFloat(), { v -> update { it.copy(crossfadeSeconds = v.toInt()) } }, 0f..12f,
+                settings.crossfadeSeconds.toFloat(), { v -> update { it.copy(crossfadeSeconds = v.toInt(), transitionStyle = "manual") } }, 0f..12f,
                 Modifier.padding(horizontal = OndaraTheme.spacing.screen), steps = 12, description = "Segundos de crossfade",
             )
         }
@@ -213,6 +222,12 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Calidad de descarga", subtitle = qualityLabel(settings.downloadQuality),
                 icon = OndaraIcons.Download,
                 onClick = { dialog = Dialog.DOWNLOAD_QUALITY }) }
+
+        item(key = "download-wifi", contentType = "setting") {
+            SettingRow("Solo con Wi-Fi", subtitle = "Descargar en redes sin coste medido", icon = OndaraIcons.Download) {
+                OndaraSwitch(settings.downloadsWifiOnly, { value -> update { it.copy(downloadsWifiOnly = value) } })
+            }
+        }
 
         section("Cuentas")
         item(key = "accounts", contentType = "setting") {
@@ -270,6 +285,9 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 icon = OndaraIcons.Import,
                 onClick = { openBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) }
 
+        item(key = "tutorial", contentType = "setting") {
+            SettingRow("Ver tutorial", subtitle = "Los gestos del reproductor, paso a paso",
+                icon = OndaraIcons.Play, onClick = { onNavigate(Nav.Tutorial) }) }
         item(key = "about", contentType = "setting") {
             SettingRow("Acerca de Ondara",
                 icon = OndaraIcons.Info,
@@ -359,9 +377,9 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     }
 }
 
-private fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.quality == quality }.label
+internal fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.quality == quality }.label
 
-private fun LazyListScope.section(title: String) {
+internal fun LazyListScope.section(title: String) {
     item(key = "section-$title", contentType = "section") {
         Spacer(Modifier.height(OndaraTheme.spacing.lg))
         Label(title, Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm), color = OndaraTheme.colors.accent)
@@ -375,15 +393,17 @@ private fun PerformanceDetails(status: PerformanceStatus) {
         PerformanceReason.USER_ALWAYS -> "Siempre activo por elección del usuario"
         PerformanceReason.HARDWARE -> "Características del equipo"
         PerformanceReason.PREVIOUS_SESSION -> "Resultado de la sesión anterior"
+        PerformanceReason.BLUR_PROBE -> "Resultado de la sonda de desenfoque"
         PerformanceReason.JANK -> "Tirones sostenidos"
         PerformanceReason.THERMAL -> "Temperatura elevada"
         PerformanceReason.POWER_SAVER -> "Ahorro de batería"
     }
     val automatic = if (status.mode == "AUTO") "Automático activo" else "Automático desactivado"
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val metrics = status.jankPercent?.let {
-        String.format(Locale.getDefault(), "%.0f %% de fotogramas lentos · p95 %.1f ms", it, status.p95FrameMs)
+        String.format(locale, "%.0f %% de fotogramas lentos · p95 %.1f ms", it, status.p95FrameMs)
     } ?: "Esperando fotogramas con interacción"
-    val budget = String.format(Locale.getDefault(), "%.1f ms", status.frameBudgetMs)
+    val budget = String.format(locale, "%.1f ms", status.frameBudgetMs)
     Text(
         "${status.tier.labelEs} · $reason · $automatic\nRendimiento: $metrics (presupuesto $budget)",
         Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, maxLines = 5,

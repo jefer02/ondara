@@ -109,14 +109,10 @@ class AppSmokeTest {
         compose.onAllNodesWithText("Inicio").onFirst().assertIsDisplayed()
         shot("home_ondara")
 
-        // Cuatro pestañas en la píldora y Buscar en su círculo aparte.
-        compose.onNodeWithContentDescription("Novedades").performClick()
+        compose.onNodeWithContentDescription("Ondara").performClick()
         settle()
-        compose.onAllNodesWithText("Novedades").onFirst().assertIsDisplayed()
-        compose.onNodeWithContentDescription("Radio").performClick()
-        settle()
-        compose.onNodeWithText("Ondara Flow").assertIsDisplayed()
-        shot("radio_ondara")
+        compose.onNodeWithText("Ecualizador y efectos").assertIsDisplayed()
+        shot("hub_ondara")
 
         compose.onNodeWithContentDescription("Buscar").performClick()
         settle()
@@ -175,8 +171,7 @@ class AppSmokeTest {
         settle(2_000)
         val tabs = listOf(
             "Inicio" to "Tu música, en otra frecuencia.",
-            "Novedades" to "Novedades",
-            "Radio" to "Ondara Flow",
+            "Ondara" to "Ecualizador y efectos",
             "Biblioteca" to "Tu biblioteca empieza aquí",
             "Buscar" to "Artistas, canciones, letras y más",
         )

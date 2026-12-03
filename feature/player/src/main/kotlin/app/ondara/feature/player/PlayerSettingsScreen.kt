@@ -64,7 +64,7 @@ class PlayerSettingsViewModel @Inject constructor(
                             ?: (choices - event.themeId)
                         it.copy(playerLayoutByTheme = updated)
                     }
-                    is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled)
+                    is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled, videoBackgroundExplicit = true)
                     is PlayerSettingsEvent.Wifi -> it.copy(videoWifiOnly = event.enabled)
                     is PlayerSettingsEvent.Dither -> it.copy(ditherVideo = event.enabled)
                     is PlayerSettingsEvent.Lyrics -> it.copy(playerLyrics = event.enabled)
@@ -98,7 +98,8 @@ internal fun PlayerSettingsContent(
     val spacing = OndaraTheme.spacing
     val theme = OndaraTheme.spec
     val selectedLayout = playerLayoutOverride(state.settings, theme.id)
-    val options = remember { listOf(null, PlayerLayout.CINEMATIC) + (PlayerLayout.entries - PlayerLayout.CINEMATIC) }
+    val first = if (OndaraTheme.mochyChrome) PlayerLayout.MOCHY else PlayerLayout.CINEMATIC
+    val options = remember(first) { listOf(null, first) + (PlayerLayout.entries - first) }
     ScreenScaffold("Reproductor", modifier, onBack = { onNavigate(Nav.Back) }) {
         item(key = "layouts", contentType = "selector") {
             Column {
@@ -130,7 +131,8 @@ internal fun PlayerSettingsContent(
         }
         item(key = "video", contentType = "switch") {
             SettingRow("Clip de fondo en Cine", trailing = {
-                OndaraSwitch(state.settings.videoBackground, { onEvent(PlayerSettingsEvent.Video(it)) })
+                OndaraSwitch(state.settings.videoBackground &&
+                    (state.settings.videoBackgroundExplicit || OndaraTheme.tier != app.ondara.core.model.PerformanceTier.MINIMAL), { onEvent(PlayerSettingsEvent.Video(it)) })
             })
         }
         item(key = "wifi", contentType = "switch") {

@@ -24,6 +24,7 @@ internal fun PlayerDetails(
     lyrics: LyricsSlots,
     onLyrics: () -> Unit,
     onNavigate: (Nav) -> Unit,
+    actions: @Composable () -> Unit = {},
     firstPage: @Composable () -> Unit,
 ) {
     val spacing = OndaraTheme.spacing
@@ -36,6 +37,7 @@ internal fun PlayerDetails(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.xl),
             ) {
+                actions()
                 if (song.canShowLyrics) LyricPreview(song, lyrics, onLyrics)
                 Surface(color = colors.surface, shape = OndaraTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().padding(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {

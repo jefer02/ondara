@@ -100,7 +100,8 @@ class HomeScreenshotTest(private val themeId: String) {
             CupertinoScreenshotScene(compose).capture(dark = themeId == "cupertino_dark", state, CoverColors.first())
             return
         }
-        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/$themeId.json").readText())
+        // Inicio clásico (el que conservan los temas personalizados); el de Mochy se prueba en HomeMochyScreenshotTest.
+        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/$themeId.json").readText()).copy(mochyChrome = false)
         compose.setContent {
             OndaraTheme(spec, Artwork, reduceMotion = true, animateColors = false) {
                 CompositionLocalProvider(LocalMixCoverDispatcher provides Dispatchers.Unconfined) {

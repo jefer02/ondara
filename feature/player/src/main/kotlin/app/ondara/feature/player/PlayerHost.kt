@@ -54,6 +54,7 @@ class LyricsSlots(
     val full: @Composable (Modifier, () -> Unit) -> Unit,
     val currentLine: @Composable (Modifier) -> Unit,
     val preview: @Composable (Modifier) -> Unit,
+    val syncedLine: @Composable () -> String = { "" },
 )
 
 /**

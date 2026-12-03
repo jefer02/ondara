@@ -64,6 +64,10 @@ import app.ondara.core.designsystem.component.LocalHazeState
 import app.ondara.core.designsystem.component.LocalSnackbar
 import app.ondara.core.designsystem.component.LocalStartInset
 import app.ondara.core.designsystem.component.LocalThemeTransition
+import app.ondara.core.designsystem.component.OndaraTabPill
+import app.ondara.core.designsystem.component.OndaraPillGap
+import app.ondara.core.designsystem.component.OndaraPillSide
+import app.ondara.core.designsystem.component.OndaraPillHeight
 import app.ondara.core.designsystem.component.NavItem
 import app.ondara.core.designsystem.component.NavPillHeight
 import app.ondara.core.designsystem.component.NavPillMargin
@@ -93,6 +97,7 @@ import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
 import app.ondara.core.domain.SyncRepository
 import app.ondara.core.model.Song
+import app.ondara.core.model.UserSettings
 import android.view.MotionEvent
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.LocalDitherArtwork
@@ -138,6 +143,7 @@ data class AppUiState(
     val ditherArtwork: Boolean = true,
     /** `null` mientras DataStore no ha entregado el primer valor: evita mostrar el onboarding por error. */
     val onboardingDone: Boolean? = null,
+    val blurDisabled: Boolean = false,
     val perfOverlay: Boolean = false,
     val usbBitPerfect: Boolean = false,
     val usbDirect: Boolean = false,
@@ -164,7 +170,9 @@ class AppViewModel @Inject constructor(
             artworkUrl = artwork,
             profile = ProfileBadge(prefs, linked.anyConnected),
             ditherArtwork = prefs.ditherArtwork,
-            onboardingDone = prefs.onboardingDone,
+            // Quien completó un onboarding anterior a v8 ve una vez la versión corta del nuevo.
+            onboardingDone = prefs.onboardingDone && prefs.onboardingVersion >= UserSettings.ONBOARDING_V8,
+            blurDisabled = prefs.blurDisabled,
             perfOverlay = prefs.perfOverlay,
             usbBitPerfect = prefs.usbBitPerfect,
             usbDirect = prefs.usbDirect,
@@ -307,6 +315,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Falso positivo de lint: es el override público de Activity, no la API restringida de androidx.core.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val steps = when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> 1
@@ -347,10 +357,18 @@ private val TABS = listOf(
 )
 private val SEARCH_TAB = NavItem(OndaraIcons.Search, "Buscar")
 
+private val ONDARA_TABS = listOf(
+    NavItem(OndaraIcons.Home, "Inicio") to HomeRoute,
+    SEARCH_TAB to SearchRoute,
+    NavItem(OndaraIcons.Library, "Biblioteca") to LibraryRoute,
+    NavItem(OndaraIcons.Wave, "Ondara") to HubRoute,
+)
+
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
-    ThemesRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, ServersRoute::class, UsbOutputRoute::class,
+    ThemesRoute::class, TutorialRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, AudioLabSpeedRoute::class, AudioEqualizerRoute::class, ServersRoute::class, UsbOutputRoute::class,
+    AudioPassRoute::class, SpatialDeviceRoute::class, AutoEqRoute::class, ProviderOrderRoute::class, StageRoute::class, MixerRoute::class, CrossmixSettingsRoute::class,
     AudioEngineRoute::class, SignalPathRoute::class, ProfileRoute::class, AboutRoute::class,
 )
 
@@ -367,7 +385,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
     val theme = state.theme
 
     ThemeTransitionHost(transition, reduceMotion, themeKey = { viewModel.state.value.theme.id }) {
-        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite, tier = tier) {
+        OndaraTheme(theme, artwork = palette, reduceMotion = systemReduceMotion, lite = lite, tier = tier, blurDisabled = state.blurDisabled) {
             val dark = OndaraTheme.colors.isDark
             val view = LocalView.current
             SideEffect {
@@ -409,7 +427,9 @@ private fun AppScaffold(
 ) {
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
-    val haze = if (OndaraTheme.brandBackground || (cupertino && OndaraTheme.lite)) null else rememberHazeState()
+    val ondara = OndaraTheme.mochyChrome
+    val glassEnabled = if (ondara) OndaraTheme.blurEffects else !OndaraTheme.brandBackground
+    val haze = if (glassEnabled && OndaraTheme.materials.blur > 0.dp) rememberHazeState() else null
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var accountOpen by rememberSaveable { mutableStateOf(false) }
@@ -452,12 +472,14 @@ private fun AppScaffold(
     }
     val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
     val selected = when {
+        ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
         else -> TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
     }
-    val collapsed = pill && chrome.collapsed
+    val collapsed = pill && !ondara && chrome.collapsed
     val navHeight = when {
         fullscreen -> 0.dp
+        ondara -> OndaraPillHeight + OndaraPillGap
         pill -> NavPillHeight + NavPillMargin
         cupertino -> CupertinoTabBarHeight
         theme.navigation == NavStyle.BOTTOM_BAR -> 58.dp
@@ -465,7 +487,8 @@ private fun AppScaffold(
     }
     val hasPlayer = state.nowPlaying.songId != null && !fullscreen
     // Lo que las listas deben dejar libre abajo: barra + mini-reproductor + márgenes.
-    val bottomInset = systemBottom + navHeight + if (hasPlayer) MiniPlayerHeight + 12.dp else 0.dp
+    val miniHeight = if (ondara) app.ondara.core.ui.OndaraMiniHeight else MiniPlayerHeight
+    val bottomInset = systemBottom + navHeight + if (hasPlayer) miniHeight + 12.dp else 0.dp
 
     fun selectTab(route: Any) {
         accountOpen = false
@@ -509,7 +532,7 @@ private fun AppScaffold(
         OndaraBackground(
             if (haze != null) Modifier.hazeSource(haze) else Modifier,
             blurredArtwork = {
-                if (state.artworkUrl != null && OndaraTheme.lite) {
+                if (state.artworkUrl != null && !OndaraTheme.blurEffects) {
                     SoftBlurArtwork(state.artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f })
                 } else if (state.artworkUrl != null && OndaraTheme.blurEffects) {
                     Artwork(
@@ -548,7 +571,10 @@ private fun AppScaffold(
 
         CompositionLocalProvider(LocalHazeState provides haze, LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp) {
             if (!fullscreen && (!playerExpanded || rail)) {
-                OndaraNavigation(
+                if (ondara) OndaraTabPill(
+                    remember { ONDARA_TABS.map { it.first } }, selected,
+                    { selectTab(ONDARA_TABS[it].second) }, Modifier.align(Alignment.BottomCenter),
+                ) else OndaraNavigation(
                     items = remember { TABS.map { it.first } },
                     selected = selected,
                     onSelect = { index -> selectTab(if (index == TABS.size) SearchRoute else TABS[index].second) },
@@ -565,6 +591,7 @@ private fun AppScaffold(
                 val motion = OndaraTheme.motion
                 val side by animateDpAsState(
                     when {
+                        ondara -> OndaraPillSide
                         collapsed -> NavPillMargin + NavPillHeight + 8.dp
                         cupertino -> OndaraTheme.spacing.sm
                         else -> NavPillMargin
@@ -592,6 +619,7 @@ private fun AppScaffold(
                             full = { modifier, close -> LyricsView(modifier, onClose = close) },
                             currentLine = { modifier -> CurrentLyricLine(modifier) },
                             preview = { modifier -> LyricsPreview(modifier) },
+                            syncedLine = { app.ondara.feature.lyrics.currentSyncedLine() },
                         )
                     },
                 )
@@ -636,7 +664,9 @@ internal fun NavHostController.navigateTo(nav: Nav) {
 }
 
 /** Pantallas que no deben apilarse dos veces si se abren repetidamente. */
+@Suppress("CyclomaticComplexMethod") // tabla plana Nav → ruta, una rama por destino
 private fun singleTopRoute(nav: Nav): Any? = when (nav) {
+    Nav.News -> NewsRoute
     Nav.Settings -> SettingsRoute
     Nav.Themes -> ThemesRoute
     Nav.Login -> LoginRoute
@@ -645,10 +675,20 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.Unmatched -> UnmatchedRoute
     Nav.About -> AboutRoute
     Nav.PlayerSettings -> PlayerSettingsRoute
+    Nav.AudioLabSpeed -> AudioLabSpeedRoute
+    Nav.AudioEqualizer -> AudioEqualizerRoute
     Nav.AudioEffects -> AudioEffectsRoute
     Nav.Servers -> ServersRoute
     Nav.UsbOutput -> UsbOutputRoute
+    Nav.AudioPass -> AudioPassRoute
+    Nav.SpatialDevice -> SpatialDeviceRoute
+    Nav.AutoEq -> AutoEqRoute
+    Nav.ProviderOrder -> ProviderOrderRoute
+    Nav.Stage -> StageRoute
+    Nav.Mixer -> MixerRoute
+    Nav.CrossmixSettings -> CrossmixSettingsRoute
     Nav.AudioEngine -> AudioEngineRoute
     Nav.SignalPath -> SignalPathRoute
+    Nav.Tutorial -> TutorialRoute
     else -> null
 }

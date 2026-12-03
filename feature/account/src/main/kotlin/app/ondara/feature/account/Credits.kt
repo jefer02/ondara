@@ -1,5 +1,6 @@
 package app.ondara.feature.account
 
+import androidx.compose.ui.res.stringResource
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -131,6 +132,7 @@ fun AboutScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
                     "Motor de audio: libsoxr (LGPL-2.1, re-muestreo) · FFmpeg vía el decodificador de Jellyfin para Media3 " +
                         "(LGPL-2.1) · perfiles de AutoEq. El controlador USB es propio (usbfs del kernel); no usa libusb.",
                 )
+                Text(stringResource(R.string.credits_mochy))
                 Text("Tipografías OFL: Space Grotesk, Inter, JetBrains Mono, Doto, Fraunces, Unbounded, Fredoka y Nunito.")
                 Text("Ondara no está afiliada a YouTube, Spotify ni Apple.", color = OndaraTheme.colors.onMuted)
             }

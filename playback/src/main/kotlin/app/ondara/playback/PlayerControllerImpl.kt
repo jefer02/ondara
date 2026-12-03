@@ -544,7 +544,9 @@ class PlayerControllerImpl @Inject constructor(
         val skip = s.skipSilence && !clean
         val changed = player.skipSilenceEnabled != skip
         player.skipSilenceEnabled = skip
-        if (clean && player.playbackParameters.speed != 1f) player.playbackParameters = PlaybackParameters.DEFAULT
+        val lab = s.audioLab
+        val parameters = if (clean) PlaybackParameters.DEFAULT else PlaybackParameters(lab.rate, lab.pitch)
+        if (player.playbackParameters != parameters) player.playbackParameters = parameters
         if (changed) rebuildAudioChain()
         prefetchNext()
         player.currentMediaItem?.mediaId?.let(::updateNormalization)
@@ -567,9 +569,10 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     /** Offload solo sin efectos ni crossfade: la ruta queda bit-exact y el DSP del sistema ahorra batería. */
+    @Suppress("ComplexCondition") // el offload exige que ninguna etapa altere la señal
     private fun applyOffload(s: UserSettings) {
         // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
-        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && !s.skipSilence && s.crossfadeSeconds == 0) {
+        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && s.audioLab.rate == 1f && s.audioLab.pitch == 1f && !s.skipSilence && s.crossfadeSeconds == 0) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -596,6 +599,7 @@ class PlayerControllerImpl @Inject constructor(
     /** Bit a bit: un solo AudioTrack; el crossfade mezclaría dos pistas. */
     private fun crossfadeSeconds() = if (routes.cleanAudioRequested) 0 else settings.value.crossfadeSeconds
 
+    @Suppress("CyclomaticComplexMethod") // un bucle de fundido: manual, automático y CrossMix comparten el reloj
     private suspend fun crossfadeLoop() {
         while (scope.isActive) {
             delay(200)
@@ -608,6 +612,7 @@ class PlayerControllerImpl @Inject constructor(
             if (remaining > seconds * 1000L) continue
             crossfadingFrom = item.mediaId
             val outGain = normalizationGain
+            outgoing.playbackParameters = player.playbackParameters
             outgoing.setMediaItem(item, player.currentPosition)
             outgoing.volume = outGain
             outgoing.prepare()
@@ -616,13 +621,16 @@ class PlayerControllerImpl @Inject constructor(
             applyVolume()
             player.seekToNextMediaItem()
             val total = remaining.coerceAtLeast(500)
-            val start = System.currentTimeMillis()
+            val crossMix = settings.value.transitionStyle == "crossmix"
+            val start = android.os.SystemClock.elapsedRealtime()
             while (!routes.cleanAudioRequested) {
-                val t = (System.currentTimeMillis() - start).toFloat() / total
+                val t = (android.os.SystemClock.elapsedRealtime() - start).toFloat() / total
                 if (t >= 1f) break
-                fadeGain = Gain.fadeIn(t)
+                // Curva complementaria en S: las pistas correlacionadas conservan margen al solaparse.
+                val blend = t * t * (3f - 2f * t)
+                fadeGain = if (crossMix) blend else Gain.fadeIn(t)
                 applyVolume()
-                outgoing.volume = outGain * Gain.fadeOut(t)
+                outgoing.volume = outGain * (if (crossMix) 1f - blend else Gain.fadeOut(t))
                 delay(40)
             }
             fadeGain = 1f

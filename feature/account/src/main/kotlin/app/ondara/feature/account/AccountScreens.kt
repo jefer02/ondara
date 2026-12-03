@@ -83,6 +83,11 @@ fun AccountSheetContent(
         listOf("Temas" to Nav.Themes, "Ajustes" to Nav.Settings, "Descargas" to Nav.Downloads, "Acerca de" to Nav.About).forEach { (title, nav) ->
             OndaraButton(title, { event(AccountEvent.Navigate(nav)) }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.GHOST)
         }
+        if (OndaraTheme.mochyChrome) {
+            listOf("Novedades" to Nav.News, "Radio" to Nav.Radio).forEach { (title, nav) ->
+                OndaraButton(title, { event(AccountEvent.Navigate(nav)) }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.GHOST)
+            }
+        }
         AuthorFooter("Ondara · por ${OndaraAuthor.NAME}", onClick = { event(AccountEvent.Navigate(Nav.About)) })
     }
     if (state.removal != null) OndaraDialog(

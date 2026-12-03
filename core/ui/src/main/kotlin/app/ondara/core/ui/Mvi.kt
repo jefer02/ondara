@@ -58,20 +58,33 @@ sealed interface Nav {
     data object Account : Nav
     data object Profile : Nav
     data object Search : Nav
+    data object News : Nav
     data object Radio : Nav
     data object SpotifyConnect : Nav
     data object Unmatched : Nav
     data object Downloads : Nav
     data object About : Nav
     data object PlayerSettings : Nav
+    data object AudioLabSpeed : Nav
+    data object AudioEqualizer : Nav
     data object AudioEffects : Nav
 
     /** v6: servidores personales y extensiones (streaming Lossless). */
     data object Servers : Nav
 
     data object UsbOutput : Nav
+    data object AudioPass : Nav
+    data object SpatialDevice : Nav
+    data object AutoEq : Nav
+    data object ProviderOrder : Nav
+    data object Stage : Nav
+    data object Mixer : Nav
+    data object CrossmixSettings : Nav
     data object AudioEngine : Nav
     data object SignalPath : Nav
+
+    /** Tutorial interactivo del reproductor (Ajustes → Ver tutorial). */
+    data object Tutorial : Nav
 
     /** Lista de una categoría de la Biblioteca. */
     data class LibraryCategory(val category: String) : Nav

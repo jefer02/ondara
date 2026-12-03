@@ -94,6 +94,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+@androidx.compose.runtime.Immutable
 data class SearchUiState(
     val query: String = "",
     /** Consulta enviada; vacía = se muestran historial y sugerencias. */
@@ -331,16 +332,19 @@ internal fun SearchContent(
     val results = resultsFlow.collectAsLazyPagingItems()
     val snapshot = results.itemSnapshotList
     val loaded = remember(snapshot) { snapshot.items.toList() }
-    val grouped = remember(loaded, state.filter, state.submitted) { searchResults(loaded, state.filter, state.submitted) }
+    // Tema Ondara (v8): barra, chips y resultados con la interfaz de Mochy.
+    val mochy = OndaraTheme.mochyChrome
+    val grouped = remember(loaded, state.filter, state.submitted, mochy) { searchResults(loaded, state.filter, state.submitted, mochy) }
     val resultRows = grouped.rows
     val focus = LocalFocusManager.current
     var menu by remember { mutableStateOf<Song?>(null) }
     ScreenScaffold("Buscar", modifier, actions = { AvatarButton(onClick = { onNavigate(Nav.Account) }) }) {
         item(key = "field", contentType = "field") {
-            SearchField(state, onEvent) {
+            val submit = {
                 focus.clearFocus()
                 onEvent(SearchEvent.Submit(state.query))
             }
+            if (mochy) MochySearchField(state, onEvent, submit) else SearchField(state, onEvent, submit)
         }
         if (state.submitted.isEmpty()) {
             val typing = state.query.isNotBlank()
@@ -418,7 +422,9 @@ internal fun SearchContent(
                 }
             }
         } else {
-            item(key = "filters", contentType = "filters") {
+            if (mochy) item(key = "filters", contentType = "filters") {
+                MochyFilterChips(state.filter) { onEvent(SearchEvent.FilterChanged(it)) }
+            } else item(key = "filters", contentType = "filters") {
                 LazyRow(
                     Modifier.padding(vertical = OndaraTheme.spacing.md),
                     contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen),
@@ -452,8 +458,14 @@ internal fun SearchContent(
                     }, contentType = { if (resultRows[it].heading != null) "heading" else "result" }) { i ->
                         val row = resultRows[i]
                         val heroArtist = row.item as? MusicItem.ArtistItem
-                        if (row.heading != null) SectionTitle(row.heading)
-                        else if (row.hero && heroArtist != null) ArtistHeroCard(heroArtist) { onEvent(SearchEvent.Open(heroArtist)) }
+                        val heroItem = row.item
+                        if (row.heading != null) {
+                            if (mochy) MochySectionHeader(row.heading, ruleAbove = row.heading != MOCHY_TOP) else SectionTitle(row.heading)
+                        } else if (mochy && row.hero && heroItem != null) {
+                            val song = (heroItem as? MusicItem.SongItem)?.song
+                            MochyTopResultCard(heroItem, onClick = { onEvent(SearchEvent.Open(heroItem)) },
+                                onPlay = song?.let { { onEvent(SearchEvent.PlayLive(it)) } })
+                        } else if (row.hero && heroArtist != null) ArtistHeroCard(heroArtist) { onEvent(SearchEvent.Open(heroArtist)) }
                         else {
                             val item = row.item
                             LaunchedEffect(snapshot, row.index) {

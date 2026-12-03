@@ -79,19 +79,26 @@ fun ProfileScreen(
             } catch (error: Exception) { event(ProfileEvent.Error("No se pudo compartir: ${error.message}")) }
         }
     }
+    var showCard by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     ProfileContent(state, event, modifier,
         bentoModifier = Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) },
         onChooseAvatar = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onShowCard = { showCard = true },
     )
+    if (showCard) {
+        val prefs = state.settings
+        ProfileCardScreen(prefs.profileName, prefs.avatarPath, prefs.profileTag, prefs.joinedAtMs, onBack = { showCard = false })
+    }
 }
 
 @Composable
 internal fun ProfileContent(
     state: ProfileUiState, onEvent: (ProfileEvent) -> Unit, modifier: Modifier = Modifier,
-    bentoModifier: Modifier = Modifier, onChooseAvatar: () -> Unit = {},
+    bentoModifier: Modifier = Modifier, onChooseAvatar: () -> Unit = {}, onShowCard: () -> Unit = {},
 ) {
     val event = onEvent
     ScreenScaffold("Perfil", modifier, onBack = { event(ProfileEvent.Back) }, actions = {
+        OndaraIconButton(OndaraIcons.Person, "Ver mi tarjeta", onShowCard)
         OndaraIconButton(OndaraIcons.Edit, "Editar perfil", { event(ProfileEvent.Edit) })
         OndaraIconButton(OndaraIcons.Share, "Compartir perfil", { event(ProfileEvent.Share) }, enabled = !state.loading)
     }) {

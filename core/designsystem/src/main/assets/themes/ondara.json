@@ -1,19 +1,19 @@
 {
   "id": "ondara",
   "name": "Ondara",
-  "description": "Azul petróleo profundo, coral y vidrio flotante.",
+  "description": "Negro profundo, coral y vidrio flotante.",
   "colors": {
     "mode": "DARK",
     "dynamic": false,
     "dark": {
-      "background": "#071A20",
-      "surface": "#0E2830",
-      "surfaceHigh": "#153640",
-      "onBackground": "#EAF4F4",
-      "onMuted": "#9DB8BC",
+      "background": "#000000",
+      "surface": "#1C1C1E",
+      "surfaceHigh": "#2C2C2E",
+      "onBackground": "#F5F5F7",
+      "onMuted": "#A1A1A6",
       "accent": "#FF6B57",
       "onAccent": "#1A0A07",
-      "outline": "#24454E",
+      "outline": "#38383A",
       "error": "#FF5A5F"
     },
     "light": {
@@ -63,11 +63,12 @@
     "pressScale": 0.95,
     "staggerMs": 30
   },
-  "playerLayout": "CINEMATIC",
+  "playerLayout": "MOCHY",
   "navigation": "FLOATING_GLASS_PILL",
-  "background": "MESH_GRADIENT",
+  "background": "SOLID",
   "list": "PLAIN",
   "largeTitles": false,
   "accentPulse": false,
-  "grain": 0.0
+  "grain": 0.0,
+  "mochyChrome": true
 }

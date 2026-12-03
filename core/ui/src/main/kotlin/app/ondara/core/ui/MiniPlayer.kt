@@ -52,6 +52,10 @@ fun MiniPlayer(
     titleModifier: Modifier = Modifier,
     playModifier: Modifier = Modifier,
 ) {
+    if (OndaraTheme.mochyChrome) {
+        OndaraMiniPlayer(player, onToggle, onNext, onExpand, modifier, artworkModifier, titleModifier, playModifier)
+        return
+    }
     val song = player.current ?: return
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing

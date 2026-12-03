@@ -280,7 +280,8 @@ fun MusicItemRow(item: MusicItem, onClick: () -> Unit, modifier: Modifier = Modi
     }
 }
 
-private fun MusicItem.display(): Triple<String, String, String?> = when (this) {
+/** (título, subtítulo, imagen) de un elemento para tarjetas y filas. */
+fun MusicItem.display(): Triple<String, String, String?> = when (this) {
     is MusicItem.SongItem -> Triple(song.title, song.artistLine, song.thumbnailUrl)
     is MusicItem.AlbumItem -> Triple(album.title, listOfNotNull(album.artists.joinToString { it.name }.takeIf { it.isNotEmpty() }, album.year?.toString()).joinToString(" · "), album.thumbnailUrl)
     is MusicItem.ArtistItem -> Triple(artist.name, artist.subscribers.orEmpty(), artist.thumbnailUrl)

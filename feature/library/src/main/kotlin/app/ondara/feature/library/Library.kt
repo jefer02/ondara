@@ -40,7 +40,6 @@ import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.ButtonStyle
 import app.ondara.core.designsystem.component.EmptyState
 import app.ondara.core.designsystem.component.Hairline
-import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.OndaraChip
@@ -114,6 +113,9 @@ sealed interface LibraryEvent {
     data class Play(val index: Int, val shuffle: Boolean = false) : LibraryEvent
     data class CreatePlaylist(val name: String) : LibraryEvent
     data class OpenPlaylist(val id: String) : LibraryEvent
+    data object ClearDownloads : LibraryEvent
+    data class PauseDownload(val id: String) : LibraryEvent
+    data class ResumeDownload(val info: DownloadInfo) : LibraryEvent
     data class RemoveDownload(val songId: String) : LibraryEvent
     data class TogglePin(val item: MusicItem) : LibraryEvent
     data class SourceChanged(val source: PlaylistSource?) : LibraryEvent
@@ -145,6 +147,7 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { downloads.downloads().collect { setState { copy(downloads = it) } } }
     }
 
+    @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
     override fun onEvent(event: LibraryEvent) {
         when (event) {
             is LibraryEvent.SelectTab -> setState { copy(tab = event.tab) }
@@ -162,6 +165,9 @@ class LibraryViewModel @Inject constructor(
             is LibraryEvent.CreatePlaylist -> viewModelScope.launch { library.createPlaylist(event.name) }
             is LibraryEvent.OpenPlaylist -> emit(LibraryEffect.Navigate(Nav.Playlist(event.id)))
             is LibraryEvent.RemoveDownload -> viewModelScope.launch { downloads.remove(event.songId) }
+            LibraryEvent.ClearDownloads -> viewModelScope.launch { state.value.downloads.forEach { downloads.remove(it.song.id) } }
+            is LibraryEvent.PauseDownload -> viewModelScope.launch { downloads.pause(event.id) }
+            is LibraryEvent.ResumeDownload -> viewModelScope.launch { downloads.enqueue(listOf(event.info.song), event.info.quality) }
             LibraryEvent.ClearHistory -> viewModelScope.launch { library.clearHistory() }
         }
     }
@@ -414,6 +420,7 @@ private fun PinNotice(message: String?, onDismiss: () -> Unit, modifier: Modifie
     )
 }
 
+@Suppress("CyclomaticComplexMethod") // cada filtro de la lista añade su bloque de filas
 private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit, onMenu: (Song) -> Unit) {
     val songs = state.songs
     if (songs.isNotEmpty()) {
@@ -437,16 +444,38 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
         }
     }
     if (state.tab == LibraryTab.DOWNLOADS) {
+        if (state.downloads.isNotEmpty()) item(key = "download-storage") {
+            val used = android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, state.downloads.sumOf { it.bytes })
+            var confirm by remember { mutableStateOf(false) }
+            SectionTitle("Audio descargado · $used")
+            OndaraButton("Eliminar todo", { confirm = true }, style = ButtonStyle.GHOST, icon = OndaraIcons.Delete)
+            if (confirm) app.ondara.core.designsystem.component.OndaraDialog("¿Eliminar todas las descargas?", { confirm = false }, "Eliminar", {
+                confirm = false
+                onEvent(LibraryEvent.ClearDownloads)
+            }, text = "Se borrarán el audio descargado y las descargas parciales.")
+        }
         val pending = state.downloads.filter { it.status != DownloadStatus.COMPLETED }
         items(pending.size, key = { "pending-" + pending[it].song.id }, contentType = { "pending" }) { i ->
             val info = pending[i]
             SongRow(info.song, {}, trailing = {
-                Label(if (info.status == DownloadStatus.FAILED) "Falló" else "${(info.progress * 100).toInt()} %", color = OndaraTheme.colors.accent)
+                val active = info.status == DownloadStatus.DOWNLOADING || info.status == DownloadStatus.QUEUED
+                val action = when (info.status) {
+                    DownloadStatus.QUEUED -> "En cola · Pausar"
+                    DownloadStatus.DOWNLOADING -> "${(info.progress * 100).toInt()} % · Pausar"
+                    DownloadStatus.PAUSED -> "Reanudar"
+                    DownloadStatus.NO_SPACE -> "Sin espacio · Reintentar"
+                    else -> "Error · Reintentar"
+                }
+                OndaraButton(action, {
+                    onEvent(if (active) LibraryEvent.PauseDownload(info.song.id) else LibraryEvent.ResumeDownload(info))
+                }, style = ButtonStyle.GHOST)
                 OndaraIconButton(OndaraIcons.Close, "Cancelar descarga", { onEvent(LibraryEvent.RemoveDownload(info.song.id)) }, size = 18.dp)
             })
         }
     }
     items(songs.size, key = { "${state.tab}-" + songs[it].id }, contentType = { "song" }) { i ->
-        SongRow(songs[i], { onEvent(LibraryEvent.Play(i)) }, entryIndex = i, onMore = { onMenu(songs[i]) })
+        SongRow(songs[i], { onEvent(LibraryEvent.Play(i)) }, entryIndex = i, onMore = { onMenu(songs[i]) }, trailing = {
+            if (state.tab == LibraryTab.DOWNLOADS) Icon(OndaraIcons.Downloaded, "Descargada", tint = OndaraTheme.colors.accent)
+        })
     }
 }

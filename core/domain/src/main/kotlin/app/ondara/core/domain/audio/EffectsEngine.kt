@@ -37,12 +37,17 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
     private var crossfeed: Crossfeed? = null
     private val width = StereoWidth()
     private var spatial: OndaraSpatial? = null
+    private var stage = StereoStage(48_000)
     private var limiter: SoftLimiter? = null
+    private var lab = LabDsp(sampleRate, channels)
     private var dry = DoubleArray(2)
     private var frameBuffer = DoubleArray(2)
 
     /** Intensidades efectivas (0 = apagado) para interpolar. */
-    private data class SpatialAmounts(val crossfeed: Double = 0.0, val width: Double = 0.5, val spatial: Double = 0.0)
+    private data class SpatialAmounts(val crossfeed: Double = 0.0, val width: Double = 0.5, val spatial: Double = 0.0,
+        val pan: Double = 0.0, val distance: Double = 1.0, val damping: Double = 0.0,
+        val center: Double = 1.0, val side: Double = 1.0, val master: Double = 1.0,
+    )
 
     fun setConfig(config: EffectsConfig) {
         pending = config
@@ -58,7 +63,9 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         states = Array(channels) { Array(maxBands) { BiquadState() } }
         crossfeed = Crossfeed(sampleRate.toDouble())
         spatial = OndaraSpatial(sampleRate.toDouble())
+        stage = StereoStage(sampleRate)
         limiter = SoftLimiter(sampleRate, channels)
+        lab = LabDsp(sampleRate, channels)
         dry = DoubleArray(channels)
         frameBuffer = DoubleArray(channels)
         rampLength = (RAMP_MS * sampleRate / 1000).coerceAtLeast(1)
@@ -104,6 +111,8 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             frameBuffer[c] = y
         }
         if (channels == 2) spatialize(amounts)
+        lab.process(frameBuffer)
+        for (c in frameBuffer.indices) frameBuffer[c] *= amounts.master
         limiter?.processFrame(frameBuffer)
         for (c in 0 until channels) {
             val mixed = if (wet >= 1.0) frameBuffer[c] else dry[c] + (frameBuffer[c] - dry[c]) * wet
@@ -117,8 +126,11 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         if (amounts.crossfeed > 0) crossfeed?.let { it.process(l, r, amounts.crossfeed); l = it.outL; r = it.outR }
         if (amounts.width != 0.5) width.process(l, r, amounts.width).also { l = width.outL; r = width.outR }
         if (amounts.spatial > 0) spatial?.let { it.process(l, r, amounts.spatial); l = it.outL; r = it.outR }
-        frameBuffer[0] = l
-        frameBuffer[1] = r
+        val mid = (l + r) * 0.5 * amounts.center
+        val side = (l - r) * 0.5 * amounts.side
+        stage.process(mid + side, mid - side, amounts.pan, amounts.distance, amounts.damping)
+        frameBuffer[0] = stage.left
+        frameBuffer[1] = stage.right
     }
 
     private fun updateBlock(t: Double) {
@@ -129,6 +141,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         for (b in 0 until activeBands) current[b] = start[b].lerp(target[b], t)
     }
 
+    @Suppress("CyclomaticComplexMethod") // fija toda la cadena de una vez para que el cambio sea atómico en el hilo de audio
     private fun apply(next: EffectsConfig, immediate: Boolean) {
         val fs = sampleRate.toDouble()
         val t = if (rampPos >= rampLength) 1.0 else rampPos.toDouble() / rampLength
@@ -148,7 +161,14 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
             crossfeed = if (s.crossfeed) s.crossfeedAmount.toDouble() else 0.0,
             width = if (s.stereoWidth) s.stereoWidthAmount.toDouble() else 0.5,
             spatial = if (s.ondaraSpatial && next.spatialAllowed) s.spatialAmount.toDouble() else 0.0,
+            pan = if (s.stageEnabled) s.stageX.coerceIn(-1f, 1f).toDouble() else 0.0,
+            distance = if (s.stageEnabled) 1.0 / (1.0 + (s.stageZ.coerceIn(-1f, 1f) + 1) * 0.4) else 1.0,
+            damping = if (s.stageEnabled) (1.0 - s.stageY.coerceIn(0f, 1f)) * 0.65 else 0.0,
+            center = s.centerGain.coerceIn(0f, 1f).toDouble(),
+            side = s.sideGain.coerceIn(0f, 1f).toDouble(),
+            master = s.masterGain.coerceIn(0f, 1f).toDouble(),
         )
+        lab.configure(next.lab, immediate)
         config = next
         if (immediate) {
             for (b in 0 until maxBands) { start[b] = target[b]; current[b] = target[b] }
@@ -165,6 +185,12 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         a.crossfeed + (b.crossfeed - a.crossfeed) * t,
         a.width + (b.width - a.width) * t,
         a.spatial + (b.spatial - a.spatial) * t,
+        a.pan + (b.pan - a.pan) * t,
+        a.distance + (b.distance - a.distance) * t,
+        a.damping + (b.damping - a.damping) * t,
+        a.center + (b.center - a.center) * t,
+        a.side + (b.side - a.side) * t,
+        a.master + (b.master - a.master) * t,
     )
 
     companion object {

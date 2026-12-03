@@ -8,6 +8,8 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.Clock
+import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
@@ -73,7 +75,8 @@ internal class DeviceAudioSink(
         if (!needsProcessing() && format.pcmEncoding in HIGH_RESOLUTION) highResolution else processed
     private var playing = false
 
-    private inline fun both(set: AudioSink.() -> Unit) { highResolution.set(); processed.set() }
+    /** Las dos rutas reciben la misma configuración; sin tipo función con receptor (lint no ve ahí el opt-in). */
+    private val sinks = listOf(highResolution, processed)
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
         val next = Configuration(config, decodedSourceBits, decodedFlac, codec = decodedCodec)
@@ -263,7 +266,7 @@ internal class DeviceAudioSink(
 
     override fun reset() {
         flush()
-        both { reset() }
+        sinks.forEach { with(it) { reset() } }
         direct?.reset()
         closeStage()
         pending = null
@@ -272,37 +275,41 @@ internal class DeviceAudioSink(
 
     override fun release() {
         closeStage()
-        both { release() }
+        sinks.forEach { with(it) { release() } }
         direct?.release()
     }
 
     override fun setListener(listener: AudioSink.Listener) {
         this.listener = listener
-        both { setListener(listener) }
+        sinks.forEach { with(it) { setListener(listener) } }
         direct?.setListener(listener)
     }
-    override fun setPlayerId(playerId: PlayerId?) = both { setPlayerId(playerId) }
-    override fun setClock(clock: Clock) = both { setClock(clock) }
-    override fun setPlaybackParameters(parameters: PlaybackParameters) = both { playbackParameters = parameters }
+    override fun setPlayerId(playerId: PlayerId?) = sinks.forEach { with(it) { setPlayerId(playerId) } }
+    override fun setClock(clock: Clock) = sinks.forEach { with(it) { setClock(clock) } }
+    override fun setPlaybackParameters(parameters: PlaybackParameters) = sinks.forEach { with(it) { playbackParameters = parameters } }
     override fun getPlaybackParameters() = active.playbackParameters
-    override fun setSkipSilenceEnabled(enabled: Boolean) = both { skipSilenceEnabled = enabled }
+    override fun setSkipSilenceEnabled(enabled: Boolean) = sinks.forEach { with(it) { skipSilenceEnabled = enabled } }
     override fun getSkipSilenceEnabled() = active.skipSilenceEnabled
     override fun setAudioAttributes(attributes: AudioAttributes) {
-        both { setAudioAttributes(attributes) }
+        sinks.forEach { with(it) { setAudioAttributes(attributes) } }
         direct?.setAudioAttributes(attributes)
     }
     override fun getAudioAttributes() = active.audioAttributes
-    override fun setAudioSessionId(id: Int) = both { setAudioSessionId(id) }
-    override fun setAuxEffectInfo(info: AuxEffectInfo) = both { setAuxEffectInfo(info) }
-    override fun setPreferredDevice(device: AudioDeviceInfo?) = both { setPreferredDevice(device) }
-    override fun setVirtualDeviceId(id: Int) = both { setVirtualDeviceId(id) }
-    override fun setOutputStreamOffsetUs(offset: Long) = both { setOutputStreamOffsetUs(offset) }
+    override fun setAudioSessionId(id: Int) = sinks.forEach { with(it) { setAudioSessionId(id) } }
+    override fun setAuxEffectInfo(info: AuxEffectInfo) = sinks.forEach { with(it) { setAuxEffectInfo(info) } }
+    override fun setPreferredDevice(device: AudioDeviceInfo?) = sinks.forEach { with(it) { setPreferredDevice(device) } }
+    override fun setVirtualDeviceId(id: Int) = sinks.forEach { with(it) { setVirtualDeviceId(id) } }
+    override fun setOutputStreamOffsetUs(offset: Long) = sinks.forEach { with(it) { setOutputStreamOffsetUs(offset) } }
     override fun getAudioTrackBufferSizeUs() = active.audioTrackBufferSizeUs
-    override fun enableTunnelingV21() = both { enableTunnelingV21() }
-    override fun disableTunneling() = both { disableTunneling() }
-    override fun setOffloadMode(mode: Int) = both { setOffloadMode(mode) }
-    override fun setOffloadDelayPadding(delay: Int, padding: Int) = both { setOffloadDelayPadding(delay, padding) }
-    override fun setVolume(volume: Float) = both { setVolume(volume) }
+    override fun enableTunnelingV21() = sinks.forEach { with(it) { enableTunnelingV21() } }
+    override fun disableTunneling() = sinks.forEach { with(it) { disableTunneling() } }
+
+    @RequiresApi(29)
+    override fun setOffloadMode(mode: Int) = sinks.forEach { with(it) { setOffloadMode(mode) } }
+
+    @RequiresApi(29)
+    override fun setOffloadDelayPadding(delay: Int, padding: Int) = sinks.forEach { with(it) { setOffloadDelayPadding(delay, padding) } }
+    override fun setVolume(volume: Float) = sinks.forEach { with(it) { setVolume(volume) } }
 }
 
 private const val DSD_PCM_RATE = 88_200
@@ -312,6 +319,7 @@ private const val DOP_BYTES = 3
 private const val DSD_MID_FRAMES = 1_024
 
 /** Lo que entrega la etapa HQ al sink float: Media3 lo pasa tal cual a un `AudioTrack` float. */
+@OptIn(UnstableApi::class)
 private fun floatFormat(channels: Int, sampleRate: Int): Format = Format.Builder()
     .setSampleMimeType(MimeTypes.AUDIO_RAW)
     .setPcmEncoding(androidx.media3.common.C.ENCODING_PCM_FLOAT)

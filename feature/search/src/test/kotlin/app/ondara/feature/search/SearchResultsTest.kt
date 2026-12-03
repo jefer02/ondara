@@ -32,6 +32,22 @@ class SearchResultsTest {
     }
 
     @Test
+    fun `tema Ondara agrupa en resultados principales y coincidencias exactas`() {
+        val artist = MusicItem.ArtistItem(Artist("a", "Ñandú"))
+        val items = listOf(MusicItem.SongItem(audio), artist, MusicItem.AlbumItem(Album("a", "Álbum")), MusicItem.SongItem(audio.copy(id = "otra")))
+        val rows = searchResults(items, SearchFilter.ALL, "ñandu", mochy = true).rows
+        assertEquals(listOf(MOCHY_TOP, MOCHY_EXACT, "Álbumes"), rows.mapNotNull { it.heading })
+        // El artista que coincide ocupa la tarjeta grande y no se repite en las listas.
+        assertEquals(artist, rows[1].item)
+        assertTrue(rows[1].hero)
+        assertEquals(1, rows.count { it.item == artist })
+        // Sin artista coincidente, la tarjeta es el resultado principal (la canción).
+        val plain = searchResults(items, SearchFilter.ALL, "otra cosa", mochy = true).rows
+        assertEquals(audio, (plain[1].item as MusicItem.SongItem).song)
+        assertEquals(listOf(MOCHY_TOP, MOCHY_EXACT, "Álbumes", "Artistas"), plain.mapNotNull { it.heading })
+    }
+
+    @Test
     fun `ids repetidos y snapshots decrecientes conservan claves unicas y contenido propio`() {
         val items = listOf(MusicItem.SongItem(video), MusicItem.SongItem(audio), MusicItem.SongItem(audio))
         val previous = searchResults(items, SearchFilter.ALL)

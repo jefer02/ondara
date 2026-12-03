@@ -9,6 +9,8 @@ import app.ondara.core.domain.provider.ProviderRegistry
 import app.ondara.core.domain.provider.ProviderSearchResult
 import app.ondara.core.domain.provider.StreamCandidate
 import app.ondara.core.domain.provider.StreamingTier
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import app.ondara.core.model.Album
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.Playlist
@@ -71,9 +73,13 @@ class LocalMusicProvider @Inject constructor(private val dao: LocalTrackDao) : M
 class ProviderRegistryImpl @Inject constructor(
     local: LocalMusicProvider,
     servers: app.ondara.core.domain.provider.ServerRepository,
+    settings: app.ondara.core.domain.SettingsRepository,
     @ApplicationScope scope: kotlinx.coroutines.CoroutineScope,
 ) : ProviderRegistry {
     override val providers: StateFlow<List<MusicProvider>> = servers.providers
-        .map { listOf<MusicProvider>(local) + it }
+        .combine(settings.settings.map { it.audioProviderOrder }.distinctUntilChanged()) { servers, order ->
+            val all = (listOf<MusicProvider>(local) + servers).associateBy { it.id }
+            (order + all.keys).distinct().mapNotNull(all::get)
+        }
         .stateIn(scope, SharingStarted.Eagerly, listOf(local))
 }

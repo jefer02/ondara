@@ -47,6 +47,7 @@ class StreamResolver(
     videoStrategies: List<VideoStreamStrategy>? = null,
     /** El vídeo no bloquea el audio: NewPipe (JS + Rhino) puede tardar varios segundos en un móvil. */
     private val videoTimeoutMs: Long = 20_000,
+    private val youtubeFirst: () -> Boolean = { false },
 ) {
     private val locks = KeyedMutex()
 
@@ -55,10 +56,21 @@ class StreamResolver(
     private val searchStrategies = strategies.filterIsInstance<VideoSearchStrategy>()
 
     suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
-        val key = cacheKey(videoId, quality)
+        val preferYoutube = youtubeFirst()
+        val key = cacheKey(videoId, quality, preferYoutube)
         cache.get(key)?.let { return it }
         return locks.withKey(key) {
-            cache.get(key) ?: runChain(videoId, quality, skip = null).also { cache.put(key, it) }
+            cache.get(key) ?: runChain(videoId, quality, preferYoutube, skip = null).also { cache.put(key, it) }
+        }
+    }
+
+    /** Las descargas solicitan una URL nueva aun si la anterior sigue dentro del TTL. */
+    suspend fun resolveFresh(videoId: String, quality: AudioQuality): ResolvedStream {
+        val preferYoutube = youtubeFirst()
+        val key = cacheKey(videoId, quality, preferYoutube)
+        return locks.withKey(key) {
+            cache.invalidate(key)
+            runChain(videoId, quality, preferYoutube, skip = null).also { cache.put(key, it) }
         }
     }
 
@@ -67,11 +79,12 @@ class StreamResolver(
      * estrategia** de la cadena (la que falló se salta). Quien llama decide hacerlo una sola vez.
      */
     suspend fun resolveAfterFailure(videoId: String, quality: AudioQuality, failed: ResolvedStream?): ResolvedStream {
-        val key = cacheKey(videoId, quality)
+        val preferYoutube = youtubeFirst()
+        val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
             cache.get(key)?.takeIf { failed != null && it.source != failed.source } ?: run {
                 cache.invalidate(key)
-                runChain(videoId, quality, skip = failed?.source).also { cache.put(key, it) }
+                runChain(videoId, quality, preferYoutube, skip = failed?.source).also { cache.put(key, it) }
             }
         }
     }
@@ -138,8 +151,9 @@ class StreamResolver(
         return result.getOrNull()
     }
 
-    private suspend fun runChain(videoId: String, quality: AudioQuality, skip: String?): ResolvedStream {
-        val ordered = strategies.filter { it.name != skip }
+    private suspend fun runChain(videoId: String, quality: AudioQuality, preferYoutube: Boolean, skip: String?): ResolvedStream {
+        val eligible = strategies.filter { it.name != skip }
+        val ordered = if (preferYoutube) eligible.sortedBy { it.name == "extension" } else eligible
         return race(videoId, "audio", ordered.map { it.name }, timeoutMs) { index ->
             ordered[index].resolve(videoId, quality).getOrThrow().also {
                 check(it.url.isNotBlank() && cache.usable(it)) { "URL de audio vacía o caducada" }
@@ -223,7 +237,8 @@ class StreamResolver(
         return result
     }
 
-    private fun cacheKey(videoId: String, quality: AudioQuality) = "$videoId/${quality.name}"
+    private fun cacheKey(videoId: String, quality: AudioQuality, preferYoutube: Boolean = youtubeFirst()) =
+        if (preferYoutube) "$videoId/${quality.name}/youtube" else "$videoId/${quality.name}"
 }
 
 /**

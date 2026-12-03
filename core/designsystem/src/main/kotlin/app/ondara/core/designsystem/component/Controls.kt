@@ -1,3 +1,5 @@
+// Adaptado de Mochy Music (github.com/realidkroo/Mochy-Music, GPL-3.0) — modificado para Ondara
+// Origen del estilo de pista de portada: ui/component/SeekBarStyles.kt
 package app.ondara.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
@@ -126,17 +128,21 @@ fun OndaraIconButton(
     enabled: Boolean = true,
     haptic: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    disabledAlpha: Float = 0.35f,
+    containerSize: Dp? = null,
+    tab: Boolean = false,
+    glyphModifier: Modifier = Modifier,
 ) {
     Box(
         modifier
-            .pressable(enabled = enabled, haptic = haptic, onLongClick = onLongClick, onClick = onClick)
+            .then(if (tab) Modifier.tabPress(onClick) else Modifier.pressable(enabled = enabled, haptic = haptic, onLongClick = onLongClick, onClick = onClick))
             .size(maxOf(OndaraTheme.spacing.touch, size + 20.dp))
             .clip(CircleShape)
-            .background(container)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.35f },
+            .then(if (containerSize == null) Modifier.background(container) else Modifier.drawBehind { drawCircle(container, containerSize.toPx() / 2) })
+            .graphicsLayer { alpha = if (enabled) 1f else disabledAlpha },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = tint, size = size)
+        Icon(icon, contentDescription, modifier = glyphModifier, tint = tint, size = size)
     }
 }
 
@@ -212,13 +218,25 @@ fun OndaraSlider(
     trackColor: Color = OndaraTheme.colors.onBackground.copy(alpha = 0.18f),
     description: String = "",
     buffered: Float = 0f,
+    cupertino: Boolean = false,
+    coverTrack: Boolean = false,
 ) {
     val motion = OndaraTheme.motion
     val haptics = rememberHaptics()
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
-    val shown = if (dragging) dragValue else value.coerceIn(0f, 1f)
-    val thickness by animateFloatAsState(if (dragging) 1f else 0f, motion.bouncy(), label = "sliderThickness")
+    var pressed by remember { mutableStateOf(false) }
+    fun shown() = if (dragging) dragValue else value.coerceIn(0f, 1f)
+    val expanded = dragging || pressed
+    val thickness by animateFloatAsState(
+        if (expanded) 1f else 0f,
+        when {
+            coverTrack -> motion.bouncy(.72f, 520f)
+            cupertino -> motion.spring()
+            else -> motion.bouncy()
+        },
+        label = "sliderThickness",
+    )
     val currentSeek by rememberUpdatedState(onSeek)
     val currentScrub by rememberUpdatedState(onScrub)
     Canvas(
@@ -227,15 +245,27 @@ fun OndaraSlider(
             .height(OndaraTheme.spacing.touch)
             .semantics {
                 if (description.isNotEmpty()) contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
-                stateDescription = "${(shown * 100).toInt()} %"
+                progressBarRangeInfo = ProgressBarRangeInfo(shown(), 0f..1f)
+                stateDescription = "${(shown() * 100).toInt()} %"
                 setProgress { target ->
                     currentSeek(target.coerceIn(0f, 1f))
                     true
                 }
             }
-            .pointerInput(Unit) {
-                detectTapGestures { offset -> currentSeek((offset.x / size.width).coerceIn(0f, 1f)) }
+            .pointerInput(cupertino, coverTrack) {
+                detectTapGestures(
+                    onPress = {
+                        if (cupertino || coverTrack) {
+                            pressed = true
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                pressed = false
+                            }
+                        }
+                    },
+                    onTap = { offset -> currentSeek((offset.x / size.width).coerceIn(0f, 1f)) },
+                )
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -262,14 +292,17 @@ fun OndaraSlider(
                 }
             },
     ) {
-        val h = (4.dp.toPx() + 6.dp.toPx() * thickness)
+        val h = if (coverTrack) 7.dp.toPx() * (1f + thickness) else 4.dp.toPx() + 6.dp.toPx() * thickness
         val y = (size.height - h) / 2
         val radius = CornerRadius(h / 2)
         drawRoundRect(trackColor, Offset(0f, y), Size(size.width, h), radius)
         if (buffered > 0f) drawRoundRect(trackColor, Offset(0f, y), Size(size.width * buffered.coerceIn(0f, 1f), h), radius)
-        drawRoundRect(activeColor, Offset(0f, y), Size(size.width * shown, h), radius)
-        val thumbR = 6.dp.toPx() * (1f - thickness * 0.4f) + 3.dp.toPx() * thickness
-        drawCircle(activeColor, thumbR, Offset((size.width * shown).coerceIn(thumbR, size.width - thumbR), size.height / 2))
+        val filled = if (coverTrack) h + (size.width - h) * shown() else size.width * shown()
+        drawRoundRect(activeColor, Offset(0f, y), Size(filled, h), radius)
+        if (!cupertino && !coverTrack) {
+            val thumbR = 6.dp.toPx() * (1f - thickness * 0.4f) + 3.dp.toPx() * thickness
+            drawCircle(activeColor, thumbR, Offset(filled.coerceIn(thumbR, size.width - thumbR), size.height / 2))
+        }
     }
 }
 

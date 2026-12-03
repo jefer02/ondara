@@ -23,7 +23,7 @@ internal data class SearchResults(val rows: List<SearchResultRow>, val equivalen
  * Las consultas al índice de duración tienen coste constante; no hay búsquedas anidadas por candidato.
  * Los índices originales identifican duplicados y sirven solo para solicitar precarga, nunca para pintar.
  */
-internal fun searchResults(items: List<MusicItem>, filter: SearchFilter, query: String = ""): SearchResults {
+internal fun searchResults(items: List<MusicItem>, filter: SearchFilter, query: String = "", mochy: Boolean = false): SearchResults {
     val index = SongEquivalenceIndex(items)
     val equivalents = mutableMapOf<String, Song>()
     val groups = linkedMapOf<String, MutableList<SearchResultRow>>()
@@ -49,6 +49,7 @@ internal fun searchResults(items: List<MusicItem>, filter: SearchFilter, query: 
     }
     val top = equivalentTop ?: firstSong ?: rows.firstOrNull()
     val hero = heroArtist(rows, query)
+    if (mochy) return SearchResults(mochyRows(groups, top, hero), equivalents.toMap())
     return SearchResults(buildList {
         if (hero != null) add(hero.copy(hero = true))
         if (top != null) {
@@ -64,6 +65,32 @@ internal fun searchResults(items: List<MusicItem>, filter: SearchFilter, query: 
         }
     }, equivalents.toMap())
 }
+
+/**
+ * Orden del tema Ondara (v8, interfaz de Mochy): «Resultados principales» con una sola tarjeta grande (el artista que
+ * coincide con la consulta o, si no hay, el resultado principal) y «Coincidencias exactas» con el primer grupo; los
+ * demás grupos conservan su título. O(n).
+ */
+private fun mochyRows(
+    groups: Map<String, List<SearchResultRow>>, top: SearchResultRow?, hero: SearchResultRow?,
+): List<SearchResultRow> = buildList {
+    val card = hero ?: top
+    if (card != null) {
+        add(SearchResultRow(heading = MOCHY_TOP))
+        add(card.copy(hero = true))
+    }
+    var first = true
+    for (title in listOf("Canciones", "Álbumes", "Artistas", "Playlists", "Vídeos")) {
+        val group = groups[title].orEmpty().filter { it.index != card?.index }
+        if (group.isEmpty()) continue
+        add(SearchResultRow(heading = if (first) MOCHY_EXACT else title))
+        addAll(group)
+        first = false
+    }
+}
+
+internal const val MOCHY_TOP = "Resultados principales"
+internal const val MOCHY_EXACT = "Coincidencias exactas"
 
 /**
  * Artista cuyo nombre normalizado (sin tildes, minúsculas, espacios colapsados) es igual a la consulta

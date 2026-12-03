@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
  * Capacidades de decodificación de vídeo por hardware (v6 `ligero-video`). Se consultan una vez por proceso:
  * `MediaCodecList` tarda decenas de ms y no cambia en caliente.
  */
+@OptIn(UnstableApi::class)
 internal object HardwareVideo {
     /** AVC es el códec que el resolutor prefiere (`codecRank`); es la referencia de "hay hardware". */
     private const val REFERENCE_MIME = "video/avc"
@@ -66,7 +67,6 @@ internal object HardwareVideo {
      * Selector de Media3 que deja solo decodificadores de vídeo por hardware. Si no queda ninguno, ExoPlayer falla
      * con "decoder not found" y el controlador vuelve a la portada estática. El audio no se filtra.
      */
-    @OptIn(UnstableApi::class)
     val hardwareOnlySelector = MediaCodecSelector { mime, secure, tunneling ->
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
         if (!mime.startsWith("video/")) all else all.filter { it.hardwareAccelerated && !it.softwareOnly }
