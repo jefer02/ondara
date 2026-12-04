@@ -81,7 +81,6 @@ class VideoModeControllerImpl @Inject constructor(
     private var load: Job? = null
     private var sync: Job? = null
     private var visible = false
-    private var autoplayPending = false
     private var currentSong: Song? = null
 
     init {
@@ -109,7 +108,6 @@ class VideoModeControllerImpl @Inject constructor(
     /** En segundo plano el vídeo se pausa (el audio sigue); al volver se re-sincroniza con un seek. */
     override fun setVisible(visible: Boolean) {
         this.visible = visible
-        startIfVisible()
         val p = player ?: return
         if (visible) {
             seekToAudio(p)
@@ -148,15 +146,6 @@ class VideoModeControllerImpl @Inject constructor(
         dispatch(VideoModeEvent.SongChanged(null, hasVideo = false))
         _available.value = song != null && !song.isLocal && song.isMusicVideo()
         _qualities.value = emptyList()
-        autoplayPending = _available.value
-        startIfVisible()
-    }
-
-    private fun startIfVisible() {
-        if (visible && autoplayPending) {
-            autoplayPending = false
-            toggle()
-        }
     }
 
     private suspend fun findVideo(song: Song): ResolvedVideo? = try {

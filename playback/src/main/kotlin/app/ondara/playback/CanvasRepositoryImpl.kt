@@ -21,6 +21,8 @@ import app.ondara.source.canvas.AppleMusicCanvasProvider
 import app.ondara.source.canvas.CanvasChain
 import app.ondara.source.canvas.TidalCanvasProvider
 import app.ondara.source.canvas.canvasAttempt
+import app.ondara.source.canvas.canvasClip
+import app.ondara.source.resolver.ResolvedVideo
 import app.ondara.source.resolver.StreamResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
@@ -78,8 +80,7 @@ class CanvasRepositoryImpl @Inject constructor(
         if (!song.isMusicVideo()) return chain.resolve(song, youtubeAllowed = false)?.canvas?.takeIf(::permitted)
         if (!youtubeAllowed()) return null
         val video = canvasAttempt { resolver.resolveVideo(song.id) } ?: return null
-        val stream = video.takeIf { it.hasVideo && !it.isArtTrack }?.streamFor(maxClipHeight) ?: return null
-        return Canvas(song.id, stream.url, CanvasSource.YOUTUBE_CLIP, width = stream.width, height = stream.height)
+        return video.backgroundClip(song, maxClipHeight)
     }
 
     /** La próxima resolución de [song] vuelve a la red. */
@@ -107,3 +108,13 @@ internal fun Canvas.mediaItem(): MediaItem = MediaItem.Builder().setUri(url).set
         clipEndMs?.let { setEndPositionMs(it) }
     }.build(),
 ).build()
+
+/** Recorta el vídeo seleccionado a siete segundos como máximo; nunca busca otro vídeo. O(n) streams. */
+internal fun ResolvedVideo.backgroundClip(song: Song, maxHeight: Int): Canvas? {
+    if (!song.isMusicVideo() || !hasVideo || isArtTrack) return null
+    val stream = streamFor(maxHeight) ?: return null
+    val duration = durationSec.takeIf { it > 0 } ?: song.durationSec
+    if (duration <= 0) return null
+    val (start, end) = canvasClip(duration * 1000L)
+    return Canvas(song.id, stream.url, CanvasSource.YOUTUBE_CLIP, start, end, stream.width, stream.height)
+}

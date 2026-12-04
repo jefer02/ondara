@@ -17,14 +17,12 @@ import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasController
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.PerformanceGovernor
-import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.VideoModeController
 import app.ondara.core.domain.VideoModeState
 import app.ondara.core.domain.perf.VideoPlan
 import app.ondara.core.domain.perf.videoPlan
 import app.ondara.core.model.Canvas
-import app.ondara.core.model.CanvasSource
 import app.ondara.core.model.CanvasState
 import app.ondara.core.model.CanvasSurfaces
 import app.ondara.core.model.RepeatMode
@@ -83,7 +81,6 @@ class CanvasControllerImpl @Inject constructor(
         scope.launch { settings.state.collect { reconcile() } }
         scope.launch { governor.tier.collect { reconcile() } }
         scope.launch { videoMode.state.collect { reconcile() } }
-        scope.launch { while (isActive) { delay(500); syncVideo() } }
     } }
 
     override fun stop() { main.launch {
@@ -230,7 +227,7 @@ class CanvasControllerImpl @Inject constructor(
             return
         }
         players.forEachIndexed { slot, player ->
-            player?.playWhenReady = canvases[slot] != null && (song?.isMusicVideo() != true || audio.state.value.isPlaying)
+            player?.playWhenReady = canvases[slot] != null
         }
         val state = audio.state.value
         val next = if (settings.value.videoBackground && enabled && plan?.preload == true && state.current != null) {
@@ -253,10 +250,9 @@ class CanvasControllerImpl @Inject constructor(
         dimensions[slot] = canvas.width to canvas.height
         mutableSurfaces.update { it.copy(firstFrame = it.firstFrame - slot) }
         players[slot]?.apply {
-            val video = canvas.source == CanvasSource.YOUTUBE_CLIP
-            setMediaItem(canvas.mediaItem(), if (video) audio.positionMs() else 0L)
+            setMediaItem(canvas.mediaItem(), 0L)
             prepare()
-            playWhenReady = environment.visible && (!video || audio.state.value.isPlaying)
+            playWhenReady = environment.visible
         }
     }
 
@@ -267,20 +263,10 @@ class CanvasControllerImpl @Inject constructor(
         mutableSurfaces.update { it.copy(active = slot, width = dimensions[slot].first, height = dimensions[slot].second) }
     }
 
-    private fun syncVideo() {
-        if (!environment.visible || audio.state.value.current?.isMusicVideo() != true) return
-        val player = players[surfaces.value.active] ?: return
-        if (player.playbackState != Player.STATE_READY) return
-        val position = audio.positionMs()
-        if (kotlin.math.abs(position - player.currentPosition) > 250L) player.seekTo(position)
-    }
-
     private fun unavailable() {
         pending = null
         repeat(2) { players[it]?.stop(); players[it]?.clearMediaItems(); canvases[it] = null }
         mutableSurfaces.value = CanvasSurfaces()
         mutableState.value = CanvasState.None(songId)
     }
-
-
 }
