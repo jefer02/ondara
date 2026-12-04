@@ -392,6 +392,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
                     }
                 }
             }
+            var updateRequest by remember { mutableStateOf(0) }
             val snackbar = remember { OndaraSnackbarState() }
             val swipe: (Song) -> Unit = remember(viewModel, snackbar) {
                 { song ->
@@ -400,6 +401,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
                 }
             }
             CompositionLocalProvider(
+                LocalCheckUpdates provides { updateRequest++ },
                 LocalSnackbar provides snackbar,
                 LocalSongSwipe provides swipe,
                 LocalHapticsEnabled provides state.haptics,
@@ -410,7 +412,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
                 LocalDitherArtwork provides state.ditherArtwork,
             ) {
                 AppScaffold(theme, state, viewModel, governor, routes)
-                AppUpdatePrompt()
+                AppUpdatePrompt(updateRequest)
             }
         }
     }
@@ -498,8 +500,10 @@ private fun AppScaffold(
             }
         }
     }
+    val checkUpdates = LocalCheckUpdates.current
     val onNavigate: (Nav) -> Unit = { nav ->
         when (nav) {
+            Nav.CheckUpdates -> checkUpdates()
             Nav.Search -> selectTab(SearchRoute)
             Nav.Radio -> selectTab(RadioRoute)
             else -> navController.navigateTo(nav)

@@ -30,6 +30,17 @@ class AppUpdatesTest {
         assertNull(parseAppUpdate(release(url = "https://example.com/app.apk"), 1000))
     }
 
+    @Test fun manualCheckDistinguishesAvailableCurrentAndFailed() {
+        assertEquals(UpdateCheck.Available(parseAppUpdate(release(), 1000)!!), parseUpdateCheck(200, release(), 1000))
+        assertEquals(UpdateCheck.Current, parseUpdateCheck(200, release(), 2000))
+        assertEquals(UpdateCheck.Current, parseUpdateCheck(404, null, 2000))
+        for (code in listOf(403, 429, 500)) {
+            assertEquals(UpdateCheck.Failed, parseUpdateCheck(code, release(), 1000))
+        }
+        assertEquals(UpdateCheck.Failed, parseUpdateCheck(200, null, 1000))
+        assertEquals(UpdateCheck.Failed, parseUpdateCheck(200, "invalid JSON", 1000))
+    }
+
     @Test fun checksumOfTheApkIsFound() {
         val hash = "a".repeat(64)
         val sums = "${"b".repeat(64)}  otro.apk\n$hash  Ondara-0.2.0.apk\n"

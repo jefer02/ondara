@@ -64,6 +64,7 @@ sealed interface Nav {
     data object SpotifyConnect : Nav
     data object Unmatched : Nav
     data object Downloads : Nav
+    data object CheckUpdates : Nav
     data object About : Nav
     data object PlayerSettings : Nav
     data object AudioLabSpeed : Nav

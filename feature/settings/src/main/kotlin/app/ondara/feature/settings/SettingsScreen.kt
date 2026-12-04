@@ -288,6 +288,11 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         item(key = "tutorial", contentType = "setting") {
             SettingRow("Ver tutorial", subtitle = "Los gestos del reproductor, paso a paso",
                 icon = OndaraIcons.Play, onClick = { onNavigate(Nav.Tutorial) }) }
+        item(key = "updates", contentType = "setting") {
+            SettingRow("Buscar actualizaciones", subtitle = "Comprueba si hay una nueva versión de Ondara",
+                icon = OndaraIcons.Download,
+                onClick = { onNavigate(Nav.CheckUpdates) })
+        }
         item(key = "about", contentType = "setting") {
             SettingRow("Acerca de Ondara",
                 icon = OndaraIcons.Info,
