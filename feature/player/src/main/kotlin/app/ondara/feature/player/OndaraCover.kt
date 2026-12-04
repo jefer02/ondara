@@ -29,11 +29,13 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.ui.Artwork
 
 @Composable
-internal fun OndaraCover(state: PlayerUiState, base: Color, onEvent: (PlayerEvent) -> Unit, artworkModifier: Modifier, onEdit: () -> Unit) {
+internal fun OndaraCover(
+    state: PlayerUiState, base: Color, onEvent: (PlayerEvent) -> Unit, artworkModifier: Modifier, showBlur: Boolean, onEdit: () -> Unit,
+) {
     val player = state.player
     val song = player.current ?: return
     val reduced = OndaraTheme.motion.reduced
-    val blur = OndaraTheme.blurEffects && !state.settings.blurDisabled
+    val blur = showBlur && OndaraTheme.blurEffects && !state.settings.blurDisabled
     val edit by rememberUpdatedState(onEdit)
     val events by rememberUpdatedState(onEvent)
     val fling = with(LocalDensity.current) { 500.dp.toPx() }

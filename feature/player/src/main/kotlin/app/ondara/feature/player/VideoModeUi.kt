@@ -70,6 +70,13 @@ import kotlinx.coroutines.delay
 private const val VIDEO_FADE_MS = 300
 private const val NOTICE_MS = 2_500L
 
+internal val PlayerUiState.showMusicVideo: Boolean
+    get() = when (val mode = videoMode) {
+        is VideoModeState.Loading -> mode.songId == player.current?.id
+        is VideoModeState.Playing -> mode.songId == player.current?.id
+        else -> false
+    }
+
 /** Pausa el vídeo cuando la app pasa a segundo plano y lo re-sincroniza al volver. */
 @Composable
 internal fun VideoModeLifecycle(onEvent: (PlayerEvent) -> Unit) {
@@ -84,7 +91,10 @@ internal fun VideoModeLifecycle(onEvent: (PlayerEvent) -> Unit) {
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            callback(PlayerEvent.VideoVisible(false))
+        }
     }
 }
 
@@ -238,7 +248,7 @@ internal fun VideoFullscreen(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

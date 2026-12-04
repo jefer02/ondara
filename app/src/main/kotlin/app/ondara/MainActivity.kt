@@ -11,7 +11,6 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -55,7 +53,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.ondara.core.designsystem.component.BottomFade
 import app.ondara.core.designsystem.component.CupertinoTabBarHeight
-import app.ondara.core.designsystem.component.GlassOverlaySheet
 import app.ondara.core.designsystem.component.GlassSurface
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.LocalChromeState
@@ -110,7 +107,6 @@ import app.ondara.core.ui.NowPlaying
 import app.ondara.core.ui.ProfileBadge
 import app.ondara.core.ui.SoftBlurArtwork
 import app.ondara.core.ui.rememberArtworkPalette
-import app.ondara.feature.account.AccountSheetContent
 import app.ondara.feature.lyrics.CurrentLyricLine
 import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
@@ -361,7 +357,7 @@ private val ONDARA_TABS = listOf(
     NavItem(OndaraIcons.Home, "Inicio") to HomeRoute,
     SEARCH_TAB to SearchRoute,
     NavItem(OndaraIcons.Library, "Biblioteca") to LibraryRoute,
-    NavItem(OndaraIcons.Wave, "Ondara") to HubRoute,
+    NavItem(OndaraIcons.Wave, "Perfil") to ProfileRoute,
 )
 
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
@@ -369,7 +365,7 @@ private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
     ThemesRoute::class, TutorialRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, AudioLabSpeedRoute::class, AudioEqualizerRoute::class, ServersRoute::class, UsbOutputRoute::class,
     AudioPassRoute::class, SpatialDeviceRoute::class, AutoEqRoute::class, ProviderOrderRoute::class, StageRoute::class, MixerRoute::class, CrossmixSettingsRoute::class,
-    AudioEngineRoute::class, SignalPathRoute::class, ProfileRoute::class, AboutRoute::class,
+    AudioEngineRoute::class, SignalPathRoute::class, AboutRoute::class,
 )
 
 @Composable
@@ -432,7 +428,6 @@ private fun AppScaffold(
     val haze = if (glassEnabled && OndaraTheme.materials.blur > 0.dp) rememberHazeState() else null
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
-    var accountOpen by rememberSaveable { mutableStateOf(false) }
     var homeScrollRequest by rememberSaveable { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -470,7 +465,8 @@ private fun AppScaffold(
             navController.navigate(UsbOutputRoute) { launchSingleTop = true }
         }
     }
-    val fullscreen = FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
+    val fullscreen = (!ondara && destination?.hasRoute(ProfileRoute::class) == true) ||
+        FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
     val selected = when {
         ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
@@ -491,7 +487,6 @@ private fun AppScaffold(
     val bottomInset = systemBottom + navHeight + if (hasPlayer) miniHeight + 12.dp else 0.dp
 
     fun selectTab(route: Any) {
-        accountOpen = false
         chrome.expand()
         if (route == HomeRoute) {
             navController.popBackStack(HomeRoute, inclusive = false)
@@ -505,7 +500,6 @@ private fun AppScaffold(
     }
     val onNavigate: (Nav) -> Unit = { nav ->
         when (nav) {
-            Nav.Account -> accountOpen = true
             Nav.Search -> selectTab(SearchRoute)
             Nav.Radio -> selectTab(RadioRoute)
             else -> navController.navigateTo(nav)
@@ -525,7 +519,6 @@ private fun AppScaffold(
             notice = null
         }
     }
-    BackHandler(enabled = accountOpen) { accountOpen = false }
 
     Box(Modifier.fillMaxSize()) {
         // Los temas con vidrio capturan el fondo, las pantallas y el velo inferior.
@@ -624,10 +617,7 @@ private fun AppScaffold(
                     },
                 )
             }
-            // Hoja de Cuenta: vidrio real (hermana de la fuente), crece desde la esquina del avatar.
-            if (!fullscreen) GlassOverlaySheet(accountOpen, { accountOpen = false }, origin = TransformOrigin(0.92f, 0f)) {
-                AccountSheetContent(onNavigate = onNavigate, onDismiss = { accountOpen = false })
-            }
+
             OndaraSnackbarHost(
                 LocalSnackbar.current ?: remember { OndaraSnackbarState() },
                 Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + OndaraTheme.spacing.sm),
@@ -657,8 +647,8 @@ internal fun NavHostController.navigateTo(nav: Nav) {
         Nav.Showcase -> navigate(ShowcaseRoute)
         Nav.Downloads -> navigate(LibraryCategoryRoute("downloads"))
         is Nav.LibraryCategory -> navigate(LibraryCategoryRoute(nav.category))
-        // Los gestiona AppScaffold (hoja de Cuenta y pestañas); aquí no hay nada que hacer.
-        Nav.Account, Nav.Search, Nav.Radio -> Unit
+        // Los gestiona AppScaffold (pestañas); aquí no hay nada que hacer.
+        Nav.Search, Nav.Radio -> Unit
         else -> singleTopRoute(nav)?.let { route -> navigate(route) { launchSingleTop = true } }
     }
 }
@@ -670,7 +660,8 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.Settings -> SettingsRoute
     Nav.Themes -> ThemesRoute
     Nav.Login -> LoginRoute
-    Nav.Profile -> ProfileRoute
+    Nav.Account, Nav.Profile -> ProfileRoute
+    Nav.Hub -> HubRoute
     Nav.SpotifyConnect -> SpotifyConnectRoute
     Nav.Unmatched -> UnmatchedRoute
     Nav.About -> AboutRoute

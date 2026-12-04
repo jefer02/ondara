@@ -17,6 +17,7 @@ import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasController
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.PerformanceGovernor
+import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.VideoModeController
 import app.ondara.core.domain.VideoModeState
@@ -67,7 +68,6 @@ class CanvasControllerImpl @Inject constructor(
     private var songId: String? = null
     private var policy: Pair<Boolean, Boolean>? = null
     private var pending: Int? = null
-    private var transition: Job? = null
     private val environment = VideoEnvironment(context) { main.launch { reconcile() } }
     private val lowEnd by lazy { HardwareVideo.lowEnd(context) }
     private var plan: VideoPlan? = null
@@ -83,7 +83,7 @@ class CanvasControllerImpl @Inject constructor(
         scope.launch { settings.state.collect { reconcile() } }
         scope.launch { governor.tier.collect { reconcile() } }
         scope.launch { videoMode.state.collect { reconcile() } }
-        scope.launch { while (isActive) { delay(35); loop() } }
+        scope.launch { while (isActive) { delay(500); syncVideo() } }
     } }
 
     override fun stop() { main.launch {
@@ -95,7 +95,6 @@ class CanvasControllerImpl @Inject constructor(
         plan = null
         load = null
         prefetch = null
-        transition = null
         prefetched = emptyList()
         songId = null
         policy = null
@@ -113,11 +112,12 @@ class CanvasControllerImpl @Inject constructor(
 
     private fun currentPlan(): VideoPlan {
         val caps = HardwareVideo.caps()
-        return videoPlan(
+        val plan = videoPlan(
             governor.tier.value, caps.hasDecoder, caps.canDo720, lowEnd, environment.wifi,
             videoMode.state.value !is VideoModeState.Off,
             videoExplicitlyEnabled = settings.value.videoBackgroundExplicit && settings.value.videoBackground,
         )
+        return if (plan.enabled) plan.copy(slots = 1) else plan
     }
 
     /**
@@ -204,8 +204,6 @@ class CanvasControllerImpl @Inject constructor(
             songId = song?.id
             policy = newPolicy
             load?.cancel()
-            transition?.cancel()
-            transition = null
             pending = null
             prefetch?.cancel()
             prefetched = emptyList()
@@ -232,7 +230,7 @@ class CanvasControllerImpl @Inject constructor(
             return
         }
         players.forEachIndexed { slot, player ->
-            player?.playWhenReady = canvases[slot] != null && (slot == surfaces.value.active || slot == pending || transition != null)
+            player?.playWhenReady = canvases[slot] != null && (song?.isMusicVideo() != true || audio.state.value.isPlaying)
         }
         val state = audio.state.value
         val next = if (settings.value.videoBackground && enabled && plan?.preload == true && state.current != null) {
@@ -255,9 +253,10 @@ class CanvasControllerImpl @Inject constructor(
         dimensions[slot] = canvas.width to canvas.height
         mutableSurfaces.update { it.copy(firstFrame = it.firstFrame - slot) }
         players[slot]?.apply {
-            setMediaItem(canvas.mediaItem())
+            val video = canvas.source == CanvasSource.YOUTUBE_CLIP
+            setMediaItem(canvas.mediaItem(), if (video) audio.positionMs() else 0L)
             prepare()
-            playWhenReady = environment.visible
+            playWhenReady = environment.visible && (!video || audio.state.value.isPlaying)
         }
     }
 
@@ -266,48 +265,22 @@ class CanvasControllerImpl @Inject constructor(
         val canvas = canvases[slot] ?: return
         mutableState.value = CanvasState.Ready(canvas)
         mutableSurfaces.update { it.copy(active = slot, width = dimensions[slot].first, height = dimensions[slot].second) }
-        transition?.cancel()
-        if (slots < 2) return // una ranura: el bucle lo hace REPEAT_MODE_ONE sobre el recorte, sin segundo decodificador
-        transition = session?.launch {
-            delay(CROSSFADE_MS)
-            val spare = 1 - slot
-            players[spare]?.pause()
-            // Preparar el inicio con antelación deja el decodificador listo para el siguiente bucle.
-            if (canvas.source == CanvasSource.YOUTUBE_CLIP) {
-                canvases[spare] = canvas
-                mutableSurfaces.update { it.copy(firstFrame = it.firstFrame - spare) }
-                players[spare]?.setMediaItem(canvas.mediaItem())
-                players[spare]?.prepare()
-            }
-            transition = null
-        }
     }
 
-    /** Cruza al inicio preparado 350 ms antes del final; O(1) por tick, sin deriva respecto al audio. */
-    @Suppress("ReturnCount") // cada guarda corta el tick sin trabajo
-    private fun loop() {
-        if (slots < 2) return
-        if (!environment.visible || pending != null || transition != null || load?.isActive == true) return
-        if (state.value !is CanvasState.Ready) return
-        val slot = surfaces.value.active
-        val canvas = canvases[slot] ?: return
-        val end = canvas.clipEndMs ?: return
-        val player = players[slot] ?: return
-        if (player.currentPosition < end - canvas.clipStartMs - CROSSFADE_MS) return
-        val spare = 1 - slot
-        pending = spare
-        players[spare]?.play()
-        if (spare in surfaces.value.firstFrame) activate(spare)
+    private fun syncVideo() {
+        if (!environment.visible || audio.state.value.current?.isMusicVideo() != true) return
+        val player = players[surfaces.value.active] ?: return
+        if (player.playbackState != Player.STATE_READY) return
+        val position = audio.positionMs()
+        if (kotlin.math.abs(position - player.currentPosition) > 250L) player.seekTo(position)
     }
 
     private fun unavailable() {
-        transition?.cancel()
-        transition = null
         pending = null
         repeat(2) { players[it]?.stop(); players[it]?.clearMediaItems(); canvases[it] = null }
         mutableSurfaces.value = CanvasSurfaces()
         mutableState.value = CanvasState.None(songId)
     }
 
-    private companion object { const val CROSSFADE_MS = 350L }
+
 }

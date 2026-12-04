@@ -335,7 +335,7 @@ private fun rememberDemoSongs(): List<Song>? {
 }
 
 private val DemoPalettes = listOf(
-    intArrayOf(0xFF071A20.toInt(), 0xFFFF6B57.toInt(), 0xFF2A7F8F.toInt()),
+    intArrayOf(0xFF071A20.toInt(), 0xFFE8E8EC.toInt(), 0xFF2A7F8F.toInt()),
     intArrayOf(0xFF1B1035.toInt(), 0xFF8E6CFF.toInt(), 0xFFFF9F6B.toInt()),
     intArrayOf(0xFF0E2A1E.toInt(), 0xFF46C68A.toInt(), 0xFFE8D36A.toInt()),
 )

@@ -107,6 +107,7 @@ fun ImmersiveHeroScaffold(
     artworkTop: Color = pageColor,
     eyebrow: String? = null,
     meta: String? = null,
+    compactCover: (@Composable (Modifier) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     topActions: @Composable RowScope.() -> Unit = {},
     centerActions: @Composable RowScope.() -> Unit = {},
@@ -123,12 +124,12 @@ fun ImmersiveHeroScaffold(
     val barPx = with(density) { (status + TopBarHeight).toPx() }
     val heroHaze = remember { HazeState() }
     val blur = materials.blur > 0.dp
-    val scroll by remember(listState) {
+    val scroll by remember(listState, heroPx) {
         derivedStateOf { if (listState.firstVisibleItemIndex > 0) heroPx * 2 else listState.firstVisibleItemScrollOffset.toFloat() }
     }
     // Sobre-desplazamiento propio (px): alimenta el stretch y vuelve a 0 con un spring al soltar.
     val pull = remember { Animatable(0f) }
-    val stretch = remember(listState) {
+    val stretch = remember(listState, heroPx, motion) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (pull.value <= 0f || available.y >= 0f) return Offset.Zero
@@ -231,7 +232,7 @@ fun ImmersiveHeroScaffold(
                                 }
                                 .padding(horizontal = OndaraTheme.spacing.screen).padding(bottom = OndaraTheme.spacing.lg),
                             verticalArrangement = Arrangement.Bottom,
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                            horizontalAlignment = if (compactCover != null) Alignment.Start else Alignment.CenterHorizontally,
                         ) {
                             if (eyebrow != null) {
                                 GlassSurface(shape = CircleShape, tint = contentColor.copy(alpha = 0.16f).compositeOverSafe(pageColor), contentColor = contentColor) {
@@ -245,7 +246,7 @@ fun ImmersiveHeroScaffold(
                                 style = OndaraTheme.type.display,
                                 color = contentColor,
                                 maxLines = 2,
-                                textAlign = TextAlign.Center,
+                                textAlign = if (compactCover != null) TextAlign.Start else TextAlign.Center,
                             )
                             if (meta != null) {
                                 Spacer(Modifier.height(OndaraTheme.spacing.xs))
@@ -289,6 +290,7 @@ fun ImmersiveHeroScaffold(
                             LocalCompactGlass provides compact,
                         ) {
                             GlassIconButton(OndaraIcons.Back, "Atrás", onBack, size = OndaraTheme.spacing.touch)
+                            if (compact && compactCover != null) compactCover(Modifier.size(36.dp).clip(OndaraTheme.shapes.small))
                             Spacer(Modifier.weight(1f))
                             topActions()
                         }

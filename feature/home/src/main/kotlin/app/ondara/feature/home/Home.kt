@@ -23,6 +23,10 @@ import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import java.util.Calendar
@@ -47,14 +51,20 @@ data class HomeUiState(
     /** Lo que suena (héroe del tema Ondara, v8). */
     val nowPlaying: Song? = null,
     val isPlaying: Boolean = false,
+    val history: List<Song> = emptyList(),
+    val mostPlayed: List<Song> = emptyList(),
+    val related: List<Song> = emptyList(),
+    val livePerformances: List<Song> = emptyList(),
 ) {
     /** Canción del héroe: la que suena o, si no hay, la última escuchada («Continuar»). */
-    val heroSong: Song? get() = nowPlaying ?: recent.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
+    val heroSong: Song? get() = nowPlaying ?: history.firstOrNull()
+        ?: recent.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
     val beginner: Boolean get() = historyLoaded && settings != null && !hasHistory && !connected
 }
 
 sealed interface HomeEvent {
     data class LoadMood(val mood: MoodCategory) : HomeEvent
+    data object LoadLivePerformances : HomeEvent
     data object Refresh : HomeEvent
     data class Open(val item: MusicItem, val shelf: HomeShelf) : HomeEvent
     data class Navigate(val nav: Nav) : HomeEvent
@@ -81,10 +91,34 @@ class HomeViewModel @Inject constructor(
     private var loadJob: Job? = null
     private val moodRequests = mutableSetOf<MoodCategory>()
     private val moodSemaphore = kotlinx.coroutines.sync.Semaphore(3)
+    private var liveRequest: Job? = null
 
     init {
         viewModelScope.launch { library.recentItems().collect { setState { copy(recent = it.distinctBy(MusicItem::key)) } } }
-        viewModelScope.launch { library.history(1).collect { setState { copy(hasHistory = it.isNotEmpty(), historyLoaded = true) } } }
+        viewModelScope.launch {
+            library.history(4).collect { songs ->
+                setState { copy(history = songs, hasHistory = songs.isNotEmpty(), historyLoaded = true) }
+                val plays = if (songs.isEmpty()) emptyList() else library.playsSince(
+                    System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(90),
+                )
+                val ranking = plays.groupBy(Song::id).values.sortedByDescending { it.size }.take(4).map { it.first() }
+                setState { copy(mostPlayed = ranking) }
+            }
+        }
+        viewModelScope.launch {
+            state.map { it.history.firstOrNull() }.distinctUntilChangedBy { it?.id }.collectLatest { seed ->
+                setState { copy(related = emptyList()) }
+                if (seed == null || seed.isLocal) return@collectLatest
+                val related = try {
+                    catalog.radio(seed.id).filterNot { it.id == seed.id }.distinctBy(Song::id).take(12)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                setState { copy(related = related) }
+            }
+        }
         viewModelScope.launch { library.playlists().collect { setState { copy(playlists = it.filter { p -> p.source != PlaylistSource.ONDARA }) } } }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(connected = it.anyConnected) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
@@ -100,6 +134,17 @@ class HomeViewModel @Inject constructor(
                 if (!moodRequests.add(event.mood)) return@launch
                 val url = moodSemaphore.withPermit { catalog.moodArtwork(event.mood) }
                 setState { copy(moodArtwork = moodArtwork + (event.mood to url)) }
+            }
+            HomeEvent.LoadLivePerformances -> if (liveRequest == null) {
+                liveRequest = viewModelScope.launch {
+                    catalog.livePerformances().collect { result ->
+                        when (result) {
+                            is Resource.Success -> setState { copy(livePerformances = result.data) }
+                            is Resource.Error -> setState { copy(livePerformances = result.cached ?: livePerformances) }
+                            Resource.Loading -> Unit
+                        }
+                    }
+                }
             }
             HomeEvent.Refresh -> load(true)
             is HomeEvent.Navigate -> emit(HomeEffect.Navigate(event.nav))
@@ -139,24 +184,27 @@ class HomeViewModel @Inject constructor(
                     }
                 }
             }
-            launch {
-                catalog.news(force).collect { res ->
-                    val shelves = when (res) {
-                        is Resource.Success -> res.data
-                        is Resource.Error -> res.cached.orEmpty()
-                        Resource.Loading -> emptyList()
-                    }
-                    val albums = shelves.flatMap { it.items }.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
-                    if (albums.isNotEmpty()) setState { copy(catalogReleases = albums) }
-                }
-            }
-            catalog.home(force).collect { res ->
-                when (res) {
-                    Resource.Loading -> Unit
-                    is Resource.Success -> setState { copy(catalogLoading = false, shelves = res.data.shelves.filter { it.items.isNotEmpty() }) }
-                    is Resource.Error -> setState {
-                        copy(catalogLoading = false, error = res.message, shelves = res.cached?.shelves?.filter { it.items.isNotEmpty() } ?: shelves)
-                    }
+            catalog.home(force).combine(catalog.news(force)) { home, news -> home to news }.collect { (home, news) ->
+                val homeShelves = when (home) {
+                    is Resource.Success -> home.data.shelves
+                    is Resource.Error -> home.cached?.shelves.orEmpty()
+                    Resource.Loading -> emptyList()
+                }.filter { it.items.isNotEmpty() }
+                val discovery = when (news) {
+                    is Resource.Success -> news.data
+                    is Resource.Error -> news.cached.orEmpty()
+                    Resource.Loading -> emptyList()
+                }.filter { it.items.isNotEmpty() }
+                val albums = discovery.flatMap { it.items }.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
+                setState {
+                    val visibleShelves = homeShelves.ifEmpty { discovery }.ifEmpty { shelves }
+                    copy(
+                        catalogLoading = home is Resource.Loading || news is Resource.Loading,
+                        shelves = visibleShelves,
+                        catalogReleases = albums.ifEmpty { catalogReleases },
+                        error = (home as? Resource.Error)?.message?.takeIf { visibleShelves.isEmpty() }
+                            ?: error.takeUnless { visibleShelves.isNotEmpty() },
+                    )
                 }
             }
         }
@@ -175,12 +223,22 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     CollectEffects(viewModel.effects) { if (it is HomeEffect.Navigate) onNavigate(it.nav) }
-    HomeContent(state, viewModel::onEvent, modifier, scrollRequest = scrollRequest)
+    var introFinished by rememberSaveable { mutableStateOf(false) }
+    val ready = state.settings?.let { it.onboardingDone && it.onboardingVersion >= UserSettings.ONBOARDING_V8 } == true
+    val animateIntro = OndaraTheme.mochyChrome && !OndaraTheme.motion.reduced
+    LaunchedEffect(ready, animateIntro) {
+        if (ready && !animateIntro) introFinished = true
+    }
+    HomeContent(
+        state, viewModel::onEvent, modifier, scrollRequest = scrollRequest,
+        onIntroFinished = if (ready && animateIntro && !introFinished) ({ introFinished = true }) else null,
+    )
 }
 
 @Composable
 internal fun HomeContent(
     state: HomeUiState, onEvent: (HomeEvent) -> Unit, modifier: Modifier = Modifier, greetingText: String = greeting(), scrollRequest: Int = 0,
+    onIntroFinished: (() -> Unit)? = null,
 ) {
     val send = onEvent
     val name = state.settings?.profileName.orEmpty().trim()
@@ -195,7 +253,7 @@ internal fun HomeContent(
         }
     }
     if (OndaraTheme.mochyChrome) {
-        MochyHomeContent(state, send, modifier, listState)
+        MochyHomeContent(state, send, modifier, listState, onIntroFinished)
         return
     }
     ScreenScaffold(

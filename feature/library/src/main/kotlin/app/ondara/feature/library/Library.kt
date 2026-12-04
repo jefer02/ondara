@@ -280,12 +280,18 @@ fun LibraryCategoryScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Song?>(null) }
+    val initialTab = when (category) {
+        "downloads" -> LibraryTab.DOWNLOADS
+        "history" -> LibraryTab.HISTORY
+        else -> LibraryTab.FAVORITES
+    }
     LaunchedEffect(category) {
-        viewModel.onEvent(LibraryEvent.SelectTab(if (category == "downloads") LibraryTab.DOWNLOADS else LibraryTab.FAVORITES))
+        viewModel.onEvent(LibraryEvent.SelectTab(initialTab))
     }
     CollectEffects(viewModel.effects) { if (it is LibraryEffect.Navigate) onNavigate(it.nav) }
     Box(modifier) {
-        ScreenScaffold(CATEGORIES.firstOrNull { it.id == category }?.title ?: "Biblioteca", onBack = { onNavigate(Nav.Back) }) {
+        val title = if (category == "history") LibraryTab.HISTORY.label else CATEGORIES.firstOrNull { it.id == category }?.title ?: "Biblioteca"
+        ScreenScaffold(title, onBack = { onNavigate(Nav.Back) }) {
             when (category) {
                 "playlists" -> {
                     item(key = "create", contentType = "actions") {

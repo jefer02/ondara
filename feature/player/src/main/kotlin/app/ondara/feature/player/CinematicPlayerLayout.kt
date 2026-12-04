@@ -62,7 +62,7 @@ internal fun CinematicPlayerLayout(
             gestures.value(PlayerEvent.SeekBy(delta)); wave = System.nanoTime() to delta
         })
     }) {
-        val videoMode = state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable
+        val videoMode = state.showMusicVideo
         Box(Modifier.fillMaxSize().progressiveBottomBlur()) {
             // En modo vídeo el clip de fondo se retira: el vídeo vive en su cuadro y detrás solo queda la
             // portada desenfocada y oscurecida (dos vídeos a la vez distraían).
@@ -74,12 +74,13 @@ internal fun CinematicPlayerLayout(
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
         }
-        VideoModeLifecycle(onEvent)
         Box(Modifier.fillMaxSize()) {
             CinematicScrim(compact)
             SeekWaves(wave, foreground)
         }
-        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate) {
+        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate,
+            onPullDown = onCollapse.takeIf { panel.isEmpty() && !videoFullscreen },
+        ) {
             Column(Modifier.fillMaxSize()
                 .statusBarsPadding().navigationBarsPadding().padding(horizontal = spacing.screen)) {
                 Row(Modifier.fillMaxWidth().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {

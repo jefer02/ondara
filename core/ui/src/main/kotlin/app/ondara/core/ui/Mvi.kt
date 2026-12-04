@@ -57,6 +57,7 @@ sealed interface Nav {
     /** Abre la hoja de Cuenta (avatar del encabezado). */
     data object Account : Nav
     data object Profile : Nav
+    data object Hub : Nav
     data object Search : Nav
     data object News : Nav
     data object Radio : Nav

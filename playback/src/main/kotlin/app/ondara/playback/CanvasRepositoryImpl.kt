@@ -12,7 +12,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasRepository
-import app.ondara.core.domain.LyricsRepository
+import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.model.Canvas
 import app.ondara.core.model.CanvasSource
 import app.ondara.core.model.CanvasState
@@ -50,8 +50,7 @@ class CanvasMediaCache @Inject constructor(@ApplicationContext context: Context,
 class CanvasRepositoryImpl @Inject constructor(
     @ApplicationContext context: Context,
     http: HttpClient,
-    resolver: StreamResolver,
-    lyrics: LyricsRepository,
+    private val resolver: StreamResolver,
     store: RoomCanvasStore,
     private val settings: SettingsCache,
     private val mediaCache: CanvasMediaCache,
@@ -65,7 +64,7 @@ class CanvasRepositoryImpl @Inject constructor(
      */
     @Volatile var maxClipHeight: Int = 0
     private val chain = CanvasChain(
-        listOf(AppleMusicCanvasProvider(http), TidalCanvasProvider(http), YouTubeCanvasProvider(resolver, lyrics, { maxClipHeight }, ::youtubeAllowed)),
+        listOf(AppleMusicCanvasProvider(http), TidalCanvasProvider(http)),
         store,
     )
 
@@ -76,22 +75,20 @@ class CanvasRepositoryImpl @Inject constructor(
 
     private suspend fun resolve(song: Song): Canvas? {
         if (!settings.value.videoBackground) return null
-        return chain.resolve(song, youtubeAllowed())?.canvas?.takeIf(::permitted)
+        if (!song.isMusicVideo()) return chain.resolve(song, youtubeAllowed = false)?.canvas?.takeIf(::permitted)
+        if (!youtubeAllowed()) return null
+        val video = canvasAttempt { resolver.resolveVideo(song.id) } ?: return null
+        val stream = video.takeIf { it.hasVideo && !it.isArtTrack }?.streamFor(maxClipHeight) ?: return null
+        return Canvas(song.id, stream.url, CanvasSource.YOUTUBE_CLIP, width = stream.width, height = stream.height)
     }
 
     /** La próxima resolución de [song] vuelve a la red. */
     suspend fun invalidate(song: Song) = chain.invalidate(song)
 
     override fun observeCanvas(song: Song) = flow<CanvasState> {
-        if (!settings.value.videoBackground) {
-            emit(CanvasState.Loading(song.id))
-            emit(CanvasState.None(song.id))
-        } else {
-            chain.observeCanvas(song, youtubeAllowed()).collect { result ->
-                val permitted = result !is CanvasState.Ready || permitted(result.canvas)
-                emit(if (permitted) result else CanvasState.None(song.id))
-            }
-        }
+        emit(CanvasState.Loading(song.id))
+        val canvas = resolve(song)
+        emit(canvas?.let { CanvasState.Ready(it) } ?: CanvasState.None(song.id))
     }.flowOn(Dispatchers.IO)
 
     /** Precarga el inicio del clip sin adquirir reproductores, superficies ni decodificadores. */

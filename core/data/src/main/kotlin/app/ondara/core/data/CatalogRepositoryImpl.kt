@@ -159,6 +159,12 @@ class CatalogRepositoryImpl @Inject constructor(
     override fun moods(): Flow<Resource<List<MoodCategory>>> =
         cached("moods", ListSerializer(MoodCategory.serializer()), PAGE_TTL_MS, false) { innerTube.moods() }
 
+    override fun livePerformances(): Flow<Resource<List<Song>>> =
+        cached("live-performances", ListSerializer(Song.serializer()), PAGE_TTL_MS, false) {
+            innerTube.search("conciertos en vivo", SearchFilter.VIDEOS).items
+                .filterIsInstance<MusicItem.SongItem>().map { it.song }.take(12)
+        }
+
     override suspend fun moodArtwork(mood: MoodCategory): String? = withContext(Dispatchers.IO) {
         val key = "moodart:${mood.browseId}:${mood.params}"
         cache.page(key)?.let { return@withContext it.json.ifEmpty { null } }

@@ -14,8 +14,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.ondara.core.domain.DriftCorrector
-import app.ondara.core.domain.LruMap
-import app.ondara.core.domain.LyricsRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.VideoModeController
 import app.ondara.core.domain.VideoModeEffect
@@ -57,11 +55,9 @@ class VideoModeControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val audio: PlayerController,
     private val resolver: StreamResolver,
-    lyrics: LyricsRepository,
     private val mediaCache: CanvasMediaCache,
 ) : VideoModeController {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val finder = YouTubeCanvasProvider(resolver, lyrics) { true }
     private val _state = MutableStateFlow<VideoModeState>(VideoModeState.Off)
     override val state: StateFlow<VideoModeState> = _state.asStateFlow()
     private val _available = MutableStateFlow(false)
@@ -80,20 +76,17 @@ class VideoModeControllerImpl @Inject constructor(
     /** Tras un seek: se espera a READY para medir el desfase residual y no corregir mientras carga. */
     private var awaitingSeek = false
 
-    /** Id del vídeo encontrado por canción (`null` = no tiene). LRU de 64, O(1). Las URLs las cachea el resolver con su TTL. */
-    private data class Found(val videoId: String?)
-    private val videos = LruMap<String, Found>(64)
     private var player: ExoPlayer? = null
     private var surface: Surface? = null
     private var load: Job? = null
     private var sync: Job? = null
-    private var lookup: Job? = null
-    private var visible = true
+    private var visible = false
+    private var autoplayPending = false
     private var currentSong: Song? = null
 
     init {
         main.launch {
-            audio.state.map { it.current }.distinctUntilChanged { a, b -> a?.id == b?.id }.collect(::onSong)
+            audio.state.map { it.current }.distinctUntilChanged { a, b -> a?.id == b?.id && a?.videoType == b?.videoType }.collect(::onSong)
         }
         main.launch {
             audio.state.map { it.isPlaying }.distinctUntilChanged().collect { playing -> player?.playWhenReady = playing && visible }
@@ -116,6 +109,7 @@ class VideoModeControllerImpl @Inject constructor(
     /** En segundo plano el vídeo se pausa (el audio sigue); al volver se re-sincroniza con un seek. */
     override fun setVisible(visible: Boolean) {
         this.visible = visible
+        startIfVisible()
         val p = player ?: return
         if (visible) {
             seekToAudio(p)
@@ -151,38 +145,27 @@ class VideoModeControllerImpl @Inject constructor(
 
     private fun onSong(song: Song?) {
         currentSong = song
-        lookup?.cancel()
-        _available.value = false
-        if (song == null || song.isLocal) {
-            dispatch(VideoModeEvent.SongChanged(song?.id, hasVideo = false))
-            return
-        }
-        lookup = main.launch {
-            val video = findVideo(song)
-            if (currentSong?.id != song.id) return@launch
-            _available.value = video != null
-            dispatch(VideoModeEvent.SongChanged(song.id, hasVideo = video != null))
+        dispatch(VideoModeEvent.SongChanged(null, hasVideo = false))
+        _available.value = song != null && !song.isLocal && song.isMusicVideo()
+        _qualities.value = emptyList()
+        autoplayPending = _available.value
+        startIfVisible()
+    }
+
+    private fun startIfVisible() {
+        if (visible && autoplayPending) {
+            autoplayPending = false
+            toggle()
         }
     }
 
-    private suspend fun findVideo(song: Song): ResolvedVideo? {
-        videos[song.id]?.let { found ->
-            val id = found.videoId ?: return null
-            return withContext(Dispatchers.IO) { resolver.resolveVideo(id) }
-        }
-        val video = try {
-            withContext(Dispatchers.IO) {
-                if (song.isMusicVideo()) resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack }
-                else finder.findVideo(song)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.w(TAG, "Sin vídeo para ${song.id}: ${e.message}")
-            null
-        }
-        videos[song.id] = Found(video?.videoId)
-        return video
+    private suspend fun findVideo(song: Song): ResolvedVideo? = try {
+        withContext(Dispatchers.IO) { resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack } }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w(TAG, "Sin vídeo para ${song.id}: ${e.message}")
+        null
     }
 
     private fun dispatch(event: VideoModeEvent) {
@@ -246,7 +229,7 @@ class VideoModeControllerImpl @Inject constructor(
                 override fun onPlayerError(error: PlaybackException) {
                     val id = p.currentMediaItem?.mediaId ?: return
                     Log.w(TAG, "Fallo de vídeo en $id", error)
-                    currentSong?.let { song -> videos[song.id]?.videoId?.let(resolver::invalidateVideo) }
+                    resolver.invalidateVideo(id)
                     dispatch(VideoModeEvent.Failed(id, error.errorCodeName))
                 }
             })

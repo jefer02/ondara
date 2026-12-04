@@ -231,23 +231,37 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     val count = if (MixIds.isVirtual(playlistId)) null else "${state.songs.size} canciones"
     val meta = listOfNotNull(playlist?.author, count,
         formatDuration(state.songs.sumOf { it.durationSec }).ifEmpty { null }).joinToString(" · ")
-    val generated: (@Composable (Modifier) -> Unit)? = if (MixIds.isVirtual(playlistId) && playlist?.thumbnailUrl == null) {
-        { m -> MixCover(playlistId, playlist?.title.orEmpty(), m, RectangleShape, playlist?.artworkUrls.orEmpty(), showTitle = false) }
-    } else null
+    val covers = remember(playlist, state.songs) {
+        (state.songs.asSequence().mapNotNull { it.thumbnailUrl } + playlist?.artworkUrls.orEmpty().asSequence())
+            .filter { it.isNotBlank() }.distinct().take(4).toList()
+    }
+    val cover: @Composable (Modifier) -> Unit = { area ->
+        if (covers.size == 4) {
+            Column(area) {
+                repeat(2) { row ->
+                    Row(Modifier.weight(1f)) {
+                        repeat(2) { col -> Artwork(covers[row * 2 + col], Modifier.weight(1f).fillMaxHeight(), shape = RectangleShape, sizePx = 480) }
+                    }
+                }
+            }
+        } else if (MixIds.isVirtual(playlistId) && covers.isEmpty() && playlist?.thumbnailUrl == null) {
+            MixCover(playlistId, playlist?.title.orEmpty(), area, RectangleShape, showTitle = false)
+        } else Artwork(playlist?.thumbnailUrl ?: covers.firstOrNull(), area, shape = RectangleShape, sizePx = 720)
+    }
+    var searching by remember(playlistId) { mutableStateOf(false) }
+    var query by remember(playlistId) { mutableStateOf("") }
+    val indices = remember(state.songs, query) {
+        state.songs.indices.filter { query.isBlank() || state.songs[it].let { song ->
+            song.title.contains(query, true) || song.artistLine.contains(query, true)
+        } }
+    }
     ImmersiveDetail(
-        imageUrl = playlist?.thumbnailUrl ?: state.songs.firstOrNull()?.thumbnailUrl?.takeUnless { MixIds.isVirtual(playlistId) },
-        cover = generated,
+        imageUrl = covers.firstOrNull() ?: playlist?.thumbnailUrl,
+        cover = cover, compactCover = cover,
         title = playlist?.title.orEmpty(), meta = meta,
-        eyebrow = when (playlist?.source) {
-            PlaylistSource.SPOTIFY -> "De Spotify"
-            PlaylistSource.YOUTUBE -> "De YouTube Music"
-            else -> null
-        },
         onBack = { onNavigate(Nav.Back) }, modifier = modifier,
         topActions = {
             if (playlist != null) {
-                GlassIconButton(OndaraIcons.Share, "Compartir playlist",
-                    { viewModel.onEvent(PlaylistEvent.Share) }, size = OndaraTheme.spacing.touch)
                 GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
             }
         },
@@ -255,11 +269,10 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
             if (playlist != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm), itemVerticalAlignment = Alignment.CenterVertically) {
-                    GlassIconButton(OndaraIcons.Info, "Información de playlist", { info = true }, size = OndaraTheme.spacing.touch)
                     GlassPillButton("Reproducir", { viewModel.onEvent(PlaylistEvent.Play(0)) },
-                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true)
-                    GlassPillButton("Aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) },
-                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch))
+                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true, icon = OndaraIcons.Play)
+                    GlassIconButton(OndaraIcons.Shuffle, "Aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) })
+                    GlassIconButton(OndaraIcons.Search, "Buscar en la playlist", { searching = !searching; query = "" })
                     GlassIconButton(if (starred) OndaraIcons.StarFilled else OndaraIcons.Star,
                         if (local) { if (starred) "Desfijar playlist" else "Fijar playlist" } else { if (starred) "Quitar de guardados" else "Guardar playlist" },
                         { viewModel.onEvent(PlaylistEvent.Save) }, size = OndaraTheme.spacing.touch)
@@ -271,10 +284,13 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
         if (local && playlist.source == PlaylistSource.SPOTIFY && state.unmatched > 0) item(key = "unmatched", contentType = "action") {
             GlassCard { GlassPillButton("${state.unmatched} canciones sin coincidencia · Revisar", { onNavigate(Nav.Unmatched) }) }
         }
-        items(state.songs.size, key = { "song-$it-${state.songs[it].id}" }, contentType = { "song" }) { i ->
-            GlassCard(contentPadding = PaddingValues(0.dp)) {
-                ImmersiveSongRow(state.songs[i], i + 1, { viewModel.onEvent(PlaylistEvent.Play(i)) }, { menu = i to state.songs[i] })
-            }
+        if (searching) item(key = "search") {
+            OndaraTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen), placeholder = "Buscar canción o artista")
+        }
+        if (searching && indices.isEmpty() && state.songs.isNotEmpty()) item { Text("Sin coincidencias", Modifier.padding(OndaraTheme.spacing.screen)) }
+        items(indices.size, key = { "song-${indices[it]}-${state.songs[indices[it]].id}" }, contentType = { "song" }) { row ->
+            val i = indices[row]
+            ImmersiveSongRow(state.songs[i], { viewModel.onEvent(PlaylistEvent.Play(i)) }, { menu = i to state.songs[i] })
         }
         if (!state.loading && (state.songs.isEmpty() || state.error != null)) item(key = "empty", contentType = "empty") {
             EmptyState(OndaraIcons.Playlist, if (state.error != null) "No se pudo abrir la playlist" else "Playlist vacía",
@@ -288,6 +304,8 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
         else -> if (MixIds.isVirtual(playlistId)) "\n\nMix personal de Ondara · Solo lectura" else "\n\nPlaylist de Ondara"
     }) { info = false }
     if (more) OndaraSheet({ more = false }, title = playlist?.title) {
+        MenuAction(OndaraIcons.Info, "Información de playlist", { more = false; info = true })
+        MenuAction(OndaraIcons.Share, "Compartir playlist", { more = false; viewModel.onEvent(PlaylistEvent.Share) })
         if (state.songs.any { !it.isLocal }) {
             MenuAction(OndaraIcons.Download, "Descargar todo", { viewModel.onEvent(PlaylistEvent.Download); more = false })
         }
