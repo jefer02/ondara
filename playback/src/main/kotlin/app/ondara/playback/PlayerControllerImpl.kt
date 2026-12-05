@@ -88,7 +88,8 @@ class PlayerControllerImpl @Inject constructor(
     override val amplitude: StateFlow<Float> = meter.amplitude
 
     private val songs = HashMap<String, Song>()
-    private val retried = HashSet<String>()
+    private var retriedUrl = false
+    private var recoveryJob: Job? = null
 
     /** Fallos seguidos sin que ninguna canción llegue a sonar; corta el bucle de saltos. */
     private var consecutiveFailures = 0
@@ -174,7 +175,8 @@ class PlayerControllerImpl @Inject constructor(
         val ordered = if (shuffle) QueueShuffler.shuffle(songs, index) else songs
         originalOrder = if (shuffle) songs.map { it.id } else null
         register(ordered)
-        retried.clear()
+        flowJob?.cancel()
+        consecutiveFailures = 0
         player.setMediaItems(ordered.map { it.toMediaItem() }, if (shuffle) 0 else index, 0)
         player.prepare()
         player.play()
@@ -201,7 +203,10 @@ class PlayerControllerImpl @Inject constructor(
             val item = if (ended && player.mediaItemCount > 0) player.getMediaItemAt(0) else player.currentMediaItem
             item?.let { if (ended) touch(it.mediaId, "play") else PerfLog.begin(it.mediaId, "play") }
             ensureService()
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (player.playbackState == Player.STATE_IDLE) {
+                retriedUrl = false
+                player.prepare()
+            }
             if (ended) player.seekTo(0, 0)
             player.play()
         }
@@ -211,11 +216,13 @@ class PlayerControllerImpl @Inject constructor(
         if (player.hasNextMediaItem()) {
             touch(player.getMediaItemAt(player.nextMediaItemIndex).mediaId, "next")
             player.seekToNextMediaItem()
+            if (player.playerError != null) player.prepare()
         }
     }
 
     override fun previous() {
         if (player.currentPosition > 4_000 || !player.hasPreviousMediaItem()) player.seekTo(0) else player.seekToPreviousMediaItem()
+        if (player.playerError != null) player.prepare()
     }
 
     override fun seekTo(positionMs: Long) = player.seekTo(positionMs)
@@ -231,6 +238,7 @@ class PlayerControllerImpl @Inject constructor(
         if (index in 0 until player.mediaItemCount) {
             touch(player.getMediaItemAt(index).mediaId, "salto")
             player.seekTo(index, 0)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
         }
     }
@@ -348,12 +356,14 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        recoveryJob?.cancel()
+        retriedUrl = false
+        _state.update { it.copy(error = null) }
         _streamInfo.value = null
         loggedStream = false
         val id = mediaItem?.mediaId ?: return
         if (touchedId != id) PerfLog.begin(id, "transicion")
         touchedId = null
-        _state.update { it.copy(error = null) }
         val song = songs[id] ?: mediaItem.toSong().also { songs[id] = it }
         if (song.isLocal) flowJob?.cancel()
         scope.launch { runCatching { library.recordPlay(song) } }
@@ -366,55 +376,45 @@ class PlayerControllerImpl @Inject constructor(
         if (playbackState == Player.STATE_READY) {
             player.currentMediaItem?.mediaId?.let { id ->
                 PerfLog.event(id)?.once("STATE_READY")
-                retried.remove(id)
+                _state.update { it.copy(error = null) }
                 consecutiveFailures = 0
                 updateNormalization(id)
             }
         }
     }
 
-    /**
-     * HTTP 403/410 (URL caducada o rechazada): se invalida la caché y se reintenta **una sola vez**
-     * con la siguiente estrategia, conservando la posición. Si vuelve a fallar se salta la canción.
-     */
     override fun onPlayerError(error: PlaybackException) {
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
-        val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        val expired = http?.responseCode in RECOVERABLE_HTTP || error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
-        if (expired && !(songs[id] ?: item.toSong()).isLocal && retried.add(id)) {
-            val position = player.currentPosition
-            val quality = factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) { factory.recover(id, quality) }
-                    if (player.currentMediaItem?.mediaId != id) return@launch
-                    player.seekTo(player.currentMediaItemIndex, position)
-                    player.prepare()
-                    player.play()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (player.currentMediaItem?.mediaId == id) fail(e.message)
-                }
+        val http = generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        val action = PlaybackErrors.action(error.errorCode, http?.responseCode, (songs[id] ?: item.toSong()).isLocal, retriedUrl)
+        if (action != PlaybackErrors.Action.REFRESH_URL) {
+            fail(error.cause?.message ?: error.message, action)
+            return
+        }
+
+        retriedUrl = true
+        val quality = factory.providerSelection(id)?.quality ?: factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
+        recoveryJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { factory.recover(id, quality) }
+                // prepare conserva la posición vigente y respeta playWhenReady (también desde la notificación).
+                if (player.playerError === error) player.prepare()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (player.playerError === error) fail(e.message, PlaybackErrors.Action.KEEP)
             }
-        } else {
-            fail(error.cause?.message ?: error.message, skip = !PlaybackErrors.isPipelineError(error.errorCode))
         }
     }
 
-    /**
-     * Muestra el error y, si es propio de la canción, salta a la siguiente. Un fallo del sistema de audio o
-     * del decodificador se repetiría con cualquier canción, así que no se salta; tampoco tras
-     * [PlaybackErrors.MAX_CONSECUTIVE] fallos seguidos (evita recorrer toda la cola sin sonar nada).
-     */
-    private fun fail(message: String?, skip: Boolean = true) {
-        consecutiveFailures++
+    private fun fail(message: String?, action: PlaybackErrors.Action) {
         _state.update { it.copy(error = message ?: "No se pudo reproducir", isBuffering = false) }
-        if (PlaybackErrors.shouldSkip(skip, consecutiveFailures) && player.hasNextMediaItem()) {
+        consecutiveFailures++
+        if (PlaybackErrors.shouldAdvance(action, consecutiveFailures, player.playWhenReady) && player.hasNextMediaItem()) {
             player.seekToNextMediaItem()
             player.prepare()
-            player.play()
         }
     }
 
@@ -651,10 +651,6 @@ class PlayerControllerImpl @Inject constructor(
         // Conectar un MediaController arranca PlaybackService, que publica la sesión y la notificación.
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         MediaController.Builder(context, token).buildAsync()
-    }
-
-    private companion object {
-        val RECOVERABLE_HTTP = setOf(403, 404, 410, 416)
     }
 }
 
