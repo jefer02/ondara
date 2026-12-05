@@ -13,6 +13,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.CanvasRepository
 import app.ondara.core.domain.isMusicVideo
+import app.ondara.core.domain.canResolveVideoClip
 import app.ondara.core.model.Canvas
 import app.ondara.core.model.CanvasSource
 import app.ondara.core.model.CanvasState
@@ -77,10 +78,12 @@ class CanvasRepositoryImpl @Inject constructor(
 
     private suspend fun resolve(song: Song): Canvas? {
         if (!settings.value.videoBackground) return null
-        if (!song.isMusicVideo()) return chain.resolve(song, youtubeAllowed = false)?.canvas?.takeIf(::permitted)
-        if (!youtubeAllowed()) return null
-        val video = canvasAttempt { resolver.resolveVideo(song.id) } ?: return null
-        return video.backgroundClip(song, maxClipHeight)
+        if (song.canResolveVideoClip() && youtubeAllowed()) {
+            val video = canvasAttempt { resolver.resolveVideo(song.id) }
+            video?.backgroundClip(song, maxClipHeight)?.let { return it }
+        }
+        if (song.isMusicVideo()) return null
+        return chain.resolve(song, youtubeAllowed = false)?.canvas?.takeIf(::permitted)
     }
 
     /** La próxima resolución de [song] vuelve a la red. */
@@ -111,7 +114,7 @@ internal fun Canvas.mediaItem(): MediaItem = MediaItem.Builder().setUri(url).set
 
 /** Recorta el vídeo seleccionado a siete segundos como máximo; nunca busca otro vídeo. O(n) streams. */
 internal fun ResolvedVideo.backgroundClip(song: Song, maxHeight: Int): Canvas? {
-    if (!song.isMusicVideo() || !hasVideo || isArtTrack) return null
+    if (!song.canResolveVideoClip() || !hasVideo || isArtTrack) return null
     val stream = streamFor(maxHeight) ?: return null
     val duration = durationSec.takeIf { it > 0 } ?: song.durationSec
     if (duration <= 0) return null

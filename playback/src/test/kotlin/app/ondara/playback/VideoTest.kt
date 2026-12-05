@@ -32,7 +32,7 @@ class VideoTest {
 
     @Test
     fun `videos y videos musicales usan un clip de siete segundos del propio video`() {
-        for (type in listOf(MusicVideoType.OFFICIAL_VIDEO, MusicVideoType.USER_VIDEO)) {
+        for (type in listOf(MusicVideoType.OFFICIAL_VIDEO, MusicVideoType.USER_VIDEO, MusicVideoType.UNKNOWN)) {
             val selected = song.copy(videoType = type)
             val clip = video().backgroundClip(selected, 720)!!
             assertEquals(selected.id, clip.songId)
@@ -40,7 +40,8 @@ class VideoTest {
             assertEquals(96_500L, clip.clipStartMs)
             assertEquals(103_500L, clip.clipEndMs)
         }
-        assertNull(video().backgroundClip(song, 720))
+        assertNull(video().backgroundClip(song.copy(videoType = MusicVideoType.SONG), 720))
+        assertNull(video().copy(isArtTrack = true).backgroundClip(song, 720))
         assertNull(video().copy(isArtTrack = true).backgroundClip(song.copy(videoType = MusicVideoType.OFFICIAL_VIDEO), 720))
     }
 

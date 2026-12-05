@@ -68,7 +68,7 @@ import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.PlayerLayout
-import app.ondara.core.domain.isMusicVideo
+import app.ondara.core.domain.canResolveVideoClip
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.badgeFor
@@ -99,7 +99,7 @@ internal fun FullPlayer(
     if (active) VideoModeLifecycle(onEvent)
     val layout = resolvePlayerLayout(state.settings, OndaraTheme.spec)
     val cupertino = OndaraTheme.cupertinoChrome && layout == PlayerLayout.IMMERSIVE
-    val supportsClip = layout == PlayerLayout.CINEMATIC || (layout == PlayerLayout.MOCHY && song.isMusicVideo())
+    val supportsClip = layout == PlayerLayout.CINEMATIC || (layout == PlayerLayout.MOCHY && song.canResolveVideoClip())
     val canvasEnabled = active && !state.showMusicVideo && supportsClip &&
         state.settings.videoBackground && canvasAllowed()
     DisposableEffect(canvasEnabled) {
