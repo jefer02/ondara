@@ -30,7 +30,7 @@ import app.ondara.core.ui.Artwork
 
 @Composable
 internal fun OndaraCover(
-    state: PlayerUiState, base: Color, onEvent: (PlayerEvent) -> Unit, artworkModifier: Modifier, showBlur: Boolean, onEdit: () -> Unit,
+    state: PlayerUiState, base: Color, onEvent: (PlayerEvent) -> Unit, artworkModifier: Modifier, showBlur: Boolean, canvasEnabled: Boolean, onEdit: () -> Unit,
 ) {
     val player = state.player
     val song = player.current ?: return
@@ -60,8 +60,13 @@ internal fun OndaraCover(
             offset = 0f
         })) {
         val layer = if (blur) Modifier.progressiveBottomBlur() else Modifier
-        Artwork(song.thumbnailUrl, artworkModifier.fillMaxSize().graphicsLayer { translationX = if (reduced) 0f else offset }.then(layer),
-            RectangleShape, sizePx = 1080, contentDescription = "Portada de ${song.title}", playing = true)
+        Box(artworkModifier.fillMaxSize().graphicsLayer { translationX = if (reduced) 0f else offset }.then(layer)) {
+            Artwork(song.thumbnailUrl, Modifier.fillMaxSize(), RectangleShape, sizePx = 1080,
+                contentDescription = "Portada de ${song.title}", playing = true)
+            if (canvasEnabled) CanvasLayers(state.canvas, state.canvasSurfaces, song.thumbnailUrl) { slot, surface ->
+                onEvent(PlayerEvent.CanvasSurface(slot, surface))
+            }
+        }
         if (!reduced && neighbor != 0) player.queue.getOrNull(player.currentIndex + neighbor)?.let {
             Artwork(it.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { translationX = width * neighbor + offset }.then(layer),
                 RectangleShape, sizePx = 1080, playing = true)

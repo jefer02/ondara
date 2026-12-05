@@ -39,7 +39,7 @@ internal fun OndaraPlayerLayout(
     state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, position: Flow<Long>,
     onCollapse: () -> Unit, onNavigate: (Nav) -> Unit, lyrics: LyricsSlots, dragModifier: Modifier,
     artworkModifier: Modifier, titleModifier: Modifier, playModifier: Modifier,
-    showBlur: Boolean = true,
+    showBlur: Boolean = true, canvasEnabled: Boolean = false,
     /** Panel abierto («Letra», «Menú», «Cola»…; vacío si ninguno). Lo usa el tutorial para comprobar las tareas. */
     onPanel: (String) -> Unit = {},
 ) {
@@ -74,7 +74,7 @@ internal fun OndaraPlayerLayout(
                         VideoModeCard(state, onEvent, fullscreen, { fullscreen = true }, Modifier.align(Alignment.Center))
                     } else {
                         key(song.id) {
-                            OndaraCover(state, base, onEvent, artworkModifier, showBlur) { onNavigate(Nav.PlayerSettings) }
+                            OndaraCover(state, base, onEvent, artworkModifier, showBlur, canvasEnabled) { onNavigate(Nav.PlayerSettings) }
                         }
                     }
                     Column(Modifier.align(Alignment.TopCenter).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {

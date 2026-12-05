@@ -68,6 +68,7 @@ import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.PlayerLayout
+import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.badgeFor
@@ -98,7 +99,8 @@ internal fun FullPlayer(
     if (active) VideoModeLifecycle(onEvent)
     val layout = resolvePlayerLayout(state.settings, OndaraTheme.spec)
     val cupertino = OndaraTheme.cupertinoChrome && layout == PlayerLayout.IMMERSIVE
-    val canvasEnabled = active && !state.showMusicVideo && layout == PlayerLayout.CINEMATIC &&
+    val supportsClip = layout == PlayerLayout.CINEMATIC || (layout == PlayerLayout.MOCHY && song.isMusicVideo())
+    val canvasEnabled = active && !state.showMusicVideo && supportsClip &&
         state.settings.videoBackground && canvasAllowed()
     DisposableEffect(canvasEnabled) {
         onEvent(PlayerEvent.CanvasActive(canvasEnabled))
@@ -114,7 +116,7 @@ internal fun FullPlayer(
                 artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
                 titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
                 playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
-                showBlur = active && !isTransitionActive)
+                showBlur = active && !isTransitionActive, canvasEnabled = canvasEnabled)
         }
         return
     }

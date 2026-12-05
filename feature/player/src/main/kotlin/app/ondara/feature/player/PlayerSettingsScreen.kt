@@ -130,7 +130,7 @@ internal fun PlayerSettingsContent(
             })
         }
         item(key = "video", contentType = "switch") {
-            SettingRow("Clip de fondo en Cine", trailing = {
+            SettingRow("Clip de fondo en Ondara y Cine", trailing = {
                 OndaraSwitch(state.settings.videoBackground &&
                     (state.settings.videoBackgroundExplicit || OndaraTheme.tier != app.ondara.core.model.PerformanceTier.MINIMAL), { onEvent(PlayerSettingsEvent.Video(it)) })
             })
