@@ -69,6 +69,6 @@ class NavigationLabelTest(private val themeId: String) {
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun themes() = listOf("ondara", "cupertino", "vinilo", "neon", "dinamico", "tinta")
+        fun themes() = listOf("ondara", "cupertino", "vinilo", "neon", "dinamico", "tinta", "spotify")
     }
 }

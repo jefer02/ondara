@@ -28,7 +28,7 @@ los tests de Robolectric deben ir con `--max-workers=1` (cada JVM de test reserv
 :core:database       Room
 :core:datastore      DataStore tipado (protobuf vía kotlinx.serialization)
 :core:data           repositorios offline-first, importación, backup, módulo Hilt de red
-:core:designsystem   tokens, ThemeSpec, 7 temas JSON (incl. Tinta), componentes propios, shaders, ImmersiveHeroScaffold
+:core:designsystem   tokens, ThemeSpec, 8 temas JSON (incl. Tinta y Spotify), componentes propios, shaders, ImmersiveHeroScaffold
 :core:ui             componentes compuestos (SongRow, Shelf, DetailScaffold, menú de canción), base MVI, Nav
 :source:innertube    cliente + parser de InnerTube (JVM)
 :source:resolver     StreamResolver + estrategias + caché LRU/TTL (JVM)

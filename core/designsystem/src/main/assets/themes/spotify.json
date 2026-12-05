@@ -1,0 +1,62 @@
+{
+  "id": "spotify",
+  "name": "Spotify",
+  "description": "Negro, verde y esquinas rectas. El verde de las listas de reproducción.",
+  "colors": {
+    "mode": "DARK",
+    "dynamic": false,
+    "dark": {
+      "background": "#121212",
+      "surface": "#181818",
+      "surfaceHigh": "#242424",
+      "onBackground": "#FFFFFF",
+      "onMuted": "#A7A7A7",
+      "accent": "#1DB954",
+      "onAccent": "#000000",
+      "outline": "#333333",
+      "error": "#F15E6C"
+    }
+  },
+  "typography": {
+    "display": "INTER",
+    "body": "INTER",
+    "mono": "MONO",
+    "displayWeight": 700,
+    "titleWeight": 700,
+    "bodyWeight": 400,
+    "scale": 0.98,
+    "displayTracking": -0.02,
+    "uppercaseLabels": false
+  },
+  "shapes": {
+    "small": 4,
+    "medium": 6,
+    "large": 10,
+    "artwork": 4,
+    "squircle": false,
+    "pillControls": true
+  },
+  "materials": {
+    "blur": 0,
+    "surfaceOpacity": 1.0,
+    "saturation": 1.0,
+    "hairline": false,
+    "noise": 0.0
+  },
+  "motion": {
+    "stiffness": 420,
+    "dampingRatio": 0.9,
+    "fastMs": 120,
+    "mediumMs": 250,
+    "slowMs": 400,
+    "pressScale": 0.97,
+    "staggerMs": 20
+  },
+  "playerLayout": "IMMERSIVE",
+  "navigation": "BOTTOM_BAR",
+  "background": "SOLID",
+  "list": "PLAIN",
+  "largeTitles": false,
+  "accentPulse": false,
+  "grain": 0.0
+}
