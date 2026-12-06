@@ -249,6 +249,7 @@ class PlayerFactory @Inject constructor(
      * crossfade; DefaultPreloadManager asociaría sus fuentes y su búfer a un único reproductor.
      */
     suspend fun prefetch(id: String, requested: AudioQuality) {
+        if (settings.value.offlineMode) return
         // Servidores/extensiones: sin precarga de bytes (puede ser FLAC de decenas de MB; basta con resolver al sonar).
         if (id.startsWith(SERVER_PREFIX)) return
         val quality = requested.forYouTube()
@@ -261,6 +262,7 @@ class PlayerFactory @Inject constructor(
 
     /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
     suspend fun recover(id: String, requested: AudioQuality) {
+        if (settings.value.offlineMode) return
         if (id.startsWith(SERVER_PREFIX)) {
             providerSelections.remove(id)
             caches.streaming.removeResource(streamKey(id, requested))
@@ -275,6 +277,7 @@ class PlayerFactory @Inject constructor(
     /** Solo se llama cuando falta un tramo en ambas cachés: resuelve la URL conservando la clave. */
     private fun resolve(spec: DataSpec): DataSpec {
         if (spec.uri.scheme != SONG_SCHEME) return spec
+        if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
         val id = spec.key ?: spec.uri.lastPathSegment ?: return spec
         if (id.startsWith(SERVER_PREFIX)) return resolveProvider(spec, id, effectiveStreamQuality())
         val quality = effectiveStreamQuality().forYouTube()
@@ -294,6 +297,7 @@ class PlayerFactory @Inject constructor(
      * lee después del `Format` que decodifica Media3. O(c) candidatos.
      */
     private fun resolveProvider(spec: DataSpec, id: String, quality: AudioQuality): DataSpec {
+        if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
         val provider = providerFor(id) ?: throw java.io.IOException("El servidor de esta canción ya no está configurado")
         val chosen = providerSelections.get(id)?.takeIf { it.quality == quality }?.candidate ?: try {
             runBlocking { pickCandidate(provider.streamCandidates(id), quality.toStreamingTier()) }

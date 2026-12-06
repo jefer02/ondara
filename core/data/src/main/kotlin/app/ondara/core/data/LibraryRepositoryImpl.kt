@@ -14,8 +14,10 @@ import app.ondara.core.database.SavedItemEntity
 import app.ondara.core.database.RecentSearchItemEntity
 import app.ondara.core.database.SearchHistoryEntity
 import app.ondara.core.database.toEntity
+import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.LyricsRepository
+import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.Lyrics
 import app.ondara.core.model.LyricsQuery
 import app.ondara.core.model.MusicItem
@@ -27,14 +29,23 @@ import app.ondara.source.lyrics.LyricsAggregator
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 @Singleton
-class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, private val likes: LikePusher) : LibraryRepository {
+class LibraryRepositoryImpl @Inject constructor(
+    private val dao: LibraryDao,
+    private val likes: LikePusher,
+    private val settings: SettingsRepository,
+    private val downloads: DownloadRepository,
+    @ApplicationScope private val scope: CoroutineScope,
+) : LibraryRepository {
     private val recentJson = Json { ignoreUnknownKeys = true }
 
     override fun favorites(): Flow<List<Song>> = dao.favorites().map { list -> list.map { it.toModel() } }
@@ -51,7 +62,16 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
             dao.removeFavorite(song.id)
         }
         likes.pushAsync(song.id, now)
+        if (now) autoDownload(song)
         return now
+    }
+
+    /** Descarga la canción recién marcada como favorita si el usuario activó la descarga automática. */
+    private fun autoDownload(song: Song) {
+        scope.launch {
+            val prefs = settings.settings.first()
+            if (prefs.autoDownloadFavorites && !prefs.offlineMode) downloads.enqueue(listOf(song), prefs.downloadQuality)
+        }
     }
 
     // Las playlists reflejadas de YouTube y Spotify también son locales: se leen de Room.

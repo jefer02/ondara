@@ -56,6 +56,7 @@ sealed interface PlaylistEffect {
     data class Share(val text: String) : PlaylistEffect
     data object Closed : PlaylistEffect
     data class Saved(val id: String) : PlaylistEffect
+    data class Message(val text: String) : PlaylistEffect
 }
 
 /** Carga listas locales, remotas y virtuales sin permitir editar estas últimas. */
@@ -105,7 +106,7 @@ class PlaylistViewModel @Inject constructor(
                 songs.addAll(page)
                 token = next
             }
-            downloads.enqueue(songs, settings.settings.first().downloadQuality)
+            downloads.enqueue(songs, settings.settings.first().downloadQuality).notice()?.let { emit(PlaylistEffect.Message(it)) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -223,6 +224,7 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
             )
             PlaylistEffect.Closed -> onNavigate(Nav.Back)
             is PlaylistEffect.Saved -> onNavigate(Nav.Playlist(it.id))
+            is PlaylistEffect.Message -> android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     val playlist = state.playlist

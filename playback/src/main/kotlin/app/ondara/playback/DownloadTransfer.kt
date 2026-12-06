@@ -21,6 +21,9 @@ internal data class DownloadSource(
 )
 
 internal class StorageFull : IOException()
+
+/** El tope de almacenamiento configurado por el usuario ya no deja sitio para esta pista. */
+internal class StorageLimit : IOException()
 private class Expired : IOException()
 private const val BLOCK = 512L * 1024
 private const val FORMAT = "ondara.format"
@@ -43,6 +46,8 @@ internal class DownloadTransfer(
     private val cache: SimpleCache,
     private val http: Call.Factory,
     private val freeSpace: () -> Long,
+    /** Bytes que aún caben dentro del tope configurado (Long.MAX_VALUE = sin tope). */
+    private val quotaSpace: () -> Long = { Long.MAX_VALUE },
 ) {
     suspend fun fetch(id: String, resolve: suspend () -> DownloadSource, progress: (Long, Long) -> Unit): Long {
         suspend fun attempt(): Long {
@@ -95,6 +100,7 @@ internal class DownloadTransfer(
                 throw IOException("Longitud de audio incorrecta")
             }
             if (freeSpace() - (length - position) < 1024 * 1024) throw StorageFull()
+            if (quotaSpace() - (length - position) < 1024 * 1024) throw StorageLimit()
             cache.applyContentMetadataMutations(id, ContentMetadataMutations().set(FORMAT, source.representation).set(EXPECTED, length))
             val input = body.source()
             if (response.code == 200 && position > 0) input.skip(position)

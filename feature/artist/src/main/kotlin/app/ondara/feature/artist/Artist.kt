@@ -42,6 +42,7 @@ sealed interface ArtistEvent {
 
 sealed interface ArtistEffect {
     data class Share(val text: String) : ArtistEffect
+    data class Message(val text: String) : ArtistEffect
 }
 
 @HiltViewModel
@@ -69,7 +70,9 @@ class ArtistViewModel @Inject constructor(
                 state.value.page?.artist?.let { emit(ArtistEffect.Share("https://music.youtube.com/channel/${Uri.encode(it.id)}")) }
             }
             ArtistEvent.Download -> viewModelScope.launch {
-                state.value.page?.let { downloads.enqueue(it.topSongs, settings.settings.first().downloadQuality) }
+                state.value.page?.let { page ->
+                    downloads.enqueue(page.topSongs, settings.settings.first().downloadQuality).notice()?.let { text -> emit(ArtistEffect.Message(text)) }
+                }
             }
         }
     }
@@ -112,6 +115,7 @@ fun ArtistScreen(artistId: String, onNavigate: (Nav) -> Unit, modifier: Modifier
             is ArtistEffect.Share -> context.startActivity(
                 Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it.text), "Compartir"),
             )
+            is ArtistEffect.Message -> android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     ArtistContent(state, viewModel::onEvent, artistId, onNavigate, modifier)

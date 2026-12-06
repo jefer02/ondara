@@ -22,7 +22,9 @@ y un sistema de temas que cambia toda la interfaz.
 - **Letras sincronizadas** (KuGou palabra a palabra, LRCLIB por línea, YouTube Music como texto).
 - **6 temas** — Ondara, Cupertino, Mono, Vinilo, Neón y Dinámico — definidos en JSON, con galería en
   vivo, transición animada, **editor** y exportación/importación.
-- Descargas offline, crossfade de igual potencia, gapless, normalización de volumen, ecualizador,
+- **Descargas offline** con límite configurable (10.000 canciones por defecto, como Spotify), tope de
+  almacenamiento en GB, modo sin conexión real (sin red en catálogo, reproductor ni canvas) y descarga
+  automática de favoritas. Crossfade de igual potencia, gapless, normalización de volumen, ecualizador,
   radio infinita (*Ondara Flow*), widget y Android Auto.
 - Importación de playlists de YouTube Music y de CSV (Exportify/Spotify); backup local con cifrado opcional.
 - **Cero telemetría.** Sin Firebase. Los informes de fallos son opcionales y se quedan en el dispositivo.

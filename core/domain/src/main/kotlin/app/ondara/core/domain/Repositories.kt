@@ -6,7 +6,9 @@ import app.ondara.core.model.AlbumPage
 import app.ondara.core.model.Artist
 import app.ondara.core.model.ArtistPage
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.DownloadEnqueueResult
 import app.ondara.core.model.DownloadInfo
+import app.ondara.core.model.DownloadUsage
 import app.ondara.core.model.HomeFeed
 import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.ListeningStats
@@ -209,7 +211,12 @@ interface SettingsRepository {
 interface DownloadRepository {
     fun downloads(): Flow<List<DownloadInfo>>
     fun download(songId: String): Flow<DownloadInfo?>
-    suspend fun enqueue(songs: List<Song>, quality: AudioQuality)
+
+    /** Uso actual y topes configurados (canciones y bytes). */
+    fun usage(): Flow<DownloadUsage>
+
+    /** Encola un lote respetando el modo sin conexión y los límites; informa de lo rechazado. */
+    suspend fun enqueue(songs: List<Song>, quality: AudioQuality): DownloadEnqueueResult
     suspend fun restorePending()
     suspend fun pause(songId: String)
     suspend fun remove(songId: String)

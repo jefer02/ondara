@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import app.ondara.core.model.MoodCategory
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.KSerializer
@@ -48,6 +49,7 @@ class CatalogRepositoryImpl @Inject constructor(
     private val cache: CacheDao,
     private val local: LocalMusicProvider,
     private val providers: app.ondara.core.domain.provider.ProviderRegistry,
+    private val settings: SettingsCache,
 ) : CatalogRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -105,6 +107,10 @@ class CatalogRepositoryImpl @Inject constructor(
 
     /** Páginas de servidores: siempre en vivo (las credenciales y los permisos pueden cambiar), sin caché. */
     private fun <T> providerPage(source: String, load: suspend () -> T): Flow<Resource<T>> = flow<Resource<T>> {
+        if (settings.value.offlineMode) {
+            emit(Resource.Error("Modo sin conexión: este servidor necesita red"))
+            return@flow
+        }
         emit(Resource.Loading)
         emit(Resource.Success(load(), fromCache = false))
     }.catch { e -> emit(Resource.Error(e.message ?: "No se pudo abrir el elemento de $source")) }.flowOn(Dispatchers.IO)
@@ -123,24 +129,30 @@ class CatalogRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun playlistContinuation(token: String) = innerTube.playlistContinuation(token)
+    override suspend fun playlistContinuation(token: String): Pair<List<Song>, String?> =
+        if (settings.value.offlineMode) emptyList<Song>() to null else innerTube.playlistContinuation(token)
 
     private fun youTubePlaylist(playlistId: String): Flow<Resource<PlaylistPage>> =
         cached("playlist:$playlistId", PlaylistPage.serializer(), HOME_TTL_MS, false) { innerTube.playlist(playlistId) }
 
     override fun search(
         query: String, filter: SearchFilter, exactParams: String?, onCorrection: (SearchCorrection?) -> Unit,
-    ): Flow<PagingData<MusicItem>> = Pager(PagingConfig(pageSize = 20, enablePlaceholders = false)) {
-        SearchPagingSource(innerTube, query, filter, exactParams, onCorrection)
-    }.flow
+    ): Flow<PagingData<MusicItem>> = if (settings.value.offlineMode) {
+        flowOf(PagingData.empty())
+    } else {
+        Pager(PagingConfig(pageSize = 20, enablePlaceholders = false)) {
+            SearchPagingSource(innerTube, query, filter, exactParams, onCorrection)
+        }.flow
+    }
 
     override suspend fun suggestions(query: String): List<String> =
-        if (query.isBlank()) emptyList() else runCatching { innerTube.suggestions(query) }.getOrDefault(emptyList())
+        if (query.isBlank() || settings.value.offlineMode) emptyList() else runCatching { innerTube.suggestions(query) }.getOrDefault(emptyList())
 
     override suspend fun liveSuggestions(query: String): LiveSuggestions =
-        if (query.isBlank()) LiveSuggestions() else innerTube.liveSuggestions(query)
+        if (query.isBlank() || settings.value.offlineMode) LiveSuggestions() else innerTube.liveSuggestions(query)
 
-    override suspend fun radio(videoId: String, playlistId: String?): List<Song> = innerTube.next(videoId, playlistId)
+    override suspend fun radio(videoId: String, playlistId: String?): List<Song> =
+        if (settings.value.offlineMode) emptyList() else innerTube.next(videoId, playlistId)
 
     /** Explorar + listas de éxitos + lanzamientos; las estanterías repetidas (mismo título) se descartan. */
     override fun news(forceRefresh: Boolean): Flow<Resource<List<HomeShelf>>> =
@@ -162,6 +174,7 @@ class CatalogRepositoryImpl @Inject constructor(
     override suspend fun moodArtwork(mood: MoodCategory): String? = withContext(Dispatchers.IO) {
         val key = "moodart:${mood.browseId}:${mood.params}"
         cache.page(key)?.let { return@withContext it.json.ifEmpty { null } }
+        if (settings.value.offlineMode) return@withContext null
         val shelves = runCatching { innerTube.moodShelves(mood.browseId, mood.params) }.getOrNull() ?: return@withContext null
         val url = shelves.asSequence().flatMap { it.items }.firstNotNullOfOrNull { item ->
             when (item) {
@@ -182,6 +195,11 @@ class CatalogRepositoryImpl @Inject constructor(
         force: Boolean,
         fetch: suspend () -> T,
     ): Flow<Resource<T>> = flow {
+        if (settings.value.offlineMode) {
+            val cached = cache.page(key)?.let { runCatching { json.decodeFromString(serializer, it.json) }.getOrNull() }
+            if (cached != null) emit(Resource.Success(cached, fromCache = true)) else emit(Resource.Error("Modo sin conexión"))
+            return@flow
+        }
         val row = cache.page(key)
         val stored = row?.let { runCatching { json.decodeFromString(serializer, it.json) }.getOrNull() }
         if (stored != null) emit(Resource.Success(stored, fromCache = true)) else emit(Resource.Loading)
