@@ -22,8 +22,11 @@ class ThemeSpecTest {
         File("src/main/assets/themes").listFiles { f -> f.extension == "json" }!!.map { ThemeJson.decode(it.readText()) }
 
     @Test
-    fun `seven built-in themes load from json`() {
-        assertEquals(setOf("ondara", "cupertino", "mono", "vinilo", "neon", "dinamico", "tinta"), themes.map { it.id }.toSet())
+    fun `eight built-in themes load from json`() {
+        assertEquals(
+            setOf("ondara", "cupertino", "mono", "vinilo", "neon", "dinamico", "tinta", "spotify"),
+            themes.map { it.id }.toSet(),
+        )
     }
 
     @Test
@@ -89,6 +92,7 @@ class ThemeSpecTest {
                 "vinilo" to PlayerLayout.VINYL,
                 "neon" to PlayerLayout.ARTWORK_HERO,
                 "tinta" to PlayerLayout.BENTO,
+                "spotify" to PlayerLayout.IMMERSIVE,
             ),
             themes.associate { it.id to it.playerLayout },
         )
