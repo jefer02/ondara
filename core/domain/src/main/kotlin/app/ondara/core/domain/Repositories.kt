@@ -53,6 +53,9 @@ interface CatalogRepository {
      * corrección de la primera página ("Mostrando resultados para…") o `null`.
      */
     fun search(query: String, filter: SearchFilter, exactParams: String?, onCorrection: (SearchCorrection?) -> Unit): Flow<PagingData<MusicItem>>
+
+    /** Búsqueda directa de canciones para el selector «Añadir canciones». */
+    suspend fun searchSongs(query: String): List<Song>
     suspend fun suggestions(query: String): List<String>
 
     /** Texto y entidades mientras se escribe. Por defecto solo texto. */
@@ -76,6 +79,9 @@ interface LibraryRepository {
     fun favorites(): Flow<List<Song>>
     fun isFavorite(songId: String): Flow<Boolean>
     suspend fun toggleFavorite(song: Song): Boolean
+
+    /** Marca como favorita sin alternar (para añadir canciones a «Tus me gusta»). */
+    suspend fun addFavorite(song: Song)
 
     fun playlists(): Flow<List<Playlist>>
     fun playlistSongs(playlistId: String): Flow<List<Song>>

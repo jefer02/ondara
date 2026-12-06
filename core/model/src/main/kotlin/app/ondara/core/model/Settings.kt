@@ -102,6 +102,11 @@ data class UserSettings(
     val offlineMode: Boolean = false,
     /** Al marcar una canción como favorita se descarga sola (WorkManager respeta «solo Wi-Fi»). */
     val autoDownloadFavorites: Boolean = false,
+    // --- v10 ("Tus me gusta") ---
+    /** «Tus me gusta» oculta de Fijados; al desfijarla no se borra ni desaparece del resto de la app. */
+    val likesPinHidden: Boolean = false,
+    /** Descarga automática al dar corazón; activa por defecto y con interruptor en la playlist. */
+    val autoDownloadLikes: Boolean = true,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

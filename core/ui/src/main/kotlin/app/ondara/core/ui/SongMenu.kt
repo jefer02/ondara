@@ -132,7 +132,7 @@ fun SongMenuSheet(
         }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (!song.isLocal) {
-                MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de favoritos" else "Añadir a favoritos", { viewModel.toggleFavorite(song) }, active = favorite)
+                MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta", { viewModel.toggleFavorite(song) }, active = favorite)
             }
             MenuAction(OndaraIcons.Queue, "Reproducir a continuación", { viewModel.playNext(song); onDismiss() })
             MenuAction(OndaraIcons.Add, "Añadir a la cola", { viewModel.addToQueue(listOf(song)); onDismiss() })

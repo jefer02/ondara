@@ -172,7 +172,7 @@ class PersonalRepositoryImpl @Inject constructor(
             .filter { it.artworkUrls.isNotEmpty() }
         val picks = ArrayList<TopPick>()
         if (favorites.isNotEmpty()) {
-            picks += TopPick("Lo que más escuchas", MusicItem.PlaylistItem(page(MixIds.FAVORITES, "Tus favoritas", favorites).playlist))
+            picks += TopPick("Lo que más escuchas", MusicItem.PlaylistItem(page(MixIds.FAVORITES, "Tus me gusta", favorites).playlist))
         }
         stations.take(3).forEach { artist ->
             virtualPlaylist(MixIds.STATION_PREFIX + artist.id)?.playlist?.takeIf { it.artworkUrls.isNotEmpty() }?.let {
@@ -251,7 +251,7 @@ class PersonalRepositoryImpl @Inject constructor(
 
     override suspend fun virtualPlaylist(id: String): PlaylistPage? = withContext(Dispatchers.IO) {
         when {
-            id == MixIds.FAVORITES -> page(id, "Tus favoritas", library.favorites().first())
+            id == MixIds.FAVORITES -> page(id, "Tus me gusta", library.favorites().first())
             id == MixIds.REPLAY -> page(id, "Tu Replay ${Calendar.getInstance().get(Calendar.YEAR)}", replay())
             id.startsWith(MixIds.STATION_PREFIX) -> station(id)
             id.startsWith(MixIds.PREFIX) -> {

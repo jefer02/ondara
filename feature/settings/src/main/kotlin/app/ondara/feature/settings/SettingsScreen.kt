@@ -261,8 +261,8 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
         item(key = "download-auto", contentType = "setting") {
-            SettingRow("Descargar favoritas", subtitle = "Al marcar el corazón, la canción se descarga sola", icon = OndaraIcons.Heart) {
-                OndaraSwitch(settings.autoDownloadFavorites, { value -> update { it.copy(autoDownloadFavorites = value) } })
+            SettingRow("Descargar «Tus me gusta»", subtitle = "Al marcar el corazón, la canción se descarga sola", icon = OndaraIcons.Heart) {
+                OndaraSwitch(settings.autoDownloadLikes, { value -> update { it.copy(autoDownloadLikes = value) } })
             }
         }
 

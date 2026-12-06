@@ -182,7 +182,7 @@ internal fun FullPlayer(
                     }
                     if (!song.isLocal) OndaraIconButton(
                         if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
-                        if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos",
+                        if (state.favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta",
                         { onEvent(PlayerEvent.ToggleFavorite) },
                         tint = if (state.favorite) activeTint else foreground,
                         haptic = true,

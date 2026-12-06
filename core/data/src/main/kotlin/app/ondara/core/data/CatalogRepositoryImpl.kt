@@ -148,6 +148,17 @@ class CatalogRepositoryImpl @Inject constructor(
     override suspend fun suggestions(query: String): List<String> =
         if (query.isBlank() || settings.value.offlineMode) emptyList() else runCatching { innerTube.suggestions(query) }.getOrDefault(emptyList())
 
+    override suspend fun searchSongs(query: String): List<Song> =
+        if (query.isBlank() || settings.value.offlineMode) {
+            emptyList()
+        } else withContext(Dispatchers.IO) {
+            runCatching { innerTube.search(query, SearchFilter.SONGS).items }
+                .getOrDefault(emptyList())
+                .mapNotNull { (it as? MusicItem.SongItem)?.song }
+                .distinctBy { it.id }
+                .take(SEARCH_SONG_LIMIT)
+        }
+
     override suspend fun liveSuggestions(query: String): LiveSuggestions =
         if (query.isBlank() || settings.value.offlineMode) LiveSuggestions() else innerTube.liveSuggestions(query)
 
@@ -220,6 +231,7 @@ class CatalogRepositoryImpl @Inject constructor(
     private companion object {
         const val HOME_TTL_MS = 30 * 60_000L
         const val PAGE_TTL_MS = 24 * 3_600_000L
+        const val SEARCH_SONG_LIMIT = 40
     }
 }
 

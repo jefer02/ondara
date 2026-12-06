@@ -87,7 +87,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class LibraryTab(val label: String) { PLAYLISTS("Playlists"), FAVORITES("Favoritos"), HISTORY("Historial"), DOWNLOADS("Descargas") }
+enum class LibraryTab(val label: String) { PLAYLISTS("Playlists"), FAVORITES("Tus me gusta"), HISTORY("Historial"), DOWNLOADS("Descargas") }
 
 data class LibraryUiState(
     val tab: LibraryTab = LibraryTab.PLAYLISTS,
@@ -246,7 +246,7 @@ internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Un
                 )
             }
             item(key = "pins-title", contentType = "heading") { SectionTitle("Fijados") }
-            val pins = state.pins.filter { it.matches(state.source) }.take(6)
+            val pins = state.pins.filter { it.matches(state.source) }.take(7)
             if (pins.isEmpty()) item(key = "pin-help", contentType = "help") {
                 Text(
                     "Mantén pulsado un elemento para fijarlo aquí",
@@ -454,7 +454,7 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
     } else if (state.tab != LibraryTab.DOWNLOADS || state.downloads.isEmpty()) {
         item(key = "empty-${state.tab}", contentType = "empty") {
             when (state.tab) {
-                LibraryTab.FAVORITES -> EmptyState(OndaraIcons.Heart, "Sin favoritos", message = "Toca el corazón en cualquier canción.")
+                LibraryTab.FAVORITES -> EmptyState(OndaraIcons.Heart, "Aún no hay «me gusta»", message = "Toca el corazón en cualquier canción.")
                 LibraryTab.HISTORY -> EmptyState(OndaraIcons.History, "Sin historial", message = "Lo que escuches aparecerá aquí.")
                 else -> EmptyState(OndaraIcons.Download, "Sin descargas", message = "Descarga canciones para escucharlas sin conexión.")
             }
