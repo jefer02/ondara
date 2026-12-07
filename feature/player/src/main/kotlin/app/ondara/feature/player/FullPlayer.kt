@@ -113,7 +113,7 @@ internal fun FullPlayer(
     if (layout == PlayerLayout.MOCHY) {
         with(sharedScope) {
             OndaraPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, dragModifier,
-                artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+                artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
                 titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
                 playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
                 showBlur = active && !isTransitionActive, canvasEnabled = canvasEnabled)
@@ -168,7 +168,7 @@ internal fun FullPlayer(
                     if (state.showMusicVideo) {
                         VideoModeCard(state, onEvent, fullscreen, { fullscreen = true })
                     } else with(sharedScope) {
-                        val shared = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope)
+                        val shared = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform())
                         when (layout) {
                             PlayerLayout.ARTWORK_HERO -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 28)
                             PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20, cupertino = cupertino)

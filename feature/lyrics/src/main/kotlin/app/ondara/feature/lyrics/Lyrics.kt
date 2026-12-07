@@ -459,7 +459,7 @@ private fun LyricLineRow(
         if (ondara) it.copy(fontSize = it.fontSize * 1.16f, lineHeight = it.lineHeight * 1.12f) else it
     }
     val emphasis by animateFloatAsState(if (isActive) 1f else 0f, motion.gentle(), label = "lyricEmphasis")
-    val inactiveAlpha = (0.45f - distance * 0.07f).coerceAtLeast(0.17f)
+    val inactiveAlpha = (0.62f - distance * 0.06f).coerceAtLeast(0.34f)
     val text = line.text.ifEmpty { "♪" }
     val timeline = remember(line) { if (line.text.isNotBlank()) KaraokeTimeline(line) else null }
     val sweep = isActive && timeline != null

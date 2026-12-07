@@ -89,6 +89,7 @@ class PlayerControllerImpl @Inject constructor(
 
     private val songs = HashMap<String, Song>()
     private var retriedUrl = false
+    private var lastRecoveryPosition = 0L
     private var recoveryJob: Job? = null
 
     /** Fallos seguidos sin que ninguna canción llegue a sonar; corta el bucle de saltos. */
@@ -388,12 +389,14 @@ class PlayerControllerImpl @Inject constructor(
         val id = item.mediaId
         val http = generateSequence<Throwable>(error) { it.cause }
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (player.currentPosition - lastRecoveryPosition >= 30_000L) retriedUrl = false
         val action = PlaybackErrors.action(error.errorCode, http?.responseCode, (songs[id] ?: item.toSong()).isLocal, retriedUrl)
         if (action != PlaybackErrors.Action.REFRESH_URL) {
             fail(error.cause?.message ?: error.message, action)
             return
         }
 
+        lastRecoveryPosition = player.currentPosition
         retriedUrl = true
         val quality = factory.providerSelection(id)?.quality ?: factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
         recoveryJob = scope.launch {

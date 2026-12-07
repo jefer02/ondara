@@ -55,7 +55,7 @@ internal fun BentoPlayerLayout(
                     }
                 } else with(sharedScope) {
                     Artwork(song.thumbnailUrl, Modifier.fillMaxWidth().weight(1f).bentoEntry(0, true)
-                        .sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+                        .sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
                         shape = OndaraTheme.shapes.large, playing = true, sizePx = 720)
                 }
                 if (state.settings.playerLyrics && song.canShowLyrics) PlayerLyricLine(lyrics.currentLine, colors.onBackground)

@@ -9,7 +9,6 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +51,22 @@ import app.ondara.core.ui.MiniPlayer
 import app.ondara.core.ui.Nav
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun coverBoundsTransform(): androidx.compose.animation.BoundsTransform {
+    val reduced = OndaraTheme.motion.reduced
+    val lite = OndaraTheme.lite
+    return remember(reduced, lite) {
+        androidx.compose.animation.BoundsTransform { _, _ ->
+            when {
+                reduced -> tween(150)
+                lite -> tween(440)
+                else -> tween(650, delayMillis = 65, easing = androidx.compose.animation.core.CubicBezierEasing(.18f, .72f, .2f, 1f))
+            }
+        }
+    }
+}
 
 internal const val KEY_ARTWORK = "player-artwork"
 internal const val KEY_TITLE = "player-title"
@@ -106,6 +121,7 @@ fun PlayerHost(
     }
 
     val motion = OndaraTheme.motion
+    val settleMs = if (OndaraTheme.lite) 480 else 760
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val seekable = remember { SeekableTransitionState(expanded) }
@@ -116,13 +132,13 @@ fun PlayerHost(
 
     LaunchedEffect(expanded) {
         if (seekable.currentState != expanded || seekable.targetState != expanded) {
-            seekable.animateTo(expanded, if (motion.reduced) tween(150) else spring(motion.dampingRatio.coerceAtLeast(0.8f), motion.stiffness * 0.7f))
+            seekable.animateTo(expanded, if (motion.reduced) tween(150) else tween(settleMs))
         }
     }
     BackHandler(enabled = expanded) { onExpandedChange(false) }
 
     // Gesto compartido por ambos estados: arrastrar hacia arriba expande, hacia abajo colapsa.
-    val dragModifier = Modifier.pointerInput(screenHeight, motion) {
+    val dragModifier = Modifier.pointerInput(screenHeight, motion, settleMs) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             dragFraction = 0f
@@ -149,7 +165,7 @@ fun PlayerHost(
                     onExpandedChange(target)
                 } else {
                     scope.launch {
-                        seekable.animateTo(target, if (motion.reduced) tween(150) else spring(0.85f, motion.stiffness * 0.7f))
+                        seekable.animateTo(target, if (motion.reduced) tween(150) else tween(settleMs))
                     }
                 }
             }
@@ -238,7 +254,7 @@ private fun AnimatedMiniPlayer(
             onNext = onNext,
             onExpand = onExpand,
             modifier = modifier,
-            artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+            artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
             titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
             playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
         )

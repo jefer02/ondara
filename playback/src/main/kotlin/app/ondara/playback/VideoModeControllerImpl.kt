@@ -143,13 +143,16 @@ class VideoModeControllerImpl @Inject constructor(
 
     private fun onSong(song: Song?) {
         currentSong = song
-        dispatch(VideoModeEvent.SongChanged(null, hasVideo = false))
-        _available.value = song != null && !song.isLocal && song.isMusicVideo()
+        _available.value = song != null && !song.isLocal && !song.id.startsWith(SERVER_PREFIX)
         _qualities.value = emptyList()
+        dispatch(VideoModeEvent.SongChanged(song?.id, hasVideo = _available.value))
     }
 
     private suspend fun findVideo(song: Song): ResolvedVideo? = try {
-        withContext(Dispatchers.IO) { resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack } }
+        withContext(Dispatchers.IO) {
+            if (song.isMusicVideo()) resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack }
+            else findMusicVideo(resolver, song)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
@@ -183,7 +186,7 @@ class VideoModeControllerImpl @Inject constructor(
                 return@launch
             }
             val p = ensurePlayer()
-            p.setMediaItem(MediaItem.Builder().setUri(stream.url).setMediaId(songId).build())
+            p.setMediaItem(MediaItem.Builder().setUri(stream.url).setMediaId(songId).setTag(video.videoId).build())
             p.prepare()
             // El vídeo arranca por delante del audio lo que tardó en cargar la última vez.
             seekToAudio(p)
@@ -218,7 +221,7 @@ class VideoModeControllerImpl @Inject constructor(
                 override fun onPlayerError(error: PlaybackException) {
                     val id = p.currentMediaItem?.mediaId ?: return
                     Log.w(TAG, "Fallo de vídeo en $id", error)
-                    resolver.invalidateVideo(id)
+                    resolver.invalidateVideo(p.currentMediaItem?.localConfiguration?.tag as? String ?: id)
                     dispatch(VideoModeEvent.Failed(id, error.errorCodeName))
                 }
             })

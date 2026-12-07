@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -263,7 +264,9 @@ internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
     // En error el cuadro muestra el motivo y «Vídeo» sigue marcado: tocar «Canción» sale del modo.
     val active = state.videoMode.requested && state.videoMode !is VideoModeState.Unavailable
     AnimatedVisibility(state.videoAvailable || active, modifier, enter = fadeIn(), exit = fadeOut()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val backdrop = if (foreground.luminance() > .45f) Color.Black else Color.White
+        Row(Modifier.clip(OndaraTheme.shapes.control).background(backdrop.copy(alpha = .66f))
+            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Segment("Canción", !active, foreground) { if (active) onEvent(PlayerEvent.ToggleVideoMode) }
             Segment("Vídeo", active, foreground, loading = state.videoMode is VideoModeState.Loading) { if (!active) onEvent(PlayerEvent.ToggleVideoMode) }
         }

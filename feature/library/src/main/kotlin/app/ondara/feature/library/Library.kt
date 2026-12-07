@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.ButtonStyle
 import app.ondara.core.designsystem.component.EmptyState
-import app.ondara.core.designsystem.component.Hairline
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.OndaraChip
@@ -50,7 +50,6 @@ import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.ListStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.LibraryRepository
@@ -97,7 +96,7 @@ data class LibraryUiState(
     val history: List<Song> = emptyList(),
     val downloads: List<DownloadInfo> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = listOf(playlists, saved, pins, favorites, downloads).all { it.isEmpty() }
+    val isEmpty: Boolean get() = listOf(playlists, saved, pins, favorites, downloads, history).all { it.isEmpty() }
 
     val songs: List<Song>
         get() = when (tab) {
@@ -228,6 +227,36 @@ internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Un
     var creating by remember { mutableStateOf(false) }
     Box(modifier) {
         ScreenScaffold("Biblioteca", actions = { AvatarButton(onClick = { onNavigate(Nav.Account) }) }) {
+            item(key = "history-card") {
+                val latest = state.history.firstOrNull()
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen)
+                        .clip(OndaraTheme.shapes.artwork).background(OndaraTheme.colors.surfaceHigh)
+                        .pressable(onClick = { onNavigate(Nav.LibraryCategory("history")) }).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (latest != null) Artwork(latest.thumbnailUrl, Modifier.size(64.dp), shape = OndaraTheme.shapes.artwork)
+                    else Icon(OndaraIcons.History, null, tint = OndaraTheme.colors.accent)
+                    Column(Modifier.weight(1f)) {
+                        Text("Historial", style = OndaraTheme.type.title)
+                        Text(latest?.title ?: "Canciones escuchadas", style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
+                    }
+                    Icon(OndaraIcons.ChevronRight, null, tint = OndaraTheme.colors.onMuted)
+                }
+            }
+            item(key = "collection-title") { SectionTitle("Tu colección") }
+            items(CATEGORIES.chunked(2), key = { "categories-" + it.first().id }) { pair ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { category ->
+                        CategoryRow(category, Modifier.weight(1f)) {
+                            if (category.id == "open-audio") onEvent(LibraryEvent.OpenAudioPicker)
+                            else onNavigate(Nav.LibraryCategory(category.id))
+                        }
+                    }
+                }
+            }
             item(key = "pins-title", contentType = "heading") { SectionTitle("Fijados") }
             val pins = state.pins.filter { it.matches(state.source) }.take(6)
             if (pins.isEmpty()) item(key = "pin-help", contentType = "help") {
@@ -238,14 +267,6 @@ internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Un
                 )
             }
             libraryGrid(pins, 3, "pins", onEvent)
-            items(CATEGORIES, key = { it.id }, contentType = { "category" }) { category ->
-                CategoryRow(category) { onNavigate(Nav.LibraryCategory(category.id)) }
-            }
-            item(key = "open-audio", contentType = "category") {
-                CategoryRow(LibraryCategory("open-audio", "Abrir archivo de audio", OndaraIcons.Import)) {
-                    onEvent(LibraryEvent.OpenAudioPicker)
-                }
-            }
             item(key = "sources", contentType = "filters") { SourceChips(state.source, onEvent) }
             item(key = "recent-title", contentType = "heading") { SectionTitle("Agregado recientemente") }
             libraryGrid(recent, 2, "recent", onEvent)
@@ -336,28 +357,25 @@ fun LibraryCategoryScreen(
 private data class LibraryCategory(val id: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 private val CATEGORIES = listOf(
-    LibraryCategory("device", "En este dispositivo", OndaraIcons.Note),
-    LibraryCategory("servers", "Servidores", OndaraIcons.Library),
     LibraryCategory("playlists", "Playlists", OndaraIcons.Playlist),
     LibraryCategory("artists", "Artistas", OndaraIcons.Person),
     LibraryCategory("albums", "Álbumes", OndaraIcons.Album),
     LibraryCategory("songs", "Canciones", OndaraIcons.Note),
+    LibraryCategory("device", "En este dispositivo", OndaraIcons.Note),
+    LibraryCategory("servers", "Servidores", OndaraIcons.Library),
+    LibraryCategory("open-audio", "Abrir archivo de audio", OndaraIcons.Import),
     LibraryCategory("downloads", "Descargas", OndaraIcons.Download),
 )
 
 @Composable
-private fun CategoryRow(category: LibraryCategory, onClick: () -> Unit) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = OndaraTheme.spacing.touch).pressable(onClick = onClick)
-                .padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(category.icon, null, tint = OndaraTheme.colors.accent)
-            Text(category.title, Modifier.weight(1f).padding(horizontal = OndaraTheme.spacing.lg), style = OndaraTheme.type.title)
-            Icon(OndaraIcons.ChevronRight, null, tint = OndaraTheme.colors.onMuted)
-        }
-        if (OndaraTheme.spec.list == ListStyle.SEPARATORS) Hairline(startIndent = OndaraTheme.spacing.screen)
+private fun CategoryRow(category: LibraryCategory, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.clip(OndaraTheme.shapes.small).background(OndaraTheme.colors.surface)
+            .heightIn(min = 56.dp).pressable(onClick = onClick).padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(category.icon, null, tint = OndaraTheme.colors.accent)
+        Text(category.title, style = OndaraTheme.type.bodyStrong)
     }
 }
 
@@ -430,15 +448,28 @@ private fun PinNotice(message: String?, onDismiss: () -> Unit, modifier: Modifie
 private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit, onMenu: (Song) -> Unit) {
     val songs = state.songs
     if (songs.isNotEmpty()) {
+        if (state.tab == LibraryTab.HISTORY) item(key = "history-summary") {
+            val latest = songs.first()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = 12.dp)
+                    .clip(OndaraTheme.shapes.artwork).background(OndaraTheme.colors.surfaceHigh)
+                    .pressable(onClick = { onEvent(LibraryEvent.Play(0)) }).padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Artwork(latest.thumbnailUrl, Modifier.size(88.dp), shape = OndaraTheme.shapes.artwork)
+                Column(Modifier.weight(1f)) {
+                    Text("Última escucha", style = OndaraTheme.type.caption, color = OndaraTheme.colors.accent)
+                    Text(latest.title, style = OndaraTheme.type.title, maxLines = 2)
+                    Text(latest.artistLine, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
+                }
+            }
+        }
         item(key = "actions-${state.tab}", contentType = "actions") {
             Row(Modifier.padding(horizontal = OndaraTheme.spacing.screen).padding(bottom = OndaraTheme.spacing.md), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm)) {
                 OndaraButton("Reproducir", { onEvent(LibraryEvent.Play(0)) }, Modifier.weight(1f), icon = OndaraIcons.Play)
                 OndaraButton("Aleatorio", { onEvent(LibraryEvent.Play(0, shuffle = true)) }, Modifier.weight(1f), style = ButtonStyle.TONAL, icon = OndaraIcons.Shuffle)
             }
-            if (state.tab == LibraryTab.HISTORY) OndaraButton(
-                "Borrar historial", { onEvent(LibraryEvent.ClearHistory) },
-                Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = ButtonStyle.GHOST, icon = OndaraIcons.Delete,
-            )
+
         }
     } else if (state.tab != LibraryTab.DOWNLOADS || state.downloads.isEmpty()) {
         item(key = "empty-${state.tab}", contentType = "empty") {
@@ -484,4 +515,9 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
             if (state.tab == LibraryTab.DOWNLOADS) Icon(OndaraIcons.Downloaded, "Descargada", tint = OndaraTheme.colors.accent)
         })
     }
+    if (state.tab == LibraryTab.HISTORY && songs.isNotEmpty()) item(key = "clear-history") {
+        OndaraButton("Borrar historial", { onEvent(LibraryEvent.ClearHistory) },
+            Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = ButtonStyle.GHOST, icon = OndaraIcons.Delete)
+    }
+
 }

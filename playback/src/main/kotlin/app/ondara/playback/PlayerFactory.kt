@@ -287,7 +287,12 @@ class PlayerFactory @Inject constructor(
             throw java.io.IOException(e.message, e)
         }
         selections.put(id, StreamSelection(quality, stream))
-        return spec.withUri(stream.url.toUri())
+        val resolved = spec.withUri(stream.url.toUri())
+        // Algunos CDN rechazan bytes=N- al continuar tras el prefijo precargado.
+        val remaining = stream.contentLength?.minus(spec.position)
+        return if (spec.length == C.LENGTH_UNSET.toLong() && remaining != null && remaining > 0) {
+            resolved.buildUpon().setLength(remaining).build()
+        } else resolved
     }
 
     /**

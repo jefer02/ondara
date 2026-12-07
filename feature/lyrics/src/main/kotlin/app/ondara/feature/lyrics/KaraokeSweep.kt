@@ -96,7 +96,7 @@ internal fun Modifier.karaokeSweep(
     val result = layout() ?: return@drawWithCache onDrawWithContent { drawContent() }
     val glyphs = timeline.glyphs()
     val glyphBounds = glyphs.associate { it.first to glyphBounds(result, it) }
-    val glowRadius = 19.dp.toPx()
+    val glowRadius = 9.dp.toPx()
     val glow = Brush.radialGradient(
         listOf(ink.copy(alpha = .28f), ink.copy(alpha = 0f)),
         center = Offset.Zero,
@@ -137,11 +137,19 @@ internal fun Modifier.karaokeSweep(
                 drawCircle(glow, radius = glowRadius, center = Offset.Zero)
             }
         }
-        drawLayer(mutedLayer)
+        val lift = if (showGlow) (kotlin.math.sin(fraction * Math.PI) * 3.dp.toPx()).toFloat() else 0f
+        if (lift > 0f) {
+            clipRect(box.left, box.top, box.right, box.bottom, clipOp = androidx.compose.ui.graphics.ClipOp.Difference) { drawLayer(mutedLayer) }
+            translate(top = -lift) {
+                clipRect(box.left, box.top, box.right, box.bottom) { drawLayer(mutedLayer) }
+            }
+        } else drawLayer(mutedLayer)
         prefix?.let { clipPath(it) { drawLayer(brightLayer) } }
         if (fraction > 0f && box.width > 0f) {
-            clipRect(if (rtl) x else box.left, box.top, if (rtl) box.right else x, box.bottom) {
-                drawLayer(brightLayer)
+            translate(top = -lift) {
+                clipRect(if (rtl) x else box.left, box.top, if (rtl) box.right else x, box.bottom) {
+                    drawLayer(brightLayer)
+                }
             }
         }
     }
