@@ -73,6 +73,8 @@ data class SyncProgress(
     val done: Int = 0,
     val total: Int = 0,
     val error: String? = null,
+    /** Resumen de una importación terminada sin errores; `null` mientras corre o si no hubo nada que contar. */
+    val summary: String? = null,
 ) {
     val fraction: Float get() = if (total > 0) done.toFloat() / total else 0f
 }

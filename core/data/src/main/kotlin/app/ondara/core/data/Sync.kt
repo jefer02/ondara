@@ -144,9 +144,10 @@ class SyncRepositoryImpl @Inject constructor(
                 val state = accounts.state.value
                 _progress.value = SyncProgress(running = true, message = "Preparando…")
                 val errors = ArrayList<String>()
+                var summary: String? = null
                 if (state.activeYouTube != null) runCatching { syncYouTube() }.onFailure { rethrowIfCancelled(it); errors += "YouTube: ${it.message}" }
-                if (state.spotify != null) runCatching { syncSpotify() }.onFailure { rethrowIfCancelled(it); errors += "Spotify: ${it.message}" }
-                _progress.value = SyncProgress(running = false, error = errors.joinToString(" · ").ifEmpty { null })
+                if (state.spotify != null) runCatching { summary = syncSpotify() }.onFailure { rethrowIfCancelled(it); errors += "Spotify: ${it.message}" }
+                _progress.value = SyncProgress(running = false, error = errors.joinToString(" · ").ifEmpty { null }, summary = summary)
             }
         } finally {
             _progress.update { it.copy(running = false) }
@@ -190,7 +191,7 @@ class SyncRepositoryImpl @Inject constructor(
         library.replacePlaylistSongs(id, songs.map { it.id })
     }
 
-    private suspend fun syncSpotify() {
+    private suspend fun syncSpotify(): String {
         _progress.value = SyncProgress(true, "Leyendo tu biblioteca de Spotify…")
         val playlists = spotify.playlists()
         val sources = ArrayList<Triple<String, PlaylistEntity, List<SpotifyTrack>>>()
@@ -215,7 +216,7 @@ class SyncRepositoryImpl @Inject constructor(
         }
         val unique = LinkedHashMap<String, SpotifyTrack>()
         sources.forEach { (_, _, tracks) -> tracks.forEach { unique.putIfAbsent(it.id, it) } }
-        val searchFailures = matchAll(unique.values.toList())
+        val (searchFailures, newTracks) = matchAll(unique.values.toList())
         if (searchFailures > 0) errors += "Quedaron $searchFailures canciones por buscar. Vuelve a importar para reintentarlo."
         for ((id, entity, tracks) in sources) {
             library.upsertPlaylist(entity)
@@ -224,13 +225,29 @@ class SyncRepositoryImpl @Inject constructor(
             materialize(id)
         }
         existing.keys.filter { it !in keep }.forEach { library.deletePlaylist(it); matches.clearTracks(it) }
-        readSpotify("Álbumes", errors) { importAlbums() }
+        val albums = readSpotify("Álbumes", errors) { importAlbums() } ?: 0
         if (errors.isNotEmpty()) {
             val more = (errors.size - 3).takeIf { it > 0 }?.let { " · y $it más" }.orEmpty()
             throw IOException("Importación parcial. ${errors.take(3).joinToString(" · ")}$more")
         }
+        val unmatched = unique.keys.toList().chunked(SQL_BATCH).sumOf { ids -> matches.matches(ids).count { it.videoId == null } }
         settings.update { it.copy(lastSpotifySyncMs = System.currentTimeMillis()) }
+        return if (newTracks == 0 && albums == 0) "No había canciones nuevas"
+        else importSummary(sources.size, unique.size, albums, unmatched)
     }
+
+    /** «12 playlists · 483 canciones · 2 álbumes · 7 sin coincidencia» o el aviso de que no había novedades. */
+    private fun importSummary(playlists: Int, songs: Int, albums: Int, unmatched: Int): String {
+        val parts = buildList {
+            if (playlists > 0) add(plural(playlists, "playlist", "playlists"))
+            if (songs > 0) add(plural(songs, "canción", "canciones"))
+            if (albums > 0) add(plural(albums, "álbum", "álbumes"))
+            if (unmatched > 0) add("$unmatched sin coincidencia")
+        }
+        return if (parts.isEmpty()) "No había canciones nuevas" else parts.joinToString(" · ")
+    }
+
+    private fun plural(count: Int, one: String, many: String): String = if (count == 1) "1 $one" else "$count $many"
 
     private suspend fun <T> readSpotify(label: String, errors: MutableList<String>, read: suspend () -> T): T? =
         runCatching { read() }.onFailure {
@@ -241,11 +258,13 @@ class SyncRepositoryImpl @Inject constructor(
     /**
      * Empareja las canciones que aún no están en la tabla `spotify_matches`.
      * Lookup por lotes de 500 ids (límite de variables de SQLite); búsquedas limitadas a 4 simultáneas.
+     * Devuelve (fallos de red, canciones nuevas que se intentaron emparejar).
      */
-    private suspend fun matchAll(tracks: List<SpotifyTrack>): Int {
+    private suspend fun matchAll(tracks: List<SpotifyTrack>): Pair<Int, Int> {
         val known = HashSet<String>()
         tracks.map { it.id }.chunked(SQL_BATCH).forEach { ids -> matches.matches(ids).mapTo(known) { it.spotifyId } }
         val total = tracks.size
+        val newTracks = (total - known.size).coerceAtLeast(0)
         val done = AtomicInteger(known.size.coerceAtMost(total))
         val failures = AtomicInteger()
         fun report() {
@@ -278,7 +297,7 @@ class SyncRepositoryImpl @Inject constructor(
                 }
             }.awaitAll()
         }
-        return failures.get()
+        return failures.get() to newTracks
     }
 
     private suspend fun bestSpotifyMatch(track: SpotifyTrack): TrackMatcher.Match? {
@@ -302,8 +321,8 @@ class SyncRepositoryImpl @Inject constructor(
         library.replacePlaylistSongs(playlistId, rows.mapNotNull { byId[it.spotifyId] })
     }
 
-    /** Álbumes guardados en Spotify → álbum equivalente de YouTube Music (similitud de título ≥ 0.8). */
-    private suspend fun importAlbums() {
+    /** Álbumes guardados en Spotify → álbum equivalente de YouTube Music (similitud de título ≥ 0.8). Devuelve cuántos se encontraron. */
+    private suspend fun importAlbums(): Int {
         val albums = spotify.savedAlbums()
         val gate = Semaphore(PARALLEL_SEARCHES)
         val found = coroutineScope {
@@ -323,6 +342,7 @@ class SyncRepositoryImpl @Inject constructor(
         library.addSavedAll(
             found.distinctBy { it.key }.mapIndexed { i, item -> SavedItemEntity(item.key, json.encodeToString(MusicItem.serializer(), item), now - i) },
         )
+        return found.size
     }
 
     override fun unmatched(): Flow<List<UnmatchedTrack>> =
