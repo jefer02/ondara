@@ -103,6 +103,7 @@ class PlayerControllerImpl @Inject constructor(
     private var touchedId: String? = null
     private var serviceRequested = false
     private var normalizationGain = 1f
+    private val autoMixPreload = ExoPlayer.PreloadConfiguration(12_000_000L)
     private var fadeGain = 1f
     private var transportRevision = 0L
 
@@ -563,7 +564,7 @@ class PlayerControllerImpl @Inject constructor(
 
     private fun applySettings(s: UserSettings) {
         val clean = routes.cleanAudioRequested
-        val preload = if (s.autoMix && !clean) AUTO_MIX_PRELOAD else ExoPlayer.PreloadConfiguration.DEFAULT
+        val preload = if (s.autoMix && !clean) autoMixPreload else ExoPlayer.PreloadConfiguration.DEFAULT
         if (player.preloadConfiguration.targetPreloadDurationUs != preload.targetPreloadDurationUs) {
             player.preloadConfiguration = preload
         }
@@ -775,6 +776,3 @@ internal fun upcomingIndices(index: Int, count: Int, repeatAll: Boolean): List<I
         if (repeatAll) next % count else next.takeIf { it < count }
     }
 }
-
-@OptIn(UnstableApi::class)
-private val AUTO_MIX_PRELOAD = ExoPlayer.PreloadConfiguration(12_000_000L)
