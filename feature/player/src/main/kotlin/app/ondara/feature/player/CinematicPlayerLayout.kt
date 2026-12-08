@@ -101,7 +101,7 @@ internal fun CinematicPlayerLayout(
                     VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
                     Spacer(Modifier.weight(1f).fillMaxWidth())
                 }
-                if (!compact && song.canShowLyrics && !state.videoMode.requested && state.settings.playerLyrics) {
+                if (!compact && song.canShowLyrics && !videoMode && state.settings.playerLyrics) {
                     CinematicLyricBox(lyrics.currentLine, foreground)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
@@ -137,6 +137,7 @@ internal fun CinematicPlayerLayout(
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) },
         onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }

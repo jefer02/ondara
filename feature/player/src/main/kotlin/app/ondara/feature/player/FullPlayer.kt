@@ -248,7 +248,8 @@ internal fun FullPlayer(
             }
         }
     }
-    if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
+    if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate, state.settings.playerLyrics,
+        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
 }
 
 /** Fondo del reproductor: mesh gradient de la portada, portada desenfocada al máximo, o liso. */

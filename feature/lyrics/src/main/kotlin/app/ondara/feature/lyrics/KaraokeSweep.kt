@@ -84,6 +84,36 @@ internal class KaraokeTimeline(line: LyricLine) {
     private fun glyphIndex(offset: Int): Int = boundaries.binarySearch(offset).let { if (it >= 0) it else -it - 2 }
 }
 
+/** Fragmento visible de una palabra. Una palabra puede continuar en otro renglón o cambiar de dirección. */
+private data class WordFragment(val start: Int, val end: Int, val bounds: Rect, val rtl: Boolean)
+
+/** O(n) al medir el verso. Todos los índices UTF-16 del fragmento comparten su geometría. */
+private fun wordFragments(result: TextLayoutResult, timeline: KaraokeTimeline): Array<WordFragment?> {
+    val text = result.layoutInput.text.text
+    val words = BreakIterator.getWordInstance(Locale.ROOT).apply { setText(text) }
+    val fragments = arrayOfNulls<WordFragment>(text.length)
+    val glyphs = timeline.glyphs()
+    var i = 0
+    while (i < glyphs.size) {
+        val start = glyphs[i].first
+        val limit = words.following(start)
+        val row = result.getLineForOffset(start)
+        val direction = result.getBidiRunDirection(start)
+        var bounds = glyphBounds(result, glyphs[i])
+        i++
+        while (i < glyphs.size && glyphs[i].first < limit &&
+            result.getLineForOffset(glyphs[i].first) == row && result.getBidiRunDirection(glyphs[i].first) == direction) {
+            val next = glyphBounds(result, glyphs[i])
+            bounds = Rect(minOf(bounds.left, next.left), minOf(bounds.top, next.top),
+                maxOf(bounds.right, next.right), maxOf(bounds.bottom, next.bottom))
+            i++
+        }
+        val end = glyphs[i - 1].last + 1
+        fragments.fill(WordFragment(start, end, bounds, direction == ResolvedTextDirection.Rtl), start, end)
+    }
+    return fragments
+}
+
 internal fun Modifier.karaokeSweep(
     timeline: KaraokeTimeline,
     layout: () -> TextLayoutResult?,
@@ -94,8 +124,7 @@ internal fun Modifier.karaokeSweep(
     brightLayer: GraphicsLayer,
 ): Modifier = drawWithCache {
     val result = layout() ?: return@drawWithCache onDrawWithContent { drawContent() }
-    val glyphs = timeline.glyphs()
-    val glyphBounds = glyphs.associate { it.first to glyphBounds(result, it) }
+    val fragments = wordFragments(result, timeline)
     val glowRadius = 9.dp.toPx()
     val glow = Brush.radialGradient(
         listOf(ink.copy(alpha = .28f), ink.copy(alpha = 0f)),
@@ -123,21 +152,22 @@ internal fun Modifier.karaokeSweep(
             return@onDrawWithContent
         }
 
-        val glyph = timeline.glyphAt(offset.toInt())
-        val box = glyphBounds.getValue(glyph.first)
-        val fraction = (offset - glyph.first) / (glyph.last + 1 - glyph.first)
-        val rtl = result.getBidiRunDirection(glyph.first) == ResolvedTextDirection.Rtl
+        val word = fragments[offset.toInt()] ?: return@onDrawWithContent drawLayer(mutedLayer)
+        val box = word.bounds
+        val fraction = (offset - word.start) / (word.end - word.start)
+        val rtl = word.rtl
         val x = if (rtl) box.right - box.width * fraction else box.left + box.width * fraction
-        if (prefixEnd != glyph.first) {
-            prefixEnd = glyph.first
+        if (prefixEnd != word.start) {
+            prefixEnd = word.start
             prefix = if (prefixEnd > 0) result.getPathForRange(0, prefixEnd) else null
         }
-        if (showGlow) {
+        val highlight = showGlow && fraction > 0f && !result.layoutInput.text[word.start].isWhitespace()
+        if (highlight) {
             translate(left = x, top = box.center.y) {
                 drawCircle(glow, radius = glowRadius, center = Offset.Zero)
             }
         }
-        val lift = if (showGlow) (kotlin.math.sin(fraction * Math.PI) * 3.dp.toPx()).toFloat() else 0f
+        val lift = if (highlight) (kotlin.math.sin(fraction * Math.PI) * 1.5.dp.toPx()).toFloat() else 0f
         if (lift > 0f) {
             clipRect(box.left, box.top, box.right, box.bottom, clipOp = androidx.compose.ui.graphics.ClipOp.Difference) { drawLayer(mutedLayer) }
             translate(top = -lift) {

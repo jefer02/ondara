@@ -53,6 +53,13 @@ class PlaybackErrorsTest {
         assertFalse(PlaybackErrors.shouldAdvance(Action.KEEP, 1, true))
     }
 
+    @Test
+    fun `reintenta un fallo de resolución una vez en la misma canción`() {
+        val code = PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        assertEquals(Action.RETRY_RESOLUTION, PlaybackErrors.action(code, null, false, false, resolutionFailed = true))
+        assertEquals(Action.KEEP, PlaybackErrors.action(code, null, false, true, resolutionFailed = true))
+    }
+
     private fun httpAction(status: Int?, retried: Boolean = false) =
         PlaybackErrors.action(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, status, local = false, alreadyRetried = retried)
 }

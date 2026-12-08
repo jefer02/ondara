@@ -31,13 +31,13 @@ object LrcParser {
         raw.sortBy { it.first }
         val lines = raw.mapIndexed { i, (start, content) ->
             val end = raw.getOrNull(i + 1)?.first ?: maxOf(start + LAST_LINE_MS, durationMs)
-            val words = words(content, start, end)
+            val words = words(content, start, end, offset)
             LyricLine(start, end, WORD_TAG.replace(content, "").replace(Regex("\\s+"), " ").trim(), words)
         }.filter { it.text.isNotEmpty() || it.endMs - it.startMs > 4_000 }
         return Lyrics(lines, synced = true, provider = provider)
     }
 
-    private fun words(content: String, lineStart: Long, lineEnd: Long): List<LyricWord> {
+    private fun words(content: String, lineStart: Long, lineEnd: Long, offset: Long): List<LyricWord> {
         val tags = WORD_TAG.findAll(content).toList()
         if (tags.isEmpty()) return emptyList()
         val out = ArrayList<LyricWord>(tags.size)
@@ -45,8 +45,8 @@ object LrcParser {
             val textEnd = tags.getOrNull(i + 1)?.range?.first ?: content.length
             val word = content.substring(tag.range.last + 1, textEnd)
             if (word.isBlank()) continue
-            val start = tag.toMs().coerceAtLeast(lineStart)
-            val end = tags.getOrNull(i + 1)?.toMs() ?: lineEnd
+            val start = (tag.toMs() - offset).coerceIn(lineStart, lineEnd)
+            val end = tags.getOrNull(i + 1)?.let { (it.toMs() - offset).coerceAtMost(lineEnd) } ?: lineEnd
             out += LyricWord(start, end.coerceAtLeast(start), word)
         }
         return out

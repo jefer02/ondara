@@ -143,15 +143,15 @@ class VideoModeControllerImpl @Inject constructor(
 
     private fun onSong(song: Song?) {
         currentSong = song
-        _available.value = song != null && !song.isLocal && !song.id.startsWith(SERVER_PREFIX)
+        _notice.value = null
+        _available.value = song != null && song.isMusicVideo() && !song.isLocal && !song.id.startsWith(SERVER_PREFIX)
         _qualities.value = emptyList()
         dispatch(VideoModeEvent.SongChanged(song?.id, hasVideo = _available.value))
     }
 
     private suspend fun findVideo(song: Song): ResolvedVideo? = try {
         withContext(Dispatchers.IO) {
-            if (song.isMusicVideo()) resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack }
-            else findMusicVideo(resolver, song)
+            resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack }
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

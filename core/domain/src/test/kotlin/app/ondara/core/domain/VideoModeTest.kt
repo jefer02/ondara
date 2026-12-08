@@ -47,13 +47,14 @@ class VideoModeTest {
     }
 
     @Test
-    fun `cambiar de cancion sigue en modo video o vuelve al fondo con aviso`() {
+    fun `cambiar de cancion sigue en modo video o vuelve al fondo sin aviso`() {
         val next = reduce(Playing("a"), SongChanged("b", hasVideo = true))
         assertEquals(Loading("b"), next.state)
         assertEquals(listOf(Release, Load("b")), next.effects)
         val none = reduce(Playing("b"), SongChanged("c", hasVideo = false))
         assertEquals(Unavailable("c"), none.state)
-        assertTrue(none.effects.first() == Release && none.effects.any { it is Notify })
+        assertEquals(listOf(Release), none.effects)
+        assertEquals(none, reduce(Playing("c"), SongChanged("c", hasVideo = false)))
         // Sigue pedido: la siguiente con vídeo vuelve a cargar.
         assertEquals(Loading("d"), reduce(none.state, SongChanged("d", hasVideo = true)).state)
         // Apagado, cambiar de canción no hace nada.

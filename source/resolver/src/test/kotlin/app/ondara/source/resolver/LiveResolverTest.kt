@@ -29,6 +29,30 @@ class LiveResolverTest {
     @Test
     fun `innertube resolves a playable url`() = assertPlayable(InnerTubeClientStrategy(innerTube))
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["m7TDmAsgVfA", "6geljA2OZSY"])
+    fun `la pista continua despues del prefijo precargado`(id: String) = runBlocking {
+        val resolver = StreamResolver(listOf(InnerTubeClientStrategy(innerTube), NewPipeStrategy(okHttp)), ResolvedStreamCache())
+        fun readTail(stream: app.ondara.core.model.ResolvedStream): Int {
+            val offset = 256L * 1024
+            val length = requireNotNull(stream.contentLength)
+            val request = Request.Builder().url(stream.url).header("Range", "bytes=$offset-${length - 1}").build()
+            return okHttp.newCall(request).execute().use { response ->
+                if (response.code == 206) {
+                    org.junit.jupiter.api.Assertions.assertEquals(length - offset, response.body.byteStream().copyTo(java.io.OutputStream.nullOutputStream()))
+                }
+                println("$id ${stream.source} HTTP ${response.code}")
+                response.code
+            }
+        }
+        val stream = resolver.resolve(id, AudioQuality.NORMAL)
+        val status = readTail(stream)
+        val finalStatus = if (status in listOf(403, 404, 410, 416)) {
+            readTail(resolver.resolveAfterFailure(id, AudioQuality.NORMAL, stream))
+        } else status
+        assertTrue(finalStatus == 206, "HTTP $finalStatus")
+    }
+
     @Test
     fun `catalog endpoints answer`() = runBlocking {
         assertTrue(innerTube.home(0).isNotEmpty())

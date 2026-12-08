@@ -92,7 +92,8 @@ internal fun BentoPlayerLayout(
         if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
 }
 
 /** Entrada escalonada de recorrido corto y amortiguación alta; coste O(1) por bloque. */

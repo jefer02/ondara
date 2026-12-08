@@ -46,9 +46,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
@@ -324,11 +326,12 @@ fun CurrentLyricLineContent(text: String, modifier: Modifier = Modifier, color: 
             maxWidth = with(density) { maxWidth.roundToPx() }, maxHeight = with(density) { height.roundToPx() },
         )
         AnimatedContent(text, Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart, transitionSpec = {
-            ((fadeIn(motion.spring()) + slideInVertically(motion.spring()) { if (motion.reduced) 0 else offset }) togetherWith
-                (fadeOut(motion.spring()) + slideOutVertically(motion.spring()) { if (motion.reduced) 0 else -offset }))
+            ((fadeIn(motion.fade(motion.fastMs)) + slideInVertically(motion.fade(motion.fastMs)) { if (motion.reduced) 0 else offset }) togetherWith
+                (fadeOut(motion.fade(motion.fastMs)) + slideOutVertically(motion.fade(motion.fastMs)) { if (motion.reduced) 0 else -offset }))
                 .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ -> androidx.compose.animation.core.snap() })
         }, label = "línea actual") { current ->
             val fitted = remember(current, style, constraints, density.density, density.fontScale) {
+                if (!measurer.measure(current, style, maxLines = 3, constraints = constraints).hasVisualOverflow) return@remember style
                 var low = .65f
                 var high = 1f
                 repeat(8) {
@@ -393,9 +396,16 @@ private fun SyncedLyrics(lyrics: Lyrics, positionMs: () -> Long, onSeek: (Long) 
     var position by remember { mutableLongStateOf(0L) }
     var userScrolling by remember { mutableStateOf(false) }
 
-    LaunchedEffect(lyrics) {
+    val frameRate = if (OndaraTheme.tier.isLite) 60 else 120
+    LyricsRefreshRate(frameRate)
+    LaunchedEffect(lyrics, frameRate) {
+        val interval = 1_000_000_000L / frameRate
+        var nextFrame = 0L
         while (true) {
-            withFrameMillis {
+            withFrameNanos { frame ->
+                // Sigue el vsync incluso si el sistema conserva una frecuencia superior a la pedida.
+                if (frame + 500_000L < nextFrame) return@withFrameNanos
+                nextFrame = if (frame - nextFrame >= interval) frame + interval else nextFrame + interval
                 val now = positionMs()
                 position = now // solo se lee en la fase de dibujo
                 val index = lyrics.activeLineIndex(now)
@@ -425,11 +435,11 @@ private fun SyncedLyrics(lyrics: Lyrics, positionMs: () -> Long, onSeek: (Long) 
         } else {
             val delta = item.offset + item.size / 2f - target
             if (motion.reduced) listState.scrollBy(delta)
-            else listState.animateScrollBy(delta, motion.gentle())
+            else listState.animateScrollBy(delta, motion.fade(motion.fastMs))
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier.fillMaxSize().preferredFrameRate(frameRate.toFloat())) {
         val padding = if (OndaraTheme.mochyChrome) {
             PaddingValues(
                 top = maxOf(contentPadding.calculateTopPadding(), maxHeight * .21f),
@@ -458,8 +468,10 @@ private fun LyricLineRow(
     val style = OndaraTheme.type.lyric.copy(fontWeight = FontWeight.Bold).let {
         if (ondara) it.copy(fontSize = it.fontSize * 1.16f, lineHeight = it.lineHeight * 1.12f) else it
     }
-    val emphasis by animateFloatAsState(if (isActive) 1f else 0f, motion.gentle(), label = "lyricEmphasis")
-    val inactiveAlpha = (0.62f - distance * 0.06f).coerceAtLeast(0.34f)
+    val emphasis by animateFloatAsState(if (isActive) 1f else 0f, motion.fade(motion.fastMs), label = "lyricEmphasis")
+    val focusBlur = if (!isActive && OndaraTheme.blurEffects) (1.5f + distance.coerceIn(1, 4) * .75f).dp else 0.dp
+    val inactiveAlpha = if (ondara) (0.48f - distance * 0.08f).coerceAtLeast(0.22f)
+        else (0.62f - distance * 0.06f).coerceAtLeast(0.34f)
     val text = line.text.ifEmpty { "♪" }
     val timeline = remember(line) { if (line.text.isNotBlank()) KaraokeTimeline(line) else null }
     val sweep = isActive && timeline != null
@@ -477,6 +489,7 @@ private fun LyricLineRow(
                 transformOrigin = TransformOrigin(0f, 0.5f)
                 alpha = inactiveAlpha + (1f - inactiveAlpha) * emphasis
             }
+            .then(if (focusBlur > 0.dp) Modifier.blur(focusBlur) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(text, line.translation).joinToString(". ") },
     ) {
         BasicText(

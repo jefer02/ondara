@@ -184,10 +184,10 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 icon = OndaraIcons.Wave,
                 onClick = { dialog = Dialog.STREAM_QUALITY }) }
         item(key = "setting-5", contentType = "setting") {
-            SettingRow("Crossfade", subtitle = if (settings.crossfadeSeconds == 0) "Desactivado · reproducción sin pausas (gapless)" else "${settings.crossfadeSeconds} s · curva de igual potencia",
+            SettingRow("Crossfade", subtitle = if (settings.autoMix) "Auto Mix activo" else if (settings.crossfadeSeconds == 0) "Desactivado · reproducción sin pausas (gapless)" else "${settings.crossfadeSeconds} s · curva de igual potencia",
                 icon = OndaraIcons.Shuffle)
             OndaraValueSlider(
-                settings.crossfadeSeconds.toFloat(), { v -> update { it.copy(crossfadeSeconds = v.toInt(), transitionStyle = "manual") } }, 0f..12f,
+                settings.crossfadeSeconds.toFloat(), { v -> update { it.copy(autoMix = false, crossfadeSeconds = v.toInt(), transitionStyle = "manual") } }, 0f..12f,
                 Modifier.padding(horizontal = OndaraTheme.spacing.screen), steps = 12, description = "Segundos de crossfade",
             )
         }

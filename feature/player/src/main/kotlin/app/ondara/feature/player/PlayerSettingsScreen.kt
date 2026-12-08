@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Constraints
@@ -41,6 +42,7 @@ sealed interface PlayerSettingsEvent {
     data class Video(val enabled: Boolean) : PlayerSettingsEvent
     data class Wifi(val enabled: Boolean) : PlayerSettingsEvent
     data class Dither(val enabled: Boolean) : PlayerSettingsEvent
+    data class AutoMix(val enabled: Boolean) : PlayerSettingsEvent
     data class Lyrics(val enabled: Boolean) : PlayerSettingsEvent
 }
 
@@ -67,6 +69,7 @@ class PlayerSettingsViewModel @Inject constructor(
                     is PlayerSettingsEvent.Video -> it.copy(videoBackground = event.enabled, videoBackgroundExplicit = true)
                     is PlayerSettingsEvent.Wifi -> it.copy(videoWifiOnly = event.enabled)
                     is PlayerSettingsEvent.Dither -> it.copy(ditherVideo = event.enabled)
+                    is PlayerSettingsEvent.AutoMix -> it.copy(autoMix = event.enabled)
                     is PlayerSettingsEvent.Lyrics -> it.copy(playerLyrics = event.enabled)
                 }
             }
@@ -123,6 +126,9 @@ internal fun PlayerSettingsContent(
             } else {
                 LayoutPreview(state, positionFlow, Modifier.padding(spacing.screen))
             }
+        }
+        item(key = "autoMix", contentType = "switch") {
+            AutoMixSetting(state.settings.autoMix) { onEvent(PlayerSettingsEvent.AutoMix(it)) }
         }
         item(key = "lyrics", contentType = "switch") {
             SettingRow("Letra en el reproductor", subtitle = "La línea que suena, en todos los diseños", trailing = {
@@ -186,4 +192,11 @@ private fun LayoutPreview(state: PlayerSettingsUiState, position: Flow<Long>, mo
         // La miniatura muestra el layout real; los controles se utilizan en el reproductor abierto.
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures {} })
     }
+}
+
+@Composable
+internal fun AutoMixSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    SettingRow("Auto Mix", subtitle = "Enlaza el final de una canción con la entrada de la siguiente para escuchar la cola sin cortes.", trailing = {
+        OndaraSwitch(enabled, onChange, Modifier.semantics { contentDescription = "Auto Mix" })
+    })
 }

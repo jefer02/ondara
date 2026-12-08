@@ -96,8 +96,8 @@ internal fun OndaraPlayerLayout(
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
         AnimatedVisibility(panel == "Letra" && song.canShowLyrics,
-            enter = slideInVertically(if (reduced) snap() else spring(.82f, 230f)) { it },
-            exit = slideOutVertically(if (reduced) snap() else spring(1f, 280f)) { it }) {
+            enter = slideInVertically(if (reduced) snap() else spring(.90f, 680f)) { it },
+            exit = slideOutVertically(if (reduced) snap() else spring(1f, 740f)) { it }) {
             Box(Modifier.fillMaxSize()) {
                 PlayerLyricsOverlay(lyrics) { panel = "" }
                 PlayerHandle("Minimizar letra", { panel = "" }, Modifier.align(Alignment.TopCenter).statusBarsPadding()
@@ -107,6 +107,7 @@ internal fun OndaraPlayerLayout(
         if (fullscreen) VideoFullscreen(state, onEvent) { fullscreen = false }
     }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) },
         onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { panel = "" })

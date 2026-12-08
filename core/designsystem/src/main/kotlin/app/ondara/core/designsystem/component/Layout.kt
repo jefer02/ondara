@@ -384,7 +384,7 @@ private fun GlassPillNav(
     val opaque = OndaraTheme.brandBackground
     val darkBrand = opaque && OndaraTheme.targetColors.isDark
     val surface = if (opaque) BrandElevation.RESIZABLE.surfaceColor else colors.surface
-    val navSpring: FiniteAnimationSpec<Float> = if (motion.reduced) tween(OndaraMotion.REDUCED_MS) else spring(0.8f, motion.stiffness)
+    val navSpring: FiniteAnimationSpec<Float> = if (motion.reduced) tween(OndaraMotion.REDUCED_MS) else spring(0.95f, motion.stiffness.coerceAtLeast(1000f))
     val searchSelected = selected == items.size
     // Con la búsqueda activa (o en una pantalla de detalle) la píldora recuerda la última pestaña.
     var lastTab by rememberSaveable { mutableIntStateOf(0) }
@@ -448,6 +448,11 @@ private fun GlassPillNav(
                             val from = indicator.toInt().coerceIn(items.indices)
                             val to = (from + 1).coerceAtMost(items.lastIndex)
                             translationX = (inner + lerp(starts[from], starts[to], indicator - from)).toPx()
+                            val progress = (indicator - from).coerceIn(0f, 1f)
+                            val stretch = if (motion.reduced) 0f else progress * (1f - progress) * .40f
+                            transformOrigin = TransformOrigin(0f, .5f)
+                            scaleX = lerp(slots[from], slots[to], progress) / slot + stretch
+                            scaleY = 1f - stretch * .45f
                             alpha = indicatorAlpha * (1f - t).coerceIn(0f, 1f)
                         }
                         .width(slot)
@@ -570,7 +575,15 @@ private fun BottomBarNav(items: List<NavItem>, selected: Int, onSelect: (Int) ->
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val iconTint = if (cupertino && i != selected) CupertinoTabIconGray else tint
-                    Icon(item.icon, null, tint = iconTint)
+                    val focus by animateFloatAsState(if (i == selected) 1f else 0f, OndaraTheme.motion.fade(OndaraTheme.motion.fastMs), label = "tabFocus")
+                    val reduced = OndaraTheme.motion.reduced
+                    Icon(item.icon, null, Modifier.graphicsLayer {
+                        if (!reduced) {
+                            translationY = -2.dp.toPx() * focus
+                            scaleX = 1f + .08f * focus
+                            scaleY = scaleX
+                        }
+                    }, tint = iconTint)
                     Spacer(Modifier.height(3.dp))
                     NavigationLabel(item.label, color = tint, compact = cupertino)
                 }

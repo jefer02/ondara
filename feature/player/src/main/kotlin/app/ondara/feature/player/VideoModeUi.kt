@@ -64,6 +64,7 @@ import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.VideoModeState
 import kotlinx.coroutines.delay
 
@@ -71,8 +72,11 @@ import kotlinx.coroutines.delay
 private const val VIDEO_FADE_MS = 300
 private const val NOTICE_MS = 2_500L
 
+private val PlayerUiState.offersMusicVideo: Boolean
+    get() = videoAvailable && player.current?.isMusicVideo() == true
+
 internal val PlayerUiState.showMusicVideo: Boolean
-    get() = when (val mode = videoMode) {
+    get() = offersMusicVideo && when (val mode = videoMode) {
         is VideoModeState.Loading -> mode.songId == player.current?.id
         is VideoModeState.Playing -> mode.songId == player.current?.id
         else -> false
@@ -214,8 +218,9 @@ internal fun VideoFullscreen(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
     val activity = LocalView.current.context.findActivity()
     val landscape = state.videoAspect() >= 1f
     // Si el modo vídeo se apaga o falla, se sale solo.
-    if (state.videoMode !is VideoModeState.Playing && state.videoMode !is VideoModeState.Loading) {
+    if (!state.showMusicVideo) {
         LaunchedEffect(Unit) { onExit() }
+        return
     }
     DisposableEffect(activity, landscape) {
         val previous = activity?.requestedOrientation
@@ -256,20 +261,18 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * Selector discreto "Canción · Vídeo": dos segmentos pequeños de vidrio translúcido. Solo se compone si la
- * canción tiene vídeo (o el modo ya está activo); sin vídeo no aparece, ni siquiera deshabilitado.
+ * Selector de audio y vídeo para la pista identificada como vídeo musical en el catálogo.
  */
 @Composable
 internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, foreground: Color, modifier: Modifier = Modifier) {
+    if (!state.offersMusicVideo) return
     // En error el cuadro muestra el motivo y «Vídeo» sigue marcado: tocar «Canción» sale del modo.
     val active = state.videoMode.requested && state.videoMode !is VideoModeState.Unavailable
-    AnimatedVisibility(state.videoAvailable || active, modifier, enter = fadeIn(), exit = fadeOut()) {
-        val backdrop = if (foreground.luminance() > .45f) Color.Black else Color.White
-        Row(Modifier.clip(OndaraTheme.shapes.control).background(backdrop.copy(alpha = .66f))
-            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Segment("Canción", !active, foreground) { if (active) onEvent(PlayerEvent.ToggleVideoMode) }
-            Segment("Vídeo", active, foreground, loading = state.videoMode is VideoModeState.Loading) { if (!active) onEvent(PlayerEvent.ToggleVideoMode) }
-        }
+    val backdrop = if (foreground.luminance() > .45f) Color.Black else Color.White
+    Row(modifier.clip(OndaraTheme.shapes.control).background(backdrop.copy(alpha = .66f))
+        .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Segment("Canción", !active, foreground) { if (active) onEvent(PlayerEvent.ToggleVideoMode) }
+        Segment("Vídeo", active, foreground, loading = state.videoMode is VideoModeState.Loading) { if (!active) onEvent(PlayerEvent.ToggleVideoMode) }
     }
     val notice = state.videoNotice
     LaunchedEffect(notice) {
