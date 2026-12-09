@@ -3,6 +3,7 @@ package app.ondara.feature.playlist
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,8 @@ data class PlaylistUiState(
     val continuation: String? = null,
     /** Interruptor de descarga automática de «Tus me gusta». */
     val autoDownloadLikes: Boolean = true,
+    /** Estado de descarga por canción, para el check de las filas de Spotify. */
+    val downloadInfo: Map<String, DownloadInfo> = emptyMap(),
 )
 
 sealed interface PlaylistEvent {
@@ -188,6 +191,7 @@ class PlaylistViewModel @Inject constructor(
             launch { library.isPinned("p:$playlistId").collect { setState { copy(pinned = it) } } }
             launch { sync.unmatched().collect { setState { copy(unmatched = it.size) } } }
             launch { settings.settings.collect { prefs -> setState { copy(autoDownloadLikes = prefs.autoDownloadLikes) } } }
+            launch { downloads.downloads().collect { list -> setState { copy(downloadInfo = list.associateBy { it.song.id }) } } }
             if (playlistId == MixIds.FAVORITES) launch {
                 library.favorites().collect { songs ->
                     val page = state.value.playlist
@@ -294,47 +298,28 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     val count = if (MixIds.isVirtual(playlistId) && !likes) null else "${state.songs.size} canciones"
     val meta = listOfNotNull(playlist?.author, count,
         formatDuration(state.songs.sumOf { it.durationSec }).ifEmpty { null }).joinToString(" · ")
+    val spotify = OndaraTheme.spotifyChrome
     val generated: (@Composable (Modifier) -> Unit)? = if (MixIds.isVirtual(playlistId) && playlist?.thumbnailUrl == null) {
         { m -> MixCover(playlistId, playlist?.title.orEmpty(), m, RectangleShape, playlist?.artworkUrls.orEmpty(), showTitle = false) }
     } else null
-    ImmersiveDetail(
-        imageUrl = playlist?.thumbnailUrl ?: state.songs.firstOrNull()?.thumbnailUrl?.takeUnless { MixIds.isVirtual(playlistId) },
-        cover = generated,
-        title = playlist?.title.orEmpty(), meta = meta,
-        eyebrow = when (playlist?.source) {
-            PlaylistSource.SPOTIFY -> "De Spotify"
-            PlaylistSource.YOUTUBE -> "De YouTube Music"
-            else -> null
-        },
-        onBack = { onNavigate(Nav.Back) }, modifier = modifier,
-        topActions = {
-            if (playlist != null) {
-                GlassIconButton(OndaraIcons.Share, "Compartir playlist",
-                    { viewModel.onEvent(PlaylistEvent.Share) }, size = OndaraTheme.spacing.touch)
-                GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
+    val coverUrl = playlist?.thumbnailUrl ?: state.songs.firstOrNull()?.thumbnailUrl?.takeUnless { MixIds.isVirtual(playlistId) }
+    val infos = state.downloadInfo
+    val downloadedCount = state.songs.count { infos[it.id]?.status == DownloadStatus.COMPLETED }
+    val allDownloaded = state.songs.isNotEmpty() && downloadedCount == state.songs.size
+    val active = state.songs.mapNotNull { infos[it.id] }
+        .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+    val playlistProgress = if (active.isEmpty()) null else active.sumOf { it.progress.toDouble() }.toFloat() / state.songs.size.coerceAtLeast(1)
+    val sourceLabel = when (playlist?.source) {
+        PlaylistSource.SPOTIFY -> "De Spotify"
+        PlaylistSource.YOUTUBE -> "De YouTube Music"
+        else -> null
+    }
+    val detailBody: LazyListScope.() -> Unit = {
+        if (spotify) {
+            if (likes || local) item(key = "spotify-add", contentType = "action") {
+                SpotifyAddRow(if (likes) "Añadir a Tus me gusta" else "Añadir a esta playlist", { adding = true })
             }
-        },
-        centerActions = {
-            if (playlist != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm), itemVerticalAlignment = Alignment.CenterVertically) {
-                    GlassIconButton(OndaraIcons.Info, "Información de playlist", { info = true }, size = OndaraTheme.spacing.touch)
-                    GlassPillButton("Reproducir", { viewModel.onEvent(PlaylistEvent.Play(0)) },
-                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true)
-                    GlassPillButton("Aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) },
-                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch))
-                    if (likes || local) GlassIconButton(OndaraIcons.Add, "Añadir canciones", { adding = true }, size = OndaraTheme.spacing.touch)
-                    GlassIconButton(if (starred) OndaraIcons.StarFilled else OndaraIcons.Star,
-                        when {
-                            likes || local -> if (starred) "Desfijar de Fijados" else "Fijar en Fijados"
-                            starred -> "Quitar de guardados"
-                            else -> "Guardar playlist"
-                        },
-                        { viewModel.onEvent(if (likes || local) PlaylistEvent.Pin else PlaylistEvent.Save) }, size = OndaraTheme.spacing.touch)
-                }
-            }
-        },
-    ) {
+        }
         if (likes) item(key = "likes-auto-download", contentType = "action") {
             GlassCard {
                 Row(
@@ -357,8 +342,17 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
             GlassCard { GlassPillButton("${state.unmatched} canciones sin coincidencia · Revisar", { onNavigate(Nav.Unmatched) }) }
         }
         items(state.songs.size, key = { "song-$it-${state.songs[it].id}" }, contentType = { "song" }) { i ->
-            GlassCard(contentPadding = PaddingValues(0.dp)) {
-                ImmersiveSongRow(state.songs[i], i + 1, { viewModel.onEvent(PlaylistEvent.Play(i)) }, { menu = i to state.songs[i] })
+            if (spotify) {
+                SpotifySongRow(
+                    state.songs[i],
+                    onClick = { viewModel.onEvent(PlaylistEvent.Play(i)) },
+                    onMore = { menu = i to state.songs[i] },
+                    downloaded = infos[state.songs[i].id]?.status == DownloadStatus.COMPLETED,
+                )
+            } else {
+                GlassCard(contentPadding = PaddingValues(0.dp)) {
+                    ImmersiveSongRow(state.songs[i], i + 1, { viewModel.onEvent(PlaylistEvent.Play(i)) }, { menu = i to state.songs[i] })
+                }
             }
         }
         if (!state.loading && (state.songs.isEmpty() || state.error != null)) item(key = "empty", contentType = "empty") {
@@ -366,6 +360,70 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
                 message = state.error ?: if (likes) "Toca el corazón en cualquier canción o usa «Añadir canciones»." else "Añade canciones desde su menú.")
             if (state.error != null) OndaraButton("Reintentar", { viewModel.onEvent(PlaylistEvent.Load(playlistId, true)) })
         }
+    }
+    if (spotify) {
+        SpotifyDetail(
+            imageUrl = coverUrl,
+            title = playlist?.title.orEmpty(),
+            kind = sourceLabel,
+            meta = meta,
+            onBack = { onNavigate(Nav.Back) }, modifier = modifier,
+            topActions = {
+                if (playlist != null) {
+                    SpotifyIconButton(OndaraIcons.Share, "Compartir playlist", { viewModel.onEvent(PlaylistEvent.Share) })
+                    SpotifyIconButton(OndaraIcons.More, "Más opciones", { more = true })
+                }
+            },
+            centerActions = {
+                if (playlist != null) {
+                    SpotifyDownloadBubble(
+                        onClick = { viewModel.onEvent(PlaylistEvent.Download) },
+                        downloaded = allDownloaded,
+                        progress = playlistProgress,
+                        contentDescription = if (allDownloaded) "Playlist descargada" else "Descargar playlist",
+                    )
+                    Spacer(Modifier.weight(1f))
+                    SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) }, size = 24.dp)
+                    Spacer(Modifier.width(OndaraTheme.spacing.lg))
+                    SpotifyPlayButton({ viewModel.onEvent(PlaylistEvent.Play(0)) })
+                }
+            },
+        ) { detailBody() }
+    } else {
+        ImmersiveDetail(
+            imageUrl = coverUrl,
+            cover = generated,
+            title = playlist?.title.orEmpty(), meta = meta,
+            eyebrow = sourceLabel,
+            onBack = { onNavigate(Nav.Back) }, modifier = modifier,
+            topActions = {
+                if (playlist != null) {
+                    GlassIconButton(OndaraIcons.Share, "Compartir playlist",
+                        { viewModel.onEvent(PlaylistEvent.Share) }, size = OndaraTheme.spacing.touch)
+                    GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
+                }
+            },
+            centerActions = {
+                if (playlist != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm), itemVerticalAlignment = Alignment.CenterVertically) {
+                        GlassIconButton(OndaraIcons.Info, "Información de playlist", { info = true }, size = OndaraTheme.spacing.touch)
+                        GlassPillButton("Reproducir", { viewModel.onEvent(PlaylistEvent.Play(0)) },
+                            modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true)
+                        GlassPillButton("Aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) },
+                            modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch))
+                        if (likes || local) GlassIconButton(OndaraIcons.Add, "Añadir canciones", { adding = true }, size = OndaraTheme.spacing.touch)
+                        GlassIconButton(if (starred) OndaraIcons.StarFilled else OndaraIcons.Star,
+                            when {
+                                likes || local -> if (starred) "Desfijar de Fijados" else "Fijar en Fijados"
+                                starred -> "Quitar de guardados"
+                                else -> "Guardar playlist"
+                            },
+                            { viewModel.onEvent(if (likes || local) PlaylistEvent.Pin else PlaylistEvent.Save) }, size = OndaraTheme.spacing.touch)
+                    }
+                }
+            },
+        ) { detailBody() }
     }
     if (info) AboutSheet("Acerca de ${playlist?.title.orEmpty()}", meta + when {
         playlist?.source == PlaylistSource.SPOTIFY -> "\n\nImportada de Spotify"
