@@ -3,6 +3,7 @@ package app.ondara.feature.search
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +48,8 @@ import app.ondara.core.designsystem.component.OndaraTextField
 import app.ondara.core.designsystem.component.ScreenScaffold
 import app.ondara.core.designsystem.component.SectionTitle
 import app.ondara.core.designsystem.component.Skeleton
+import app.ondara.core.designsystem.component.SpotifyChip
+import app.ondara.core.designsystem.component.SpotifySectionTitle
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.Icon
@@ -68,11 +71,13 @@ import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.AvatarButton
 import app.ondara.core.ui.CollectEffects
+import app.ondara.core.ui.MusicCard
 import app.ondara.core.ui.MusicItemRow
 import app.ondara.core.ui.MviViewModel
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.SongMenuSheet
 import app.ondara.core.ui.SongRowSkeleton
+import app.ondara.core.ui.SpotifySongRow
 import app.ondara.core.ui.toNav
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -334,6 +339,7 @@ internal fun SearchContent(
     val loaded = remember(snapshot) { snapshot.items.toList() }
     // Tema Ondara (v8): barra, chips y resultados con la interfaz de Mochy.
     val mochy = OndaraTheme.mochyChrome
+    val spotify = OndaraTheme.spotifyChrome
     val grouped = remember(loaded, state.filter, state.submitted, mochy) { searchResults(loaded, state.filter, state.submitted, mochy) }
     val resultRows = grouped.rows
     val focus = LocalFocusManager.current
@@ -344,7 +350,7 @@ internal fun SearchContent(
                 focus.clearFocus()
                 onEvent(SearchEvent.Submit(state.query))
             }
-            if (mochy) MochySearchField(state, onEvent, submit) else SearchField(state, onEvent, submit)
+            if (spotify) SpotifySearchField(state, onEvent, submit) else if (mochy) MochySearchField(state, onEvent, submit) else SearchField(state, onEvent, submit)
         }
         if (state.submitted.isEmpty()) {
             val typing = state.query.isNotBlank()
@@ -413,11 +419,31 @@ internal fun SearchContent(
                     Row(Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md)) {
                         row.forEach { (_, mood) ->
-                            MoodCard(mood, state.artwork[mood], Modifier.weight(1f),
-                                onLoad = { onEvent(SearchEvent.LoadArtwork(mood)) },
-                                onClick = { onNavigate(Nav.Mood(mood.title, mood.browseId, mood.params)) })
+                            if (spotify) {
+                                SpotifyMoodCard(mood, state.artwork[mood], Modifier.weight(1f),
+                                    onLoad = { onEvent(SearchEvent.LoadArtwork(mood)) },
+                                    onClick = { onNavigate(Nav.Mood(mood.title, mood.browseId, mood.params)) })
+                            } else {
+                                MoodCard(mood, state.artwork[mood], Modifier.weight(1f),
+                                    onLoad = { onEvent(SearchEvent.LoadArtwork(mood)) },
+                                    onClick = { onNavigate(Nav.Mood(mood.title, mood.browseId, mood.params)) })
+                            }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (spotify && state.recentItems.isNotEmpty()) item(key = "spotify-recent", contentType = "shelf") {
+                    val recent = state.recentItems.distinctBy { it.key }.take(12)
+                    Column(Modifier.padding(top = OndaraTheme.spacing.md)) {
+                        SpotifySectionTitle("Para seguir escuchando")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen),
+                            horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md),
+                        ) {
+                            items(recent, key = { it.key }, contentType = { it::class }) { item ->
+                                MusicCard(item, { onEvent(SearchEvent.Open(item)) }, size = 132.dp)
+                            }
+                        }
                     }
                 }
             }
@@ -431,14 +457,16 @@ internal fun SearchContent(
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
                 ) {
                     items(FILTERS, key = { it.first }, contentType = { "filter" }) { (filter, label) ->
-                        OndaraChip(label, state.filter == filter, { onEvent(SearchEvent.FilterChanged(filter)) })
+                        if (spotify) SpotifyChip(label, state.filter == filter, { onEvent(SearchEvent.FilterChanged(filter)) })
+                        else OndaraChip(label, state.filter == filter, { onEvent(SearchEvent.FilterChanged(filter)) })
                     }
                 }
             }
             if (state.filter == SearchFilter.ALL) state.providerSongs.forEach { (source, songs) ->
                 item(key = "provider-heading-$source") { SectionTitle(source) }
                 items(songs, key = { "provider_${it.id}" }) { song ->
-                    MusicItemRow(MusicItem.SongItem(song), { onEvent(SearchEvent.PlayLive(song)) }, onMore = { menu = song })
+                    if (spotify) SpotifySongRow(song, onClick = { onEvent(SearchEvent.PlayLive(song)) }, onMore = { menu = song })
+                    else MusicItemRow(MusicItem.SongItem(song), { onEvent(SearchEvent.PlayLive(song)) }, onMore = { menu = song })
                 }
             }
             state.correction?.let { correction ->
@@ -475,11 +503,22 @@ internal fun SearchContent(
                                     results[pagingIndex]
                                 }
                             }
-                            if (item != null) MusicItemRow(item, {
-                                val equivalent = (item as? MusicItem.SongItem)?.song?.id?.let(grouped.equivalents::get)
-                                onEvent(SearchEvent.Open(item, equivalent))
-                            },
-                                onMore = (item as? MusicItem.SongItem)?.let { song -> { menu = song.song } })
+                            if (item != null) {
+                                if (spotify && item is MusicItem.SongItem) {
+                                    SpotifySongRow(
+                                        item.song,
+                                        onClick = {
+                                            val equivalent = item.song.id.let(grouped.equivalents::get)
+                                            onEvent(SearchEvent.Open(item, equivalent))
+                                        },
+                                        onMore = { menu = item.song },
+                                    )
+                                } else MusicItemRow(item, {
+                                    val equivalent = (item as? MusicItem.SongItem)?.song?.id?.let(grouped.equivalents::get)
+                                    onEvent(SearchEvent.Open(item, equivalent))
+                                },
+                                    onMore = (item as? MusicItem.SongItem)?.let { song -> { menu = song.song } })
+                            }
                         }
                     }
                     if (results.loadState.append is LoadState.Loading) items(2, key = { "more$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
@@ -543,6 +582,65 @@ private fun SearchField(state: SearchUiState, onEvent: (SearchEvent) -> Unit, on
                         OndaraIconButton(OndaraIcons.Close, "Borrar búsqueda", { onEvent(SearchEvent.Clear) }, size = 18.dp)
                     }
                 },
+            )
+        }
+    }
+}
+
+/** Campo blanco de Spotify: texto oscuro sobre fondo claro, sin vidrio. */
+@Composable
+private fun SpotifySearchField(state: SearchUiState, onEvent: (SearchEvent) -> Unit, onSubmit: () -> Unit) {
+    val base = OndaraTheme.colors
+    CompositionLocalProvider(
+        LocalOndaraColors provides base.copy(
+            surfaceHigh = Color.White,
+            onBackground = Color(0xFF121212),
+            onMuted = Color(0xFF5A5A5A),
+            accent = Color(0xFF121212),
+            outline = Color.Transparent,
+        ),
+    ) {
+        OndaraTextField(
+            value = state.query,
+            onValueChange = { onEvent(SearchEvent.QueryChanged(it)) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen),
+            placeholder = "¿Qué quieres escuchar?",
+            leading = OndaraIcons.Search,
+            imeAction = ImeAction.Search,
+            onImeAction = onSubmit,
+            trailing = {
+                if (state.query.isNotEmpty()) {
+                    OndaraIconButton(OndaraIcons.Close, "Borrar búsqueda", { onEvent(SearchEvent.Clear) }, size = 18.dp)
+                }
+            },
+        )
+    }
+}
+
+/** Categoría de colores de Spotify, con la portada real inclinada en la esquina. */
+@Composable
+private fun SpotifyMoodCard(mood: MoodCategory, artwork: String?, modifier: Modifier, onLoad: () -> Unit, onClick: () -> Unit) {
+    LaunchedEffect(mood) { onLoad() }
+    Box(
+        modifier.aspectRatio(1.45f).clip(OndaraTheme.shapes.medium)
+            .background(Color(mood.color)).pressable(haptic = true, onClick = onClick),
+    ) {
+        Text(
+            mood.title,
+            Modifier.align(Alignment.TopStart).padding(OndaraTheme.spacing.md).fillMaxWidth(0.72f),
+            style = OndaraTheme.type.headline.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 2,
+        )
+        if (artwork != null) {
+            Artwork(
+                artwork,
+                Modifier.align(Alignment.BottomEnd).fillMaxHeight(0.72f).aspectRatio(1f).graphicsLayer {
+                    rotationZ = 22f
+                    translationX = size.width * 0.18f
+                    translationY = size.height * 0.14f
+                },
+                shape = OndaraTheme.shapes.small,
             )
         }
     }
