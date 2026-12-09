@@ -198,6 +198,10 @@ internal fun HomeContent(
         MochyHomeContent(state, send, modifier, listState)
         return
     }
+    if (OndaraTheme.spotifyChrome) {
+        SpotifyHomeContent(state, send, modifier, listState)
+        return
+    }
     ScreenScaffold(
         "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
         actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
