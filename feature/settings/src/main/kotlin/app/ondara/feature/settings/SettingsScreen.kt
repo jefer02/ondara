@@ -46,7 +46,7 @@ import app.ondara.core.ui.Nav
 
 private enum class Dialog {
     NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
-    STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY,
+    STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY, DOWNLOAD_LIMIT, STORAGE_LIMIT,
 }
 
 @Composable
@@ -218,6 +218,33 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         }
 
         section("Descargas")
+        item(key = "download-usage", contentType = "setting") {
+            val usage = state.downloads
+            val used = android.text.format.Formatter.formatFileSize(context, usage.bytes)
+            val count = if (usage.hasSongLimit) "${usage.songs} de ${usage.limitSongs}" else "${usage.songs}"
+            val warning = when {
+                usage.byteLimitReached -> " · tope de espacio alcanzado"
+                usage.songLimitReached -> " · límite alcanzado"
+                else -> ""
+            }
+            SettingRow("Uso de descargas", subtitle = "$count canciones · $used$warning", icon = OndaraIcons.Download)
+        }
+        item(key = "download-limit", contentType = "setting") {
+            SettingRow(
+                "Límite de canciones",
+                subtitle = if (state.downloads.hasSongLimit) "Hasta ${state.downloads.limitSongs} por dispositivo" else "Sin límite",
+                icon = OndaraIcons.Download,
+                onClick = { dialog = Dialog.DOWNLOAD_LIMIT },
+            )
+        }
+        item(key = "download-storage-limit", contentType = "setting") {
+            SettingRow(
+                "Tope de almacenamiento",
+                subtitle = if (state.downloads.hasByteLimit) android.text.format.Formatter.formatFileSize(context, state.downloads.limitBytes) else "Sin tope",
+                icon = OndaraIcons.Download,
+                onClick = { dialog = Dialog.STORAGE_LIMIT },
+            )
+        }
         item(key = "setting-11", contentType = "setting") {
             SettingRow("Calidad de descarga", subtitle = qualityLabel(settings.downloadQuality),
                 icon = OndaraIcons.Download,
@@ -226,6 +253,16 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         item(key = "download-wifi", contentType = "setting") {
             SettingRow("Solo con Wi-Fi", subtitle = "Descargar en redes sin coste medido", icon = OndaraIcons.Download) {
                 OndaraSwitch(settings.downloadsWifiOnly, { value -> update { it.copy(downloadsWifiOnly = value) } })
+            }
+        }
+        item(key = "download-offline", contentType = "setting") {
+            SettingRow("Modo sin conexión", subtitle = "Reproduce y navega solo lo descargado; no se usa la red", icon = OndaraIcons.Download) {
+                OndaraSwitch(settings.offlineMode, { value -> viewModel.onEvent(SettingsEvent.SetOffline(value)) })
+            }
+        }
+        item(key = "download-auto", contentType = "setting") {
+            SettingRow("Descargar «Tus me gusta»", subtitle = "Al marcar el corazón, la canción se descarga sola", icon = OndaraIcons.Heart) {
+                OndaraSwitch(settings.autoDownloadLikes, { value -> update { it.copy(autoDownloadLikes = value) } })
             }
         }
 
@@ -343,6 +380,31 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         Dialog.COUNTRY -> NameDialog("País del contenido", "Guardar", { dialog = Dialog.NONE }, initial = settings.contentCountry, placeholder = "Código ISO, p. ej. CO, MX, ES, US") { code ->
             dialog = Dialog.NONE
             update { it.copy(contentCountry = code.uppercase().take(2)) }
+        }
+        Dialog.DOWNLOAD_LIMIT -> OndaraSheet({ dialog = Dialog.NONE }, title = "Límite de canciones") {
+            listOf(1_000, 5_000, 10_000, 25_000, 0).forEach { limit ->
+                SettingRow(
+                    if (limit == 0) "Sin límite" else "$limit canciones",
+                    subtitle = if (limit == 10_000) "El mismo tope que Spotify por dispositivo" else null,
+                    icon = OndaraIcons.Check.takeIf { settings.downloadLimitSongs == limit },
+                    onClick = {
+                        update { it.copy(downloadLimitSongs = limit) }
+                        dialog = Dialog.NONE
+                    },
+                )
+            }
+        }
+        Dialog.STORAGE_LIMIT -> OndaraSheet({ dialog = Dialog.NONE }, title = "Tope de almacenamiento") {
+            listOf(5, 10, 25, 50, 0).forEach { gigabytes ->
+                SettingRow(
+                    if (gigabytes == 0) "Sin tope" else "$gigabytes GB",
+                    icon = OndaraIcons.Check.takeIf { settings.downloadLimitGb == gigabytes },
+                    onClick = {
+                        update { it.copy(downloadLimitGb = gigabytes) }
+                        dialog = Dialog.NONE
+                    },
+                )
+            }
         }
         Dialog.STREAM_QUALITY -> OndaraSheet({ dialog = Dialog.NONE }, title = "Calidad de streaming") {
             SettingRow("Calidad con Wi-Fi", subtitle = qualityLabel(settings.streamQuality), onClick = { dialog = Dialog.WIFI_QUALITY })

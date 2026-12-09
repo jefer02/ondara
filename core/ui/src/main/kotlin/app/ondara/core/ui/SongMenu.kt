@@ -73,7 +73,7 @@ class SongActionsViewModel @Inject constructor(
     fun toggleDownload(song: Song, current: DownloadInfo?) = viewModelScope.launch {
         when (current?.status) {
             null -> downloads.enqueue(listOf(song), settings.settings.first().downloadQuality)
-            DownloadStatus.FAILED, DownloadStatus.NO_SPACE, DownloadStatus.PAUSED -> downloads.enqueue(listOf(song), current.quality)
+            DownloadStatus.FAILED, DownloadStatus.NO_SPACE, DownloadStatus.AT_LIMIT, DownloadStatus.PAUSED -> downloads.enqueue(listOf(song), current.quality)
             DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> downloads.pause(song.id)
             DownloadStatus.COMPLETED -> downloads.remove(song.id)
         }
@@ -132,7 +132,7 @@ fun SongMenuSheet(
         }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (!song.isLocal) {
-                MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de favoritos" else "Añadir a favoritos", { viewModel.toggleFavorite(song) }, active = favorite)
+                MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta", { viewModel.toggleFavorite(song) }, active = favorite)
             }
             MenuAction(OndaraIcons.Queue, "Reproducir a continuación", { viewModel.playNext(song); onDismiss() })
             MenuAction(OndaraIcons.Add, "Añadir a la cola", { viewModel.addToQueue(listOf(song)); onDismiss() })
@@ -158,6 +158,7 @@ private fun DownloadAction(download: DownloadInfo?, onClick: () -> Unit) {
             DownloadStatus.COMPLETED -> "Eliminar descarga"
             DownloadStatus.FAILED -> "Descarga fallida · Reintentar"
             DownloadStatus.NO_SPACE -> "Espacio insuficiente · Reintentar"
+            DownloadStatus.AT_LIMIT -> "Tope de descargas alcanzado · Reintentar"
             DownloadStatus.PAUSED -> "En pausa · Reanudar"
             DownloadStatus.QUEUED -> "En cola · Pausar"
             else -> "Descargando ${(download.progress * 100).toInt()} % · Pausar"

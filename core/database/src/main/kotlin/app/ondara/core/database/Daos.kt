@@ -210,6 +210,14 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads WHERE songId = :songId") suspend fun get(songId: String): DownloadEntity?
 
+    /** Todas las canciones con fila de descarga; sirve para no contar dos veces al aplicar el límite. */
+    @Query("SELECT songId FROM downloads") suspend fun songIds(): List<String>
+
+    /** Uso total: pistas y bytes de todo lo que no está borrándose. */
+    @Query("SELECT COUNT(*) FROM downloads WHERE status != 'REMOVING'") suspend fun countActive(): Int
+
+    @Query("SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE status != 'REMOVING'") suspend fun sumBytes(): Long
+
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertMissing(downloads: List<DownloadEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(download: DownloadEntity)

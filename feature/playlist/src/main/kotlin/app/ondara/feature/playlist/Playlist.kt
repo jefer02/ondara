@@ -35,6 +35,8 @@ data class PlaylistUiState(
     val pinned: Boolean = false,
     val unmatched: Int = 0,
     val continuation: String? = null,
+    /** Interruptor de descarga automática de «Tus me gusta». */
+    val autoDownloadLikes: Boolean = true,
 )
 
 sealed interface PlaylistEvent {
@@ -50,12 +52,15 @@ sealed interface PlaylistEvent {
     data object Delete : PlaylistEvent
     data class Remove(val songId: String) : PlaylistEvent
     data class Move(val from: Int, val to: Int) : PlaylistEvent
+    data class SetAutoDownloadLikes(val enabled: Boolean) : PlaylistEvent
+    data class AddSongs(val songs: List<Song>) : PlaylistEvent
 }
 
 sealed interface PlaylistEffect {
     data class Share(val text: String) : PlaylistEffect
     data object Closed : PlaylistEffect
     data class Saved(val id: String) : PlaylistEffect
+    data class Message(val text: String) : PlaylistEffect
 }
 
 /** Carga listas locales, remotas y virtuales sin permitir editar estas últimas. */
@@ -72,24 +77,62 @@ class PlaylistViewModel @Inject constructor(
     private var id: String? = null
     private var loadJob: Job? = null
     private val editable: Boolean get() = state.value.playlist?.isLocal == true && id?.let { !MixIds.isVirtual(it) } == true
+    private val likes: Boolean get() = id == MixIds.FAVORITES
 
     override fun onEvent(event: PlaylistEvent) {
-        val current = id
-        val item = state.value.playlist?.let { MusicItem.PlaylistItem(it) }
         when (event) {
             is PlaylistEvent.Load -> load(event.id, event.retry)
             is PlaylistEvent.Play -> player.play(state.value.songs, event.index, event.shuffle, PlaybackContext("Playlist", state.value.playlist?.title.orEmpty()))
             PlaylistEvent.Share -> share()
             PlaylistEvent.Download -> downloadAll(state.value)
-            PlaylistEvent.SaveCopy -> viewModelScope.launch {
-                emit(PlaylistEffect.Saved(library.createPlaylist(state.value.playlist?.title.orEmpty(), state.value.songs)))
-            }
-            PlaylistEvent.Save -> viewModelScope.launch {
-                item?.let { if (editable) library.togglePin(it) else library.toggleSaved(it) }
-            }
-            PlaylistEvent.Pin -> viewModelScope.launch { item?.let { library.togglePin(it) } }
+            PlaylistEvent.SaveCopy -> saveCopy()
+            PlaylistEvent.Save -> toggleSave()
+            PlaylistEvent.Pin -> togglePin()
             PlaylistEvent.Radio -> state.value.songs.firstOrNull { !it.isLocal }?.let { player.startRadio(it) }
-            else -> if (current != null && editable) edit(event, current)
+            is PlaylistEvent.SetAutoDownloadLikes -> setAutoDownloadLikes(event.enabled)
+            is PlaylistEvent.AddSongs -> addSongs(event.songs)
+            is PlaylistEvent.Remove -> if (likes) removeLike(event.songId) else edit(event)
+            is PlaylistEvent.Rename, PlaylistEvent.Delete, is PlaylistEvent.Move -> edit(event)
+        }
+    }
+
+    private fun saveCopy() = viewModelScope.launch {
+        emit(PlaylistEffect.Saved(library.createPlaylist(state.value.playlist?.title.orEmpty(), state.value.songs)))
+    }
+
+    private fun toggleSave() = viewModelScope.launch {
+        state.value.playlist?.let { playlist ->
+            val item = MusicItem.PlaylistItem(playlist)
+            if (editable || likes) library.togglePin(item) else library.toggleSaved(item)
+        }
+    }
+
+    private fun togglePin() = viewModelScope.launch {
+        state.value.playlist?.let { library.togglePin(MusicItem.PlaylistItem(it)) }
+    }
+
+    /** Quitar de «Tus me gusta» apaga el mismo corazón que el resto de la app. */
+    private fun removeLike(songId: String) = viewModelScope.launch {
+        state.value.songs.firstOrNull { it.id == songId }?.let { library.toggleFavorite(it) }
+    }
+
+    /** Guarda el interruptor; al activarlo encola las canciones que ya están en la lista. */
+    private fun setAutoDownloadLikes(enabled: Boolean) = viewModelScope.launch {
+        settings.update { it.copy(autoDownloadLikes = enabled) }
+        if (!enabled || !likes) return@launch
+        val songs = state.value.songs.filterNot { it.isLocal }
+        if (songs.isEmpty()) return@launch
+        val result = downloads.enqueue(songs, settings.settings.first().downloadQuality)
+        emit(PlaylistEffect.Message(result.notice() ?: "Descargando ${songs.size} canciones de Tus me gusta"))
+    }
+
+    /** Añade al corazón en «Tus me gusta» o a la playlist local; la hoja ya filtró duplicados. */
+    private fun addSongs(songs: List<Song>) = viewModelScope.launch {
+        val playable = songs.filterNot { it.isLocal }
+        if (playable.isEmpty()) return@launch
+        when {
+            likes -> playable.forEach { library.addFavorite(it) }
+            editable -> id?.let { library.addToPlaylist(it, playable) }
         }
     }
 
@@ -105,7 +148,7 @@ class PlaylistViewModel @Inject constructor(
                 songs.addAll(page)
                 token = next
             }
-            downloads.enqueue(songs, settings.settings.first().downloadQuality)
+            downloads.enqueue(songs, settings.settings.first().downloadQuality).notice()?.let { emit(PlaylistEffect.Message(it)) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -122,7 +165,8 @@ class PlaylistViewModel @Inject constructor(
         viewModelScope.launch { emit(PlaylistEffect.Share(text)) }
     }
 
-    private fun edit(event: PlaylistEvent, current: String) {
+    private fun edit(event: PlaylistEvent) {
+        val current = id?.takeIf { editable } ?: return
         viewModelScope.launch {
             when (event) {
                 is PlaylistEvent.Rename -> library.renamePlaylist(current, event.name)
@@ -143,6 +187,22 @@ class PlaylistViewModel @Inject constructor(
             launch { library.isSaved("p:$playlistId").collect { setState { copy(saved = it) } } }
             launch { library.isPinned("p:$playlistId").collect { setState { copy(pinned = it) } } }
             launch { sync.unmatched().collect { setState { copy(unmatched = it.size) } } }
+            launch { settings.settings.collect { prefs -> setState { copy(autoDownloadLikes = prefs.autoDownloadLikes) } } }
+            if (playlistId == MixIds.FAVORITES) launch {
+                library.favorites().collect { songs ->
+                    val page = state.value.playlist
+                    setState {
+                        copy(
+                            loading = false,
+                            songs = songs,
+                            playlist = page?.copy(
+                                songCount = songs.size,
+                                artworkUrls = songs.asSequence().mapNotNull { it.thumbnailUrl }.filter { it.isNotBlank() }.distinct().take(4).toList(),
+                            ),
+                        )
+                    }
+                }
+            }
             try {
             when {
                 MixIds.isVirtual(playlistId) -> loadVirtual(playlistId)
@@ -214,6 +274,7 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     var deleting by remember(playlistId) { mutableStateOf(false) }
     var info by remember(playlistId) { mutableStateOf(false) }
     var more by remember(playlistId) { mutableStateOf(false) }
+    var adding by remember(playlistId) { mutableStateOf(false) }
     val context = LocalContext.current
     LaunchedEffect(playlistId) { viewModel.onEvent(PlaylistEvent.Load(playlistId)) }
     CollectEffects(viewModel.effects) {
@@ -223,12 +284,14 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
             )
             PlaylistEffect.Closed -> onNavigate(Nav.Back)
             is PlaylistEffect.Saved -> onNavigate(Nav.Playlist(it.id))
+            is PlaylistEffect.Message -> android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     val playlist = state.playlist
+    val likes = playlistId == MixIds.FAVORITES
     val local = playlist?.isLocal == true && !MixIds.isVirtual(playlistId)
-    val starred = if (local) state.pinned else state.saved
-    val count = if (MixIds.isVirtual(playlistId)) null else "${state.songs.size} canciones"
+    val starred = if (local || likes) state.pinned else state.saved
+    val count = if (MixIds.isVirtual(playlistId) && !likes) null else "${state.songs.size} canciones"
     val meta = listOfNotNull(playlist?.author, count,
         formatDuration(state.songs.sumOf { it.durationSec }).ifEmpty { null }).joinToString(" · ")
     val generated: (@Composable (Modifier) -> Unit)? = if (MixIds.isVirtual(playlistId) && playlist?.thumbnailUrl == null) {
@@ -260,13 +323,35 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
                         modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true)
                     GlassPillButton("Aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) },
                         modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch))
+                    if (likes || local) GlassIconButton(OndaraIcons.Add, "Añadir canciones", { adding = true }, size = OndaraTheme.spacing.touch)
                     GlassIconButton(if (starred) OndaraIcons.StarFilled else OndaraIcons.Star,
-                        if (local) { if (starred) "Desfijar playlist" else "Fijar playlist" } else { if (starred) "Quitar de guardados" else "Guardar playlist" },
-                        { viewModel.onEvent(PlaylistEvent.Save) }, size = OndaraTheme.spacing.touch)
+                        when {
+                            likes || local -> if (starred) "Desfijar de Fijados" else "Fijar en Fijados"
+                            starred -> "Quitar de guardados"
+                            else -> "Guardar playlist"
+                        },
+                        { viewModel.onEvent(if (likes || local) PlaylistEvent.Pin else PlaylistEvent.Save) }, size = OndaraTheme.spacing.touch)
                 }
             }
         },
     ) {
+        if (likes) item(key = "likes-auto-download", contentType = "action") {
+            GlassCard {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Descargar automáticamente", style = OndaraTheme.type.bodyStrong)
+                        Text(
+                            "Al darle al corazón, la canción se descarga sola.",
+                            style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted,
+                        )
+                    }
+                    OndaraSwitch(state.autoDownloadLikes, { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) })
+                }
+            }
+        }
         if (state.loading && state.songs.isEmpty()) items(8, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
         if (local && playlist.source == PlaylistSource.SPOTIFY && state.unmatched > 0) item(key = "unmatched", contentType = "action") {
             GlassCard { GlassPillButton("${state.unmatched} canciones sin coincidencia · Revisar", { onNavigate(Nav.Unmatched) }) }
@@ -278,20 +363,21 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
         }
         if (!state.loading && (state.songs.isEmpty() || state.error != null)) item(key = "empty", contentType = "empty") {
             EmptyState(OndaraIcons.Playlist, if (state.error != null) "No se pudo abrir la playlist" else "Playlist vacía",
-                message = state.error ?: "Añade canciones desde su menú.")
+                message = state.error ?: if (likes) "Toca el corazón en cualquier canción o usa «Añadir canciones»." else "Añade canciones desde su menú.")
             if (state.error != null) OndaraButton("Reintentar", { viewModel.onEvent(PlaylistEvent.Load(playlistId, true)) })
         }
     }
-    if (info) AboutSheet("Acerca de ${playlist?.title.orEmpty()}", meta + when (playlist?.source) {
-        PlaylistSource.SPOTIFY -> "\n\nImportada de Spotify"
-        PlaylistSource.YOUTUBE -> "\n\nPlaylist de YouTube Music"
+    if (info) AboutSheet("Acerca de ${playlist?.title.orEmpty()}", meta + when {
+        playlist?.source == PlaylistSource.SPOTIFY -> "\n\nImportada de Spotify"
+        playlist?.source == PlaylistSource.YOUTUBE -> "\n\nPlaylist de YouTube Music"
+        likes -> "\n\nSe actualiza con el corazón · Puedes añadir canciones desde la cabecera"
         else -> if (MixIds.isVirtual(playlistId)) "\n\nMix personal de Ondara · Solo lectura" else "\n\nPlaylist de Ondara"
     }) { info = false }
     if (more) OndaraSheet({ more = false }, title = playlist?.title) {
         if (state.songs.any { !it.isLocal }) {
             MenuAction(OndaraIcons.Download, "Descargar todo", { viewModel.onEvent(PlaylistEvent.Download); more = false })
         }
-        MenuAction(OndaraIcons.Star, if (state.pinned) "Desfijar de Biblioteca" else "Fijar en Biblioteca", { viewModel.onEvent(PlaylistEvent.Pin); more = false })
+        MenuAction(OndaraIcons.Star, if (state.pinned) "Desfijar de Fijados" else "Fijar en Fijados", { viewModel.onEvent(PlaylistEvent.Pin); more = false })
         MenuAction(OndaraIcons.Add, "Guardar copia en la biblioteca", { viewModel.onEvent(PlaylistEvent.SaveCopy); more = false })
         if (state.songs.any { !it.isLocal }) {
             MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.onEvent(PlaylistEvent.Radio); more = false })
@@ -305,12 +391,23 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
         SongMenuSheet(
             song, { menu = null }, { onNavigate(Nav.Artist(it)) }, { onNavigate(Nav.Album(it)) },
             extra = {
+                if (likes) {
+                    MenuAction(OndaraIcons.HeartFilled, "Quitar de Tus me gusta", { viewModel.onEvent(PlaylistEvent.Remove(song.id)); menu = null })
+                }
                 if (local) {
                     if (index > 0) MenuAction(OndaraIcons.ChevronDown, "Subir una posición", { viewModel.onEvent(PlaylistEvent.Move(index, index - 1)); menu = null })
                     if (index < state.songs.lastIndex) MenuAction(OndaraIcons.ChevronDown, "Bajar una posición", { viewModel.onEvent(PlaylistEvent.Move(index, index + 1)); menu = null })
                     MenuAction(OndaraIcons.Delete, "Quitar de esta playlist", { viewModel.onEvent(PlaylistEvent.Remove(song.id)); menu = null })
                 }
             },
+        )
+    }
+    if (adding) {
+        AddSongsSheet(
+            title = if (likes) "Añadir a Tus me gusta" else "Añadir a ${playlist?.title.orEmpty()}",
+            existingIds = state.songs.mapTo(HashSet()) { it.id },
+            onAdd = { songs -> viewModel.onEvent(PlaylistEvent.AddSongs(songs)) },
+            onDismiss = { adding = false },
         )
     }
     if (renaming) NameDialog("Renombrar playlist", "Guardar", { renaming = false }, initial = playlist?.title.orEmpty()) {

@@ -29,7 +29,7 @@ object MixIds {
     const val DISCOVER = "mix_descubrir"
     const val REPLAY = "mix_replay"
 
-    /** "Tus favoritas": la lista de favoritos expuesta como playlist. */
+    /** "Tus me gusta": la lista de favoritos expuesta como playlist. */
     const val FAVORITES = "favorites"
 
     /** Prefijo de una estación de artista: `station_<browseId>`. */

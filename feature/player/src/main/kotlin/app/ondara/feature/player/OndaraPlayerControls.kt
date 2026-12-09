@@ -57,7 +57,7 @@ internal fun OndaraSongInfo(
                 color = Color.White.copy(alpha = .7f))
         }
         if (!song.isLocal) OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
-            if (state.favorite) "Quitar de favoritos" else "Añadir a favoritos", { onEvent(PlayerEvent.ToggleFavorite) },
+            if (state.favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta", { onEvent(PlayerEvent.ToggleFavorite) },
             tint = Color.White.copy(alpha = if (state.favorite) 1f else .85f), size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = if (state.favorite) .3f else .15f))
         val reduced = OndaraTheme.motion.reduced
         val turn = animateFloatAsState(if (menuOpen) 1f else 0f, if (reduced) snap() else spring(.55f, 380f), label = "Opciones")

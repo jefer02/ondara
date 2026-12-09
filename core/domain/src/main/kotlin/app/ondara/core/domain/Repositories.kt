@@ -6,7 +6,9 @@ import app.ondara.core.model.AlbumPage
 import app.ondara.core.model.Artist
 import app.ondara.core.model.ArtistPage
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.DownloadEnqueueResult
 import app.ondara.core.model.DownloadInfo
+import app.ondara.core.model.DownloadUsage
 import app.ondara.core.model.HomeFeed
 import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.ListeningStats
@@ -51,6 +53,9 @@ interface CatalogRepository {
      * corrección de la primera página ("Mostrando resultados para…") o `null`.
      */
     fun search(query: String, filter: SearchFilter, exactParams: String?, onCorrection: (SearchCorrection?) -> Unit): Flow<PagingData<MusicItem>>
+
+    /** Búsqueda directa de canciones para el selector «Añadir canciones». */
+    suspend fun searchSongs(query: String): List<Song>
     suspend fun suggestions(query: String): List<String>
 
     /** Texto y entidades mientras se escribe. Por defecto solo texto. */
@@ -74,6 +79,9 @@ interface LibraryRepository {
     fun favorites(): Flow<List<Song>>
     fun isFavorite(songId: String): Flow<Boolean>
     suspend fun toggleFavorite(song: Song): Boolean
+
+    /** Marca como favorita sin alternar (para añadir canciones a «Tus me gusta»). */
+    suspend fun addFavorite(song: Song)
 
     fun playlists(): Flow<List<Playlist>>
     fun playlistSongs(playlistId: String): Flow<List<Song>>
@@ -209,7 +217,12 @@ interface SettingsRepository {
 interface DownloadRepository {
     fun downloads(): Flow<List<DownloadInfo>>
     fun download(songId: String): Flow<DownloadInfo?>
-    suspend fun enqueue(songs: List<Song>, quality: AudioQuality)
+
+    /** Uso actual y topes configurados (canciones y bytes). */
+    fun usage(): Flow<DownloadUsage>
+
+    /** Encola un lote respetando el modo sin conexión y los límites; informa de lo rechazado. */
+    suspend fun enqueue(songs: List<Song>, quality: AudioQuality): DownloadEnqueueResult
     suspend fun restorePending()
     suspend fun pause(songId: String)
     suspend fun remove(songId: String)

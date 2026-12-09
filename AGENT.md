@@ -28,7 +28,7 @@ los tests de Robolectric deben ir con `--max-workers=1` (cada JVM de test reserv
 :core:database       Room
 :core:datastore      DataStore tipado (protobuf vía kotlinx.serialization)
 :core:data           repositorios offline-first, importación, backup, módulo Hilt de red
-:core:designsystem   tokens, ThemeSpec, 7 temas JSON (incl. Tinta), componentes propios, shaders, ImmersiveHeroScaffold
+:core:designsystem   tokens, ThemeSpec, 8 temas JSON (incl. Tinta y Spotify), componentes propios, shaders, ImmersiveHeroScaffold
 :core:ui             componentes compuestos (SongRow, Shelf, DetailScaffold, menú de canción), base MVI, Nav
 :source:innertube    cliente + parser de InnerTube (JVM)
 :source:resolver     StreamResolver + estrategias + caché LRU/TTL (JVM)
@@ -137,6 +137,7 @@ letra de `:feature:lyrics` en `:feature:player` como *slot*. `:playback` impleme
 24. **R8 desactivado en release**: sin dispositivo no se pudieron validar las reglas *keep* (NewPipe/Rhino, Ktor). `proguard-rules.pro` trae un punto de partida.
 25. **Prueba de humo sobre Robolectric** (`app/src/test/.../AppSmokeTest.kt`): arranca la `MainActivity` real con el grafo Hilt de producción, recorre Inicio → Buscar → Biblioteca → Ajustes → Temas y aplica los 6 temas. Corre sin red (proxy inexistente) y precalienta la caché JNI de `java.nio` del runtime nativo de Robolectric, que aborta si el primer uso ocurre en un hilo de fondo.
 26. **Lint**: 0 errores; queda 1 aviso conocido (Haze 2.x disponible, ver decisión 7).
+27. **Límites y modo sin conexión (v9)**: el gestor respeta un tope configurable de canciones (10.000 por defecto, como Spotify) y de almacenamiento en GB; `DownloadLimits` concentra las reglas en `core/domain` para probarlas sin Android. `offlineMode` corta la red en catálogo, canvas, precarga y reproductor, y el Worker deja las pistas en cola hasta desactivarlo. La descarga automática de favoritas se engancha en `LibraryRepositoryImpl.toggleFavorite` y comparte la misma cola de WorkManager.
 
 ## Decisiones v2 (rediseño, 2026-11-17)
 

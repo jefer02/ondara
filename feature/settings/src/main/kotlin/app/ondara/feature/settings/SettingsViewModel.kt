@@ -6,10 +6,12 @@ import app.ondara.core.domain.PerformanceGovernor
 import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
+import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.ImportRepository
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.AccountsState
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.DownloadUsage
 import app.ondara.core.model.UserSettings
 import app.ondara.core.ui.MviViewModel
 import app.ondara.core.ui.Nav
@@ -27,10 +29,12 @@ data class SettingsUiState(
     /** Texto de progreso de una operación larga (importación, backup) o null. */
     val busy: String? = null,
     val audioEngineSummary: String = "Sin reproducción",
+    val downloads: DownloadUsage = DownloadUsage(),
 )
 
 sealed interface SettingsEvent {
     data class Update(val transform: (UserSettings) -> UserSettings) : SettingsEvent
+    data class SetOffline(val enabled: Boolean) : SettingsEvent
     data class ImportYouTube(val url: String) : SettingsEvent
     data class ImportCsv(val name: String, val csv: String) : SettingsEvent
     data class ExportBackup(val password: String) : SettingsEvent
@@ -51,6 +55,7 @@ class SettingsViewModel @Inject constructor(
     governor: PerformanceGovernor,
     private val accounts: AccountRepository,
     routes: AudioRouteMonitor,
+    private val downloads: DownloadRepository,
 ) : MviViewModel<SettingsUiState, SettingsEvent, SettingsEffect>(SettingsUiState()) {
     init {
         viewModelScope.launch {
@@ -63,11 +68,17 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { governor.status.collect { setState { copy(performance = it) } } }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(accounts = it) } } }
         viewModelScope.launch { repository.settings.collect { setState { copy(settings = it) } } }
+        viewModelScope.launch { downloads.usage().collect { setState { copy(downloads = it) } } }
     }
 
     override fun onEvent(event: SettingsEvent) {
         when (event) {
             is SettingsEvent.Update -> viewModelScope.launch { repository.update(event.transform) }
+            is SettingsEvent.SetOffline -> viewModelScope.launch {
+                repository.update { it.copy(offlineMode = event.enabled) }
+                // Al volver a tener red, reanuda lo que quedó en cola durante el modo sin conexión.
+                if (!event.enabled) downloads.restorePending()
+            }
             is SettingsEvent.ImportYouTube -> task("Importando playlist…") {
                 val result = imports.importYouTubePlaylist(event.url)
                 emit(SettingsEffect.Message("Importadas ${result.matched} canciones"))

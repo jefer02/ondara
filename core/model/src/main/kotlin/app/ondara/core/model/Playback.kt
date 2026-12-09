@@ -95,7 +95,7 @@ data class PlayerState(
     val hasNext: Boolean get() = currentIndex in 0 until queue.lastIndex
 }
 
-enum class DownloadStatus { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED, NO_SPACE }
+enum class DownloadStatus { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED, NO_SPACE, AT_LIMIT }
 
 data class DownloadInfo(val song: Song, val status: DownloadStatus, val progress: Float, val quality: AudioQuality, val bytes: Long)
 

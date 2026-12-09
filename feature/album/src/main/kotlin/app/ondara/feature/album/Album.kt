@@ -45,6 +45,7 @@ sealed interface AlbumEvent {
 
 sealed interface AlbumEffect {
     data class Share(val text: String) : AlbumEffect
+    data class Message(val text: String) : AlbumEffect
 }
 
 @HiltViewModel
@@ -71,7 +72,7 @@ class AlbumViewModel @Inject constructor(
                 }
             }
             AlbumEvent.Download -> viewModelScope.launch {
-                page?.let { downloads.enqueue(it.songs, settings.settings.first().downloadQuality) }
+                page?.let { downloads.enqueue(it.songs, settings.settings.first().downloadQuality).notice()?.let { text -> emit(AlbumEffect.Message(text)) } }
             }
             AlbumEvent.Save -> viewModelScope.launch { page?.let { library.toggleSaved(MusicItem.AlbumItem(it.album)) } }
             AlbumEvent.Pin -> viewModelScope.launch { page?.let { library.togglePin(MusicItem.AlbumItem(it.album)) } }
@@ -118,6 +119,7 @@ fun AlbumScreen(albumId: String, onNavigate: (Nav) -> Unit, modifier: Modifier =
             is AlbumEffect.Share -> context.startActivity(
                 Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it.text), "Compartir"),
             )
+            is AlbumEffect.Message -> android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     val page = state.page

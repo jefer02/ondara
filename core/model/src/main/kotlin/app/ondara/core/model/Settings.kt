@@ -93,6 +93,20 @@ data class UserSettings(
     val audioProviderOrder: List<String> = emptyList(),
     val transitionStyle: String = "manual",
     val audioLab: AudioLabSettings = AudioLabSettings(),
+    // --- v9 (descargas offline): al final por el número de campo posicional del protobuf. ---
+    /** Tope de canciones descargadas; 0 = sin límite. 10.000 imita el límite de Spotify. */
+    val downloadLimitSongs: Int = 10_000,
+    /** Tope de almacenamiento en GB; 0 = sin límite. */
+    val downloadLimitGb: Int = 0,
+    /** Reproducir y navegar solo lo descargado; no se toca la red. */
+    val offlineMode: Boolean = false,
+    /** Al marcar una canción como favorita se descarga sola (WorkManager respeta «solo Wi-Fi»). */
+    val autoDownloadFavorites: Boolean = false,
+    // --- v10 ("Tus me gusta") ---
+    /** «Tus me gusta» oculta de Fijados; al desfijarla no se borra ni desaparece del resto de la app. */
+    val likesPinHidden: Boolean = false,
+    /** Descarga automática al dar corazón; activa por defecto y con interruptor en la playlist. */
+    val autoDownloadLikes: Boolean = true,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

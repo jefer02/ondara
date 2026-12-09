@@ -42,9 +42,13 @@ class DownloadTransferTest {
 
     @After fun close() = cache.release()
 
-    private fun transfer(reply: (Request) -> Response): DownloadTransfer {
+    private fun transfer(
+        free: Long = Long.MAX_VALUE,
+        quota: Long = Long.MAX_VALUE,
+        reply: (Request) -> Response,
+    ): DownloadTransfer {
         val client = OkHttpClient.Builder().addInterceptor { chain -> reply(chain.request()) }.build()
-        return DownloadTransfer(cache, client) { Long.MAX_VALUE }
+        return DownloadTransfer(cache, client, { free }, { quota })
     }
 
     private fun Request.reply(code: Int, content: ByteArray, range: String? = null) =
@@ -94,6 +98,12 @@ class DownloadTransferTest {
         interruptTransfer()
         DownloadFiles(cache).remove("id") {}
         assertTrue(cache.getCachedSpans("id").isEmpty())
+    }
+
+    @Test fun elTopeDeAlmacenamientoDetieneLaDescarga() = runBlocking {
+        val worker = transfer(quota = 512 * 1024) { it.reply(200, bytes) }
+        assertTrue(runCatching { worker.download() }.exceptionOrNull() is StorageLimit)
+        assertEquals(0L, cache.getCachedBytes("id", 0, Long.MAX_VALUE))
     }
 
     @Test fun reproduceSinAbrirLaFuenteQueResuelveUrls() = runBlocking {

@@ -26,6 +26,7 @@ import app.ondara.core.database.DownloadWithSong
 import app.ondara.core.database.LibraryDao
 import app.ondara.core.database.toEntity
 import app.ondara.core.domain.CanvasController
+import app.ondara.core.domain.DownloadLimits
 import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.KeyedMutex
 import app.ondara.core.domain.LyricsRepository
@@ -35,8 +36,11 @@ import app.ondara.core.domain.provider.ServerRepository
 import app.ondara.core.domain.provider.pickCandidate
 import app.ondara.core.domain.provider.toStreamingTier
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.DownloadEnqueueResult
 import app.ondara.core.model.DownloadInfo
+import app.ondara.core.model.DownloadRejection
 import app.ondara.core.model.DownloadStatus
+import app.ondara.core.model.DownloadUsage
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.StreamResolver
 import dagger.Binds
@@ -54,6 +58,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -95,10 +100,42 @@ class DownloadRepositoryImpl @Inject constructor(
 
     override fun download(songId: String): Flow<DownloadInfo?> = dao.download(songId).map { row -> row?.takeUnless { it.status == REMOVING }?.toModel() }.flowOn(Dispatchers.IO)
 
-    override suspend fun enqueue(songs: List<Song>, quality: AudioQuality) = withContext(Dispatchers.IO) {
+    override fun usage(): Flow<DownloadUsage> = combine(downloads(), settings.settings) { list, prefs ->
+        DownloadUsage(
+            songs = list.size,
+            bytes = list.sumOf { it.bytes },
+            limitSongs = prefs.downloadLimitSongs,
+            limitBytes = DownloadLimits.byteLimit(prefs.downloadLimitGb),
+        )
+    }.flowOn(Dispatchers.IO)
+
+    override suspend fun enqueue(songs: List<Song>, quality: AudioQuality): DownloadEnqueueResult = withContext(Dispatchers.IO) {
         val remoteSongs = songs.filterNot(Song::isLocal).distinctBy { it.id }
-        if (remoteSongs.isEmpty()) return@withContext
-        libraryDao.upsertSongs(remoteSongs.map { song ->
+        if (remoteSongs.isEmpty()) return@withContext DownloadEnqueueResult()
+        val prefs = settings.settings.first()
+        if (prefs.offlineMode) {
+            return@withContext DownloadEnqueueResult(rejected = remoteSongs.size, reason = DownloadRejection.OFFLINE)
+        }
+        val known = dao.songIds().toHashSet()
+        val fresh = remoteSongs.filterNot { it.id in known }
+        val usage = DownloadUsage(
+            songs = dao.countActive(),
+            bytes = dao.sumBytes(),
+            limitSongs = prefs.downloadLimitSongs,
+            limitBytes = DownloadLimits.byteLimit(prefs.downloadLimitGb),
+        )
+        val freeSpace = context.filesDir.usableSpace
+        val acceptedFresh = DownloadLimits.acceptedNew(fresh.size, usage, freeSpace)
+        if (acceptedFresh == 0 && fresh.isNotEmpty()) {
+            return@withContext DownloadEnqueueResult(
+                rejected = fresh.size,
+                reason = DownloadLimits.rejectionOf(usage, freeSpace, fresh.size),
+            )
+        }
+        // Las que ya tienen fila se reanudan sin consumir cupo; de las nuevas entra lo que quepa.
+        val queue = remoteSongs.filter { it.id in known } + fresh.take(acceptedFresh)
+        if (queue.isEmpty()) return@withContext DownloadEnqueueResult()
+        libraryDao.upsertSongs(queue.map { song ->
             // La vista de Descargas expone la portada local; se conserva la URL original del catálogo.
             if (song.thumbnailUrl == android.net.Uri.fromFile(coverFile(context, song.id)).toString()) {
                 libraryDao.song(song.id) ?: song.toEntity()
@@ -106,8 +143,8 @@ class DownloadRepositoryImpl @Inject constructor(
         })
         // Persistir todo el lote antes de planificar la primera canción permite reconstruir la cola tras un cierre.
         val now = System.currentTimeMillis()
-        dao.insertMissing(remoteSongs.map { DownloadEntity(it.id, DownloadStatus.QUEUED.name, 0f, quality.name, 0, now) })
-        for (song in remoteSongs) commands.withKey(song.id) {
+        dao.insertMissing(queue.map { DownloadEntity(it.id, DownloadStatus.QUEUED.name, 0f, quality.name, 0, now) })
+        for (song in queue) commands.withKey(song.id) {
             val old = dao.get(song.id) ?: return@withKey
             if (old.status == REMOVING) return@withKey
             if (old.status == DownloadStatus.COMPLETED.name && caches.downloads.completeLength(song.id) > 0) return@withKey
@@ -117,6 +154,11 @@ class DownloadRepositoryImpl @Inject constructor(
             }
             schedule(song.id, selected, replace = old.status !in activeStates)
         }
+        DownloadEnqueueResult(
+            accepted = queue.size,
+            rejected = fresh.size - acceptedFresh,
+            reason = DownloadLimits.rejectionOf(usage, freeSpace, fresh.size - acceptedFresh),
+        )
     }
 
     private suspend fun schedule(id: String, quality: String, replace: Boolean = false) {
@@ -212,6 +254,7 @@ class DownloadWorker @AssistedInject constructor(
     private val servers: ServerRepository,
     private val library: LibraryDao,
     private val lyrics: LyricsRepository,
+    private val settings: SettingsRepository,
 ) : CoroutineWorker(context, params) {
     /**
      * URL a descargar: YouTube Music por el resolutor; servidores por su versión del nivel pedido. Las extensiones que
@@ -233,16 +276,25 @@ class DownloadWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
         val quality = runCatching { AudioQuality.valueOf(inputData.getString(KEY_QUALITY).orEmpty()) }.getOrDefault(AudioQuality.HIGH)
+        val prefs = settings.settings.first()
         return caches.files.edit(id) {
             val row = dao.get(id)
             if (row == null || row.status !in setOf(DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name)) {
+                return@edit Result.success()
+            }
+            if (prefs.offlineMode) {
+                // Sin red por decisión del usuario: la pista queda en cola para cuando se desactive.
+                dao.update(id, DownloadStatus.QUEUED.name, row.progress, row.bytes, System.currentTimeMillis())
                 return@edit Result.success()
             }
             var percent = (row.progress * 100).toInt()
             try {
                 setForeground(foregroundInfo(percent))
                 dao.update(id, DownloadStatus.DOWNLOADING.name, row.progress, row.bytes, System.currentTimeMillis())
-                val transfer = DownloadTransfer(caches.downloads, okHttp) { applicationContext.filesDir.usableSpace }
+                val limit = DownloadLimits.byteLimit(prefs.downloadLimitGb)
+                val others = (dao.sumBytes() - (dao.get(id)?.bytes ?: 0)).coerceAtLeast(0)
+                val quota = if (limit > 0) (limit - others).coerceAtLeast(0) else Long.MAX_VALUE
+                val transfer = DownloadTransfer(caches.downloads, okHttp, { applicationContext.filesDir.usableSpace }, { quota })
                 val total = transfer.fetch(id, { downloadUrl(id, quality) }) { bytes, length ->
                     val next = (100.0 * bytes / length).toInt()
                     if (next != percent) {
@@ -265,6 +317,7 @@ class DownloadWorker @AssistedInject constructor(
                 throw e
             } catch (e: Exception) {
                 val status = when {
+                    e is StorageLimit -> DownloadStatus.AT_LIMIT
                     e is StorageFull -> DownloadStatus.NO_SPACE
                     runAttemptCount < 4 -> DownloadStatus.QUEUED
                     else -> DownloadStatus.FAILED
