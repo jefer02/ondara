@@ -65,6 +65,7 @@ object OndaraTheme {
 
     val cupertinoChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesCupertinoChrome
     val mochyChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesMochyChrome
+    val spotifyChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesSpotifyChrome
 
     /** Colores finales para recursos rasterizados que se generan fuera del hilo principal. */
     val targetColors: OndaraColors @Composable @ReadOnlyComposable get() = LocalTargetColors.current ?: colors
