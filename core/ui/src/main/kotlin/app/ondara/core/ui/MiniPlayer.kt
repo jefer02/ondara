@@ -1,5 +1,6 @@
 package app.ondara.core.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,9 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -33,6 +36,9 @@ import app.ondara.core.model.PlayerState
 
 /** Alto del mini-reproductor, usado para reservar espacio debajo de las listas. */
 val MiniPlayerHeight = 56.dp
+
+/** Alto del mini-reproductor en tarjeta del tema Spotify. */
+val SpotifyMiniHeight = 62.dp
 
 private val MiniPlayerNextMinWidth = 220.dp
 private val MiniPlayerProgressHeight = 2.dp
@@ -54,6 +60,10 @@ fun MiniPlayer(
 ) {
     if (OndaraTheme.mochyChrome) {
         OndaraMiniPlayer(player, onToggle, onNext, onExpand, modifier, artworkModifier, titleModifier, playModifier)
+        return
+    }
+    if (OndaraTheme.spotifyChrome) {
+        SpotifyMiniPlayer(player, progress, onToggle, onNext, onExpand, modifier, artworkModifier, titleModifier, playModifier)
         return
     }
     val song = player.current ?: return
@@ -94,6 +104,56 @@ fun MiniPlayer(
                     drawRect(colors.accent, Offset(0f, size.height - height), Size(size.width * progress().coerceIn(0f, 1f), height))
                 })
             }
+        }
+    }
+}
+
+/** Tarjeta del mini-reproductor de Spotify: degradado, portada, título y play. */
+@Composable
+private fun SpotifyMiniPlayer(
+    player: PlayerState,
+    progress: () -> Float,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+    artworkModifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
+    playModifier: Modifier = Modifier,
+) {
+    val song = player.current ?: return
+    val colors = OndaraTheme.colors
+    val spacing = OndaraTheme.spacing
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val showNext = maxWidth >= MiniPlayerNextMinWidth
+        Row(
+            Modifier.fillMaxWidth().height(SpotifyMiniHeight)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.verticalGradient(listOf(colors.surfaceHigh, colors.background)))
+                .drawBehind {
+                    val height = MiniPlayerProgressHeight.toPx()
+                    drawRect(colors.accent, Offset(0f, size.height - height), Size(size.width * progress().coerceIn(0f, 1f), height))
+                }
+                .pressable(onClickLabel = "Abrir reproductor", onClick = onExpand)
+                .semantics { contentDescription = "Reproduciendo ${song.title} de ${song.artistLine}" }
+                .padding(horizontal = spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Artwork(
+                song.thumbnailUrl, Modifier.size(46.dp).then(artworkModifier),
+                shape = RoundedCornerShape(6.dp), playing = true, sizePx = 544,
+            )
+            Spacer(Modifier.width(spacing.md))
+            Column(Modifier.weight(1f).then(titleModifier)) {
+                Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
+                Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+            }
+            OndaraIconButton(
+                if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play,
+                if (player.isPlaying) "Pausar" else "Reproducir",
+                onToggle, playModifier, tint = colors.onBackground, haptic = true,
+            )
+            if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
         }
     }
 }
