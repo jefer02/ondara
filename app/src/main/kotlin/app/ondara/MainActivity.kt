@@ -190,6 +190,16 @@ class AppViewModel @Inject constructor(
         }
         // La re-sincronización periódica (12 h) existe solo mientras haya cuentas conectadas.
         viewModelScope.launch { accounts.accounts.map { it.anyConnected }.distinctUntilChanged().collect { sync.schedulePeriodic() } }
+        // Aviso global al terminar una importación de Spotify, aunque el usuario ya no esté en esa pantalla.
+        viewModelScope.launch {
+            var wasRunning = false
+            sync.progress.collect { progress ->
+                if (wasRunning && !progress.running && progress.error == null) {
+                    progress.summary?.let { _notices.send(it) }
+                }
+                wasRunning = progress.running
+            }
+        }
     }
 
     /** Se lee en la fase de dibujo (tema Neón); no provoca recomposiciones. */

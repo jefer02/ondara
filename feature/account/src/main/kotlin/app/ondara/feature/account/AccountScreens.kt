@@ -1,6 +1,7 @@
 package app.ondara.feature.account
 
 import android.net.Uri
+import android.text.format.DateUtils
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -9,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
@@ -73,7 +75,13 @@ fun AccountSheetContent(
             { event(AccountEvent.Navigate(Nav.SpotifyConnect)) },
             style = ButtonStyle.TONAL, enabled = !state.busy,
         )
-        ImportProgress(state.progress)
+        ImportProgress(
+            state.progress,
+            state.settings.lastSpotifySyncMs,
+            state.unmatched,
+            onLibrary = { event(AccountEvent.Navigate(Nav.LibraryCategory("playlists"))) },
+            onUnmatched = { event(AccountEvent.Navigate(Nav.Unmatched)) },
+        )
         if (state.accounts.anyConnected) OndaraButton("Sincronizar ahora", { event(AccountEvent.Sync) }, enabled = !state.progress.running)
         if (state.accounts.youtube.isNotEmpty()) {
             Text("Sincronizar Me gusta con YouTube Music")
@@ -102,7 +110,13 @@ internal fun ErrorMessage(message: String?) {
 }
 
 @Composable
-internal fun ImportProgress(progress: SyncProgress) {
+internal fun ImportProgress(
+    progress: SyncProgress,
+    lastSyncMs: Long = 0L,
+    unmatched: Int = 0,
+    onLibrary: (() -> Unit)? = null,
+    onUnmatched: (() -> Unit)? = null,
+) {
     val motion = OndaraTheme.motion
     val fraction = animateFloatAsState(progress.fraction.coerceIn(0f, 1f), motion.spring(), label = "Importación")
     val colors = OndaraTheme.colors
@@ -116,8 +130,51 @@ internal fun ImportProgress(progress: SyncProgress) {
             drawRoundRect(colors.surfaceHigh, cornerRadius = CornerRadius(size.height))
             drawRoundRect(colors.accent, size = Size(size.width * fraction.value, size.height), cornerRadius = CornerRadius(size.height))
         }
+    } else {
+        val summary = progress.summary
+        if (progress.error == null && summary != null) {
+            ImportSuccess(summary, lastSyncMs, unmatched, onLibrary, onUnmatched)
+        }
     }
     ErrorMessage(progress.error)
+}
+
+/** Tarjeta de éxito tras una importación sin errores, con el resumen y la fecha de la última. */
+@Composable
+private fun ImportSuccess(
+    summary: String,
+    lastSyncMs: Long,
+    unmatched: Int,
+    onLibrary: (() -> Unit)?,
+    onUnmatched: (() -> Unit)?,
+) {
+    val colors = OndaraTheme.colors
+    GlassCard {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(OndaraIcons.Check, null, tint = colors.accent, size = 22.dp)
+            Column(Modifier.weight(1f).padding(horizontal = OndaraTheme.spacing.sm)) {
+                Text("Importación completada", style = OndaraTheme.type.bodyStrong)
+                Text(summary, style = OndaraTheme.type.caption, color = colors.onMuted)
+                if (lastSyncMs > 0) {
+                    Text(
+                        "Última importación: ${DateUtils.getRelativeTimeSpanString(lastSyncMs)}",
+                        style = OndaraTheme.type.caption,
+                        color = colors.onMuted,
+                    )
+                }
+            }
+        }
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+        ) {
+            if (onLibrary != null) OndaraButton("Ver biblioteca", onLibrary, style = ButtonStyle.TONAL)
+            if (unmatched > 0 && onUnmatched != null) OndaraButton("Revisar sin coincidencia", onUnmatched, style = ButtonStyle.GHOST)
+        }
+    }
 }
 
 @Composable
@@ -153,7 +210,13 @@ fun SpotifyConnectScreen(
                 val spotify = state.accounts.spotify
                 if (spotify != null) {
                     Text("Conectado como ${spotify.name}", style = OndaraTheme.type.title)
-                    ImportProgress(state.progress)
+                    ImportProgress(
+                        state.progress,
+                        state.settings.lastSpotifySyncMs,
+                        state.unmatched,
+                        onLibrary = { event(AccountEvent.Navigate(Nav.LibraryCategory("playlists"))) },
+                        onUnmatched = { event(AccountEvent.Navigate(Nav.Unmatched)) },
+                    )
                     OndaraButton("Importar biblioteca", { event(AccountEvent.Sync) }, enabled = !state.progress.running && !state.busy)
                     OndaraButton("Sin coincidencia (${state.unmatched})", { event(AccountEvent.Navigate(Nav.Unmatched)) })
                     OndaraButton("Desconectar", { event(AccountEvent.Disconnect) }, enabled = !state.busy)
