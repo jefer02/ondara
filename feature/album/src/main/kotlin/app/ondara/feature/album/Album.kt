@@ -3,6 +3,7 @@ package app.ondara.feature.album
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,8 @@ data class AlbumUiState(
     val error: String? = null,
     val saved: Boolean = false,
     val pinned: Boolean = false,
+    /** Estado de descarga por canción, para el check de las filas de Spotify. */
+    val downloadInfo: Map<String, DownloadInfo> = emptyMap(),
 )
 
 sealed interface AlbumEvent {
@@ -88,6 +91,7 @@ class AlbumViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             launch { library.isSaved("a:$id").collect { setState { copy(saved = it) } } }
             launch { library.isPinned("a:$id").collect { setState { copy(pinned = it) } } }
+            launch { downloads.downloads().collect { list -> setState { copy(downloadInfo = list.associateBy { it.song.id }) } } }
             var recorded = false
             catalog.album(id).catch { setState { copy(loading = false, error = it.message) } }.collect { res ->
                 when (res) {
@@ -128,38 +132,28 @@ fun AlbumScreen(albumId: String, onNavigate: (Nav) -> Unit, modifier: Modifier =
         album?.artists?.joinToString { it.name }?.takeIf { it.isNotEmpty() }, album?.year?.toString(),
         page?.let { "${it.songs.size} canciones" }, page?.let { formatDuration(it.songs.sumOf { song -> song.durationSec }) }?.ifEmpty { null },
     ).joinToString(" · ")
-    ImmersiveDetail(
-        imageUrl = album?.thumbnailUrl,
-        title = album?.title.orEmpty(), meta = meta,
-        eyebrow = if (album?.year == Year.now().value) "Nuevo lanzamiento" else null,
-        onBack = { onNavigate(Nav.Back) }, modifier = modifier,
-        topActions = {
-            if (album != null) {
-                GlassIconButton(OndaraIcons.Share, "Compartir álbum",
-                    { viewModel.onEvent(AlbumEvent.Share) }, size = OndaraTheme.spacing.touch)
-                GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
-            }
-        },
-        centerActions = {
-            if (page != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm), itemVerticalAlignment = Alignment.CenterVertically) {
-                    GlassIconButton(OndaraIcons.Info, "Información del álbum", { info = true }, size = OndaraTheme.spacing.touch)
-                    GlassPillButton("Reproducir", { viewModel.onEvent(AlbumEvent.Play(0)) },
-                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true)
-                    GlassPillButton("Aleatorio", { viewModel.onEvent(AlbumEvent.Play(0, true)) },
-                        modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch))
-                    GlassIconButton(if (state.saved) OndaraIcons.StarFilled else OndaraIcons.Star,
-                        if (state.saved) "Quitar de guardados" else "Guardar álbum", { viewModel.onEvent(AlbumEvent.Save) }, size = OndaraTheme.spacing.touch)
-                }
-            }
-        },
-    ) {
+    val spotify = OndaraTheme.spotifyChrome
+    val infos = state.downloadInfo
+    val songs = page?.songs.orEmpty()
+    val allDownloaded = songs.isNotEmpty() && songs.all { infos[it.id]?.status == DownloadStatus.COMPLETED }
+    val active = songs.mapNotNull { infos[it.id] }
+        .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+    val progress = if (active.isEmpty()) null else active.sumOf { it.progress.toDouble() }.toFloat() / songs.size.coerceAtLeast(1)
+    val detailBody: LazyListScope.() -> Unit = {
         if (state.loading && page == null) items(8, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
         if (page != null) {
             items(page.songs.size, key = { "song-$it-${page.songs[it].id}" }, contentType = { "song" }) { i ->
-                GlassCard(contentPadding = PaddingValues(0.dp)) {
-                    ImmersiveSongRow(page.songs[i], i + 1, { viewModel.onEvent(AlbumEvent.Play(i)) }, { menu = page.songs[i] })
+                if (spotify) {
+                    SpotifySongRow(
+                        page.songs[i],
+                        onClick = { viewModel.onEvent(AlbumEvent.Play(i)) },
+                        onMore = { menu = page.songs[i] },
+                        downloaded = infos[page.songs[i].id]?.status == DownloadStatus.COMPLETED,
+                    )
+                } else {
+                    GlassCard(contentPadding = PaddingValues(0.dp)) {
+                        ImmersiveSongRow(page.songs[i], i + 1, { viewModel.onEvent(AlbumEvent.Play(i)) }, { menu = page.songs[i] })
+                    }
                 }
             }
             if (page.otherVersions.isNotEmpty()) item(key = "others", contentType = "shelf") {
@@ -170,6 +164,62 @@ fun AlbumScreen(albumId: String, onNavigate: (Nav) -> Unit, modifier: Modifier =
             EmptyState(OndaraIcons.Album, "No se pudo abrir el álbum", message = state.error)
             OndaraButton("Reintentar", { viewModel.onEvent(AlbumEvent.Load(albumId, true)) })
         }
+    }
+    if (spotify) {
+        SpotifyDetail(
+            imageUrl = album?.thumbnailUrl,
+            title = album?.title.orEmpty(), meta = meta,
+            kind = if (album?.year == Year.now().value) "Nuevo lanzamiento" else "Álbum",
+            onBack = { onNavigate(Nav.Back) }, modifier = modifier,
+            topActions = {
+                if (album != null) {
+                    SpotifyIconButton(OndaraIcons.Share, "Compartir álbum", { viewModel.onEvent(AlbumEvent.Share) })
+                    SpotifyIconButton(OndaraIcons.More, "Más opciones", { more = true })
+                }
+            },
+            centerActions = {
+                if (page != null) {
+                    SpotifyDownloadBubble(
+                        onClick = { viewModel.onEvent(AlbumEvent.Download) },
+                        downloaded = allDownloaded,
+                        progress = progress,
+                        contentDescription = if (allDownloaded) "Álbum descargado" else "Descargar álbum",
+                    )
+                    Spacer(Modifier.weight(1f))
+                    SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { viewModel.onEvent(AlbumEvent.Play(0, true)) }, size = 24.dp)
+                    Spacer(Modifier.width(OndaraTheme.spacing.lg))
+                    SpotifyPlayButton({ viewModel.onEvent(AlbumEvent.Play(0)) })
+                }
+            },
+        ) { detailBody() }
+    } else {
+        ImmersiveDetail(
+            imageUrl = album?.thumbnailUrl,
+            title = album?.title.orEmpty(), meta = meta,
+            eyebrow = if (album?.year == Year.now().value) "Nuevo lanzamiento" else null,
+            onBack = { onNavigate(Nav.Back) }, modifier = modifier,
+            topActions = {
+                if (album != null) {
+                    GlassIconButton(OndaraIcons.Share, "Compartir álbum",
+                        { viewModel.onEvent(AlbumEvent.Share) }, size = OndaraTheme.spacing.touch)
+                    GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
+                }
+            },
+            centerActions = {
+                if (page != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm), itemVerticalAlignment = Alignment.CenterVertically) {
+                        GlassIconButton(OndaraIcons.Info, "Información del álbum", { info = true }, size = OndaraTheme.spacing.touch)
+                        GlassPillButton("Reproducir", { viewModel.onEvent(AlbumEvent.Play(0)) },
+                            modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true)
+                        GlassPillButton("Aleatorio", { viewModel.onEvent(AlbumEvent.Play(0, true)) },
+                            modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch))
+                        GlassIconButton(if (state.saved) OndaraIcons.StarFilled else OndaraIcons.Star,
+                            if (state.saved) "Quitar de guardados" else "Guardar álbum", { viewModel.onEvent(AlbumEvent.Save) }, size = OndaraTheme.spacing.touch)
+                    }
+                }
+            },
+        ) { detailBody() }
     }
     if (info) AboutSheet("Acerca del álbum", listOfNotNull(meta, page?.description).joinToString("\n\n")) { info = false }
     if (more) OndaraSheet({ more = false }, title = album?.title) {
