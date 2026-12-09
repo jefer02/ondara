@@ -234,6 +234,10 @@ fun LibraryScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, view
 
 @Composable
 internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit, onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
+    if (OndaraTheme.spotifyChrome) {
+        SpotifyLibraryContent(state, onEvent, onNavigate, modifier)
+        return
+    }
     val recent = remember(state.playlists, state.saved, state.source) { recentLibraryItems(state) }
     var creating by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -395,7 +399,7 @@ private fun MusicItem.matches(source: PlaylistSource?): Boolean =
     source == null || ((this as? MusicItem.PlaylistItem)?.playlist?.source ?: PlaylistSource.ONDARA) == source
 
 /** O(n + m log m) tiempo y O(n + m) espacio (n playlists, m guardados); sin fecha, las playlists conservan el orden del repositorio. */
-private fun recentLibraryItems(state: LibraryUiState): List<MusicItem> =
+internal fun recentLibraryItems(state: LibraryUiState): List<MusicItem> =
     (state.saved.sortedByDescending { it.addedAtMs }.map { it.item } + state.playlists.map { MusicItem.PlaylistItem(it) })
         .distinctBy { it.key }.filter { it.matches(state.source) }
 
