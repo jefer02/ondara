@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.component.SpotifyDownloadBubble
+import app.ondara.core.designsystem.component.SpotifyDownloadedBadge
 import app.ondara.core.designsystem.component.SpotifyIconButton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
@@ -50,16 +51,18 @@ fun SpotifySongRow(
                 style = OndaraTheme.type.bodyStrong.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
             )
-            Text(
-                song.artistLine,
-                style = OndaraTheme.type.body.copy(fontSize = 13.sp),
-                color = colors.onMuted,
-                maxLines = 1,
-            )
-        }
-        if (downloaded) {
-            androidx.compose.foundation.layout.Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                app.ondara.core.designsystem.icon.Icon(OndaraIcons.Downloaded, null, tint = colors.accent, size = 17.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (downloaded) {
+                    SpotifyDownloadedBadge(size = 16.dp)
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    song.artistLine,
+                    Modifier.weight(1f, fill = false),
+                    style = OndaraTheme.type.body.copy(fontSize = 13.sp),
+                    color = colors.onMuted,
+                    maxLines = 1,
+                )
             }
         }
         if (onMore != null) {
@@ -82,7 +85,7 @@ fun SpotifyMediaRow(
 ) {
     Row(
         modifier.fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClickLabel = "Fijar o desfijar", onLongClick = onLongClick)
+            .combinedClickable(onClick = onClick, onLongClickLabel = "Más opciones", onLongClick = onLongClick)
             .padding(horizontal = OndaraTheme.spacing.screen, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,

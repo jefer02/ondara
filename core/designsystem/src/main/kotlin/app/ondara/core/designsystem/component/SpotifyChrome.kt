@@ -1,5 +1,11 @@
 package app.ondara.core.designsystem.component
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
+import kotlin.math.roundToInt
 
 /** Píldora de filtro de Spotify: verde cuando está activa, gris oscuro cuando no. */
 @Composable
@@ -100,7 +108,7 @@ fun SpotifyIconButton(
  * Bolita de descarga de Spotify.
  *
  * @param progress 0..1 mientras descarga; `null` si no hay descarga en curso.
- * @param downloaded muestra el check verde.
+ * @param downloaded círculo verde relleno con la flecha, como Spotify.
  */
 @Composable
 fun SpotifyDownloadBubble(
@@ -109,33 +117,77 @@ fun SpotifyDownloadBubble(
     downloaded: Boolean = false,
     progress: Float? = null,
     size: Dp = 32.dp,
-    contentDescription: String = if (downloaded) "Descargada" else "Descargar",
+    contentDescription: String? = null,
 ) {
     val colors = OndaraTheme.colors
+    val percent = progress?.let { (it.coerceIn(0f, 1f) * 100).roundToInt() }
+    val description = when {
+        downloaded -> contentDescription ?: "Descargada"
+        percent != null -> "Descargando $percent %"
+        else -> contentDescription ?: "Descargar"
+    }
     Box(
         modifier.size(size).clip(CircleShape)
-            .border(1.dp, if (downloaded) colors.accent else colors.onMuted, CircleShape)
-            .background(if (downloaded) colors.accent.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (downloaded) colors.accent else Color.Transparent)
+            .border(1.dp, if (downloaded) Color.Transparent else colors.onMuted, CircleShape)
             .pressable(haptic = true, onClick = onClick)
-            .semantics { this.contentDescription = contentDescription },
+            .semantics { this.contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
         when {
-            progress != null -> Canvas(Modifier.fillMaxSize().padding(3.dp)) {
-                drawArc(
-                    color = colors.accent,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress.coerceIn(0f, 1f),
-                    useCenter = false,
-                    topLeft = Offset.Zero,
-                    size = Size(this.size.width, this.size.height),
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                )
-                drawCircle(colors.accent, radius = 2.dp.toPx(), center = center)
-            }
-            downloaded -> Icon(OndaraIcons.Check, null, tint = colors.accent, size = size * 0.48f)
+            downloaded -> Icon(OndaraIcons.Download, null, tint = colors.onAccent, size = size * 0.52f)
+            progress != null -> DownloadRing(progress, size)
             else -> Icon(OndaraIcons.Download, null, tint = colors.onBackground, size = size * 0.48f)
         }
+    }
+}
+
+/**
+ * Anillo de progreso con la flecha dentro. A 0 % gira un arco corto para que se vea que la cola
+ * está viva; en ningún estado queda solo un punto verde.
+ */
+@Composable
+private fun DownloadRing(progress: Float, size: Dp) {
+    val colors = OndaraTheme.colors
+    val idle = progress < 0.005f
+    val spin = rememberInfiniteTransition(label = "downloadRing")
+    val angle by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "downloadRingAngle",
+    )
+    Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+        val stroke = 2.dp.toPx()
+        val inset = stroke / 2
+        val arc = Size(this.size.width - stroke, this.size.height - stroke)
+        drawArc(
+            color = colors.onMuted.copy(alpha = 0.35f),
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arc,
+            style = Stroke(width = stroke),
+        )
+        drawArc(
+            color = colors.accent,
+            startAngle = if (idle) angle - 90f else -90f,
+            sweepAngle = if (idle) 60f else maxOf(360f * progress.coerceIn(0f, 1f), 18f),
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arc,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+    }
+    Icon(OndaraIcons.Download, null, tint = colors.onBackground, size = size * 0.4f)
+}
+
+/** Flecha de descarga completada: círculo verde con la flecha del tema, como en las filas de Spotify. */
+@Composable
+fun SpotifyDownloadedBadge(modifier: Modifier = Modifier, size: Dp = 17.dp) {
+    Box(modifier.size(size).clip(CircleShape).background(OndaraTheme.colors.accent), contentAlignment = Alignment.Center) {
+        Icon(OndaraIcons.Download, "Descargada", tint = OndaraTheme.colors.onAccent, size = size * 0.62f)
     }
 }
 
