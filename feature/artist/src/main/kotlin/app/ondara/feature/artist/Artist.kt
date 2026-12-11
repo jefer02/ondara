@@ -139,9 +139,7 @@ internal fun ArtistContent(
     val infos = state.downloadInfo
     val topSongs = page?.topSongs.orEmpty()
     val allDownloaded = topSongs.isNotEmpty() && topSongs.all { infos[it.id]?.status == DownloadStatus.COMPLETED }
-    val active = topSongs.mapNotNull { infos[it.id] }
-        .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-    val progress = if (active.isEmpty()) null else active.sumOf { it.progress.toDouble() }.toFloat() / topSongs.size.coerceAtLeast(1)
+    val progress = spotifyDownloadProgress(topSongs, infos)
     val detailBody: LazyListScope.() -> Unit = {
         if (state.loading && page == null) items(6, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
         if (page != null) {

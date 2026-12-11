@@ -306,9 +306,7 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     val infos = state.downloadInfo
     val downloadedCount = state.songs.count { infos[it.id]?.status == DownloadStatus.COMPLETED }
     val allDownloaded = state.songs.isNotEmpty() && downloadedCount == state.songs.size
-    val active = state.songs.mapNotNull { infos[it.id] }
-        .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-    val playlistProgress = if (active.isEmpty()) null else active.sumOf { it.progress.toDouble() }.toFloat() / state.songs.size.coerceAtLeast(1)
+    val playlistProgress = spotifyDownloadProgress(state.songs, infos)
     val sourceLabel = when (playlist?.source) {
         PlaylistSource.SPOTIFY -> "De Spotify"
         PlaylistSource.YOUTUBE -> "De YouTube Music"
