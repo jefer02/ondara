@@ -14,11 +14,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -49,35 +46,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -119,9 +110,8 @@ private const val HeroHeightFraction = 0.6f
 private const val HeroDim = 0.36f
 private val Tracking = (-0.06).em
 
-// ScrollAwayCover: al irse sube un 20 % extra, crece un 22 %, se oscurece y se funde.
+// ScrollAwayCover: al irse sube un 20 % extra, se oscurece y se funde.
 private const val CoverFollow = 0.2f
-private const val CoverZoom = 0.22f
 private const val CoverFadeFrom = 0.2f
 private const val CoverFadeTo = 0.85f
 private const val CoverDim = 0.22f
@@ -150,54 +140,14 @@ private fun smoothstep(from: Float, to: Float, x: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-private data class HomeFeature(val item: MusicItem, val shelf: HomeShelf, val resume: Boolean = false) {
-    val cover: String? get() = item.display().third?.takeIf(String::isNotBlank)
-        ?: (item as? MusicItem.PlaylistItem)?.playlist?.artworkUrls?.firstOrNull()
-}
-
-private fun featuredSelections(state: HomeUiState): List<HomeFeature> {
-    val shelves = state.shelves + listOf(
-        HomeShelf("Novedades", items = state.catalogReleases),
-        HomeShelf("Escuchado recientemente", items = state.recent),
-        HomeShelf("Hecho para ti", items = state.personal.mixes.map(MusicItem::PlaylistItem)),
-    )
-    val candidates = shelves.flatMap { shelf -> shelf.items.map { HomeFeature(it, shelf) } }
-        .filter { it.item !is MusicItem.ArtistItem && !it.cover.isNullOrBlank() }
-        .distinctBy { it.item.key }
-    val current = state.heroSong?.takeIf { !it.thumbnailUrl.isNullOrBlank() }?.let { song ->
-        val item = MusicItem.SongItem(song)
-        HomeFeature(item, HomeShelf("Escuchado recientemente", items = listOf(item)), resume = true)
-    }
-    val varied = candidates.distinctBy { it.item::class }
-    return (listOfNotNull(current) + varied + candidates).distinctBy { it.item.key }.take(12)
-}
-
-/**
- * Inicio del tema Ondara (v8): héroe a pantalla completa con la canción que suena (o «Continuar»), logo y avatar
- * arriba, y secciones con carátulas de 137 dp. Novedades y Radio viven aquí como secciones con acceso a su pantalla.
- */
 @Composable
 internal fun MochyHomeContent(
     state: HomeUiState, send: (HomeEvent) -> Unit, modifier: Modifier, listState: LazyListState,
     onIntroFinished: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
-    val features = remember(state.shelves, state.catalogReleases, state.recent, state.personal.mixes, state.heroSong) {
-        featuredSelections(state)
-    }
-    var featuredKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var featureDirection by remember { mutableIntStateOf(1) }
-    val index = features.indexOfFirst { it.item.key == featuredKey }.coerceAtLeast(0)
-    val featured = features.getOrNull(index)
-    val stepFeature: ((Int) -> Unit)? = if (features.size > 1) {
-        { step ->
-            featureDirection = step
-            featuredKey = features[(index + step + features.size) % features.size].item.key
-        }
-    } else {
-        null
-    }
-    val immersive = featured != null
+    val sections = remember(state) { state.featuredSections() }
+    val immersive = sections.isNotEmpty()
     val heroHeight = (LocalConfiguration.current.screenHeightDp * HeroHeightFraction).dp.coerceIn(320.dp, 490.dp)
     val heroPx = with(density) { heroHeight.toPx() }
     val progress by remember(listState, heroPx, immersive) {
@@ -212,12 +162,9 @@ internal fun MochyHomeContent(
             Modifier.fillMaxSize(), state = listState,
             contentPadding = PaddingValues(top = if (immersive) 0.dp else headerHeight, bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
         ) {
-            item(key = "hero", contentType = "hero") {
-                if (featured != null) Hero(state, send, featured, stepFeature, featureDirection, heroHeight) { progress }
+            item(key = FeaturedSectionsKey, contentType = "hero") {
+                if (immersive) FeaturedSections(state, sections, send, listState, Modifier.height(heroHeight).heroScroll { progress })
                 else Welcome(state, send)
-            }
-            item(key = FeaturedSectionsKey, contentType = FeaturedSectionsKey) {
-                FeaturedSections(state, send, listState, heroHeight)
             }
             mochySections(state, send, onSongMenu = { menu = it }, onExpand = { expandedShelf = it })
             if (state.catalogLoading && state.shelves.isEmpty() && state.catalogReleases.isEmpty()) {
@@ -305,90 +252,25 @@ private fun BoxScope.TopBar(send: (HomeEvent) -> Unit, showLogo: Boolean, compac
     }
 }
 
-@Composable
-private fun Hero(
-    state: HomeUiState, send: (HomeEvent) -> Unit, featured: HomeFeature, onStep: ((Int) -> Unit)?,
-    direction: Int, height: Dp, progress: () -> Float,
-) {
-    val reduced = OndaraTheme.motion.reduced
-    val background = OndaraTheme.colors.background
-    val (title, description) = featured.item.display()
-    val latestStep by rememberUpdatedState(onStep)
-    val onNext = onStep?.let { step -> { step(1) } }
-    val swipe = if (onStep == null) Modifier else Modifier.pointerInput(Unit) {
-        var distance = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { distance = 0f },
-            onDragEnd = {
-                if (distance <= -40.dp.toPx()) latestStep?.invoke(1)
-                if (distance >= 40.dp.toPx()) latestStep?.invoke(-1)
-            },
-        ) { change, delta ->
-            change.consume()
-            distance += delta
+internal fun Modifier.heroScroll(progress: () -> Float): Modifier =
+    graphicsLayer {
+        val p = progress()
+        translationY = p * size.height * CoverFollow
+        alpha = 1f - smoothstep(CoverFadeFrom, CoverFadeTo, p)
+        compositingStrategy = if (p > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }.drawWithContent {
+        drawContent()
+        val p = progress()
+        if (p > 0f) {
+            drawRect(Color.Black.copy(alpha = CoverDim * p))
+            val clear = 0.1f + 0.45f * smoothstep(0f, 0.8f, p)
+            val top = size.height * (1f - clear)
+            drawRect(
+                Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = top, endY = size.height),
+                topLeft = Offset(0f, top), size = Size(size.width, size.height - top), blendMode = BlendMode.DstIn,
+            )
         }
     }
-    Box(
-        Modifier.fillMaxWidth().height(height).then(swipe)
-            .graphicsLayer {
-                val p = progress()
-                translationY = p * size.height * CoverFollow
-                alpha = 1f - smoothstep(CoverFadeFrom, CoverFadeTo, p)
-                compositingStrategy = if (p > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-            }
-            .drawWithContent {
-                drawContent()
-                val p = progress()
-                if (p > 0f) {
-                    drawRect(Color.Black.copy(alpha = CoverDim * p))
-                    val clear = 0.1f + 0.45f * smoothstep(0f, 0.8f, p)
-                    val top = size.height * (1f - clear)
-                    drawRect(
-                        Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = top, endY = size.height),
-                        topLeft = Offset(0f, top), size = Size(size.width, size.height - top), blendMode = BlendMode.DstIn,
-                    )
-                }
-            },
-    ) {
-        AnimatedContent(featured.cover, Modifier.fillMaxSize().clipToBounds().graphicsLayer {
-            val zoom = if (reduced) 1f else 1f + progress() * CoverZoom
-            scaleX = zoom
-            scaleY = zoom
-            transformOrigin = TransformOrigin(0.5f, 0.35f)
-        }, transitionSpec = {
-            // Los desplazamientos trabajan con píxeles de la portada, sin superponer imágenes.
-            slideInHorizontally(if (reduced) snap() else tween(230)) { it * direction } togetherWith
-                slideOutHorizontally(if (reduced) snap() else tween(230)) { -it * direction }
-        }, label = "heroCover") { url ->
-            Artwork(url, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), sizePx = 1080)
-        }
-        HeroScrims(background)
-        if (onNext != null) Box(
-            Modifier.matchParentSize().pressable(onClickLabel = "Cambiar destacado", onClick = onNext)
-                .semantics { contentDescription = "Cambiar destacado" },
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(start = HomeInset, end = HomeInset, bottom = 64.dp)) {
-            val ink = heroInk()
-            val label = if (featured.resume) heroLabel(state) else description.ifBlank { featured.shelf.title }
-            label?.let { Text(it, style = LabelStyle, color = ink.copy(alpha = 0.8f), maxLines = 1) }
-            val resumeTitle = if (featured.resume) (featured.item as MusicItem.SongItem).song.let(::heroTitle) else title
-            Text(resumeTitle, style = TitleStyle, color = ink, maxLines = 2)
-            Spacer(Modifier.height(11.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (featured.resume) {
-                    HeroPill(state.nowPlaying != null && state.isPlaying, reduced) { send(HomeEvent.HeroPlay) }
-                } else {
-                    OndaraButton("Abrir", { send(HomeEvent.Open(featured.item, featured.shelf)) },
-                        style = ButtonStyle.TONAL, icon = OndaraIcons.ChevronRight)
-                }
-                if (onNext != null) {
-                    OndaraIconButton(OndaraIcons.Next, "Siguiente destacado", onNext, tint = ink,
-                        container = OndaraTheme.colors.surface.copy(alpha = 0.85f), containerSize = 38.dp, size = 18.dp)
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun Welcome(state: HomeUiState, send: (HomeEvent) -> Unit) {
@@ -448,7 +330,7 @@ internal fun BoxScope.HeroScrims(base: Color) {
 }
 
 @Composable
-private fun HeroPill(playing: Boolean, reduced: Boolean, onClick: () -> Unit) {
+internal fun HeroPill(playing: Boolean, reduced: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.height(OndaraTheme.spacing.touch).clip(RoundedCornerShape(50))
             .pressable(haptic = true, onClickLabel = if (playing) "Pausar" else "Reproducir", onClick = onClick),
@@ -482,7 +364,6 @@ private fun <S> AnimatedContentTransitionScope<S>.glyphSwap(reduced: Boolean): C
     else (scaleIn(spring(0.55f, 650f), initialScale = 0.6f) + fadeIn(tween(130)))
         .togetherWith(scaleOut(tween(110), targetScale = 0.6f) + fadeOut(tween(90)))
         .using(SizeTransform(clip = false) { _, _ -> spring(0.75f, 520f) })
-
 
 /**
  * Secciones en el orden de la referencia. Las de Novedades y Radio llevan chevron hacia su pantalla completa, que ya no

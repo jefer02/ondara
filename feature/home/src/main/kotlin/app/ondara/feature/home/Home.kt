@@ -65,6 +65,7 @@ data class HomeUiState(
 
 /** Reúne las pistas disponibles en Inicio, incluida la que ya está sonando. */
 internal fun HomeUiState.randomMusicCandidates(): Sequence<Song> = sequence {
+    yieldAll(history)
     yieldAll(recent.asSequence().filterIsInstance<MusicItem.SongItem>().map { it.song })
     yieldAll(shelves.asSequence().flatMap { it.items }.filterIsInstance<MusicItem.SongItem>().map { it.song })
     yieldAll(personal.topPicks.asSequence().map { it.item }.filterIsInstance<MusicItem.SongItem>().map { it.song })
@@ -146,17 +147,7 @@ class HomeViewModel @Inject constructor(
                 val url = moodSemaphore.withPermit { catalog.moodArtwork(event.mood) }
                 setState { copy(moodArtwork = moodArtwork + (event.mood to url)) }
             }
-            HomeEvent.LoadLivePerformances -> if (liveRequest == null) {
-                liveRequest = viewModelScope.launch {
-                    catalog.livePerformances().collect { result ->
-                        when (result) {
-                            is Resource.Success -> setState { copy(livePerformances = result.data) }
-                            is Resource.Error -> setState { copy(livePerformances = result.cached ?: livePerformances) }
-                            Resource.Loading -> Unit
-                        }
-                    }
-                }
-            }
+            HomeEvent.LoadLivePerformances -> loadLivePerformances()
             HomeEvent.Refresh -> load(true)
             is HomeEvent.Navigate -> emit(HomeEffect.Navigate(event.nav))
             is HomeEvent.Open -> open(event.item, event.shelf)
@@ -168,6 +159,19 @@ class HomeViewModel @Inject constructor(
             }
             HomeEvent.PlayRandom -> playRandom()
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
+        }
+    }
+
+    private fun loadLivePerformances() {
+        if (liveRequest != null) return
+        liveRequest = viewModelScope.launch {
+            catalog.livePerformances().collect { result ->
+                when (result) {
+                    is Resource.Success -> setState { copy(livePerformances = result.data) }
+                    is Resource.Error -> setState { copy(livePerformances = result.cached ?: livePerformances) }
+                    Resource.Loading -> Unit
+                }
+            }
         }
     }
 

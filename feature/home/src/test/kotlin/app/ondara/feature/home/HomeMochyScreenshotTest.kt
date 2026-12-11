@@ -4,23 +4,23 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.swipe
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
 import app.ondara.core.designsystem.component.OndaraBackground
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -28,9 +28,9 @@ import app.ondara.core.designsystem.theme.ThemeJson
 import app.ondara.core.designsystem.theme.withAppearance
 import app.ondara.core.model.Album
 import app.ondara.core.model.ArtistRef
+import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
-import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.PersonalHome
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
@@ -121,24 +121,22 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.onNodeWithText("En reproducción").assertIsDisplayed()
         compose.onNodeWithText("Otra frecuencia - Aurora").assertIsDisplayed()
         compose.onNodeWithText("Pausa").assertIsDisplayed()
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
     }
 
     @Test
-    fun seccionesInferioresAlternanCadaCuatroSegundos() {
+    fun carruselUnicoAvanzaCadaCuatroSegundosYPermiteGirarElDado() {
         val events = mutableListOf<HomeEvent>()
         mostrar(estado(songs()), reduceMotion = false, onEvent = events::add)
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         compose.mainClock.advanceTimeBy(64)
-        compose.onNodeWithText("Música aleatoria").assertIsDisplayed()
-        compose.onNodeWithText("Girar").performClick()
-        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events.filterNot { it == HomeEvent.LoadLivePerformances }) }
+        compose.onAllNodesWithContentDescription("Carrusel de Inicio").assertCountEquals(1)
+        compose.onNodeWithText("Continuar").assertIsDisplayed()
 
-        compose.mainClock.advanceTimeBy(3_800)
-        compose.onNodeWithText("Música aleatoria").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(700)
+        compose.mainClock.advanceTimeBy(3_700)
+        compose.onNodeWithText("Continuar").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(900)
         val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
         compose.onNode(hasText("Mix Descubrir") and heading).assertIsDisplayed()
 
@@ -146,9 +144,15 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.mainClock.advanceTimeBy(4_500)
         compose.onNode(hasText("Mix Descubrir") and heading).assertIsDisplayed()
         compose.onNodeWithContentDescription("Siguiente sección").performClick()
-        compose.mainClock.advanceTimeBy(450)
+        compose.mainClock.advanceTimeBy(700)
         compose.onNode(hasText("Faro") and heading).assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events.filterNot { it == HomeEvent.LoadLivePerformances }) }
+        compose.runOnIdle { assertTrue(HomeEvent.PlayRandom !in events) }
+
+        compose.onNodeWithContentDescription("Elegir canción al azar").performClick()
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNode(hasText("Música aleatoria") and heading).assertIsDisplayed()
+        compose.onNodeWithText("Girar").performClick()
+        compose.runOnIdle { assertEquals(2, events.count { it == HomeEvent.PlayRandom }) }
     }
 
     @Test
@@ -171,7 +175,7 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.runOnIdle {
             assertEquals(HomeEvent.Open(items.first(), state.shelves.first()), event)
         }
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Luz de noviembre").assertIsDisplayed()
     }
@@ -190,12 +194,14 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         val song = MusicItem.SongItem(songs().first())
         val playlist = MusicItem.PlaylistItem(Playlist("lista", "Selección de prueba", thumbnailUrl = cover(1)))
         val album = MusicItem.AlbumItem(Album("album", "Álbum de prueba", thumbnailUrl = cover(2)))
-        val shelf = HomeShelf("Descubre música", items = listOf(song, playlist, album))
+        val shelf = HomeShelf("Descubre música", items = listOf(song))
+        val playlists = HomeShelf("Listas", items = listOf(playlist))
+        val albums = HomeShelf("Álbumes", items = listOf(album))
         val opened = mutableListOf<HomeEvent.Open>()
-        capturar(HomeUiState(loading = false, catalogLoading = false, shelves = listOf(shelf)), "carousel") {
+        capturar(HomeUiState(loading = false, catalogLoading = false, shelves = listOf(shelf, playlists, albums)), "carousel") {
             if (it is HomeEvent.Open) opened += it
         }
-        val cover = compose.onNodeWithContentDescription("Cambiar destacado")
+        val cover = compose.onNodeWithContentDescription("Carrusel de Inicio")
         cover.performTouchInput { click(Offset(center.x, height * 0.3f)) }
         compose.runOnIdle { assertEquals(emptyList<HomeEvent.Open>(), opened) }
         compose.onNodeWithText("Abrir").performClick()
@@ -204,7 +210,10 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         cover.performTouchInput { swipe(Offset(width * .2f, height * .3f), Offset(width * .8f, height * .3f)) }
         compose.onNodeWithText("Abrir").performClick()
         compose.runOnIdle {
-            assertEquals(listOf(playlist, album, playlist).map { HomeEvent.Open(it, shelf) }, opened)
+            assertEquals(
+                listOf(HomeEvent.Open(playlist, playlists), HomeEvent.Open(album, albums), HomeEvent.Open(playlist, playlists)),
+                opened,
+            )
         }
     }
 

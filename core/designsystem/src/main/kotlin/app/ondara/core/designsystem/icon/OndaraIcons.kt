@@ -116,6 +116,18 @@ object OndaraIcons {
             }
         }
     }
+    val Dice by lazy {
+        build("Dice") {
+            fill {
+                roundRect(2f, 2f, 20f, 20f, 4f)
+                circle(7f, 7f, 1.65f)
+                circle(17f, 7f, 1.65f)
+                circle(12f, 12f, 1.65f)
+                circle(7f, 17f, 1.65f)
+                circle(17f, 17f, 1.65f)
+            }
+        }
+    }
     val Repeat by lazy {
         build("Repeat") {
             stroke {
