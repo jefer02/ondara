@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -25,13 +24,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
-import app.ondara.core.domain.VideoModeState
 import app.ondara.core.ui.*
 import kotlinx.coroutines.flow.Flow
 
@@ -40,6 +39,7 @@ internal fun OndaraPlayerLayout(
     state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, position: Flow<Long>,
     onCollapse: () -> Unit, onNavigate: (Nav) -> Unit, lyrics: LyricsSlots, dragModifier: Modifier,
     artworkModifier: Modifier, titleModifier: Modifier, playModifier: Modifier,
+    showBlur: Boolean = true, canvasEnabled: Boolean = false,
     /** Panel abierto («Letra», «Menú», «Cola»…; vacío si ninguno). Lo usa el tutorial para comprobar las tareas. */
     onPanel: (String) -> Unit = {},
 ) {
@@ -49,14 +49,16 @@ internal fun OndaraPlayerLayout(
     var panel by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(panel) { onPanel(panel) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    val video = state.videoMode.requested && state.videoMode !is VideoModeState.Unavailable
+    val video = state.showMusicVideo
     val showLine = song.canShowLyrics && state.settings.playerLyrics && !video
     val line = if (showLine) lyrics.syncedLine() else ""
     val reduced = OndaraTheme.motion.reduced
-    VideoModeLifecycle(onEvent)
+    var coverHeightPx by remember { mutableIntStateOf(0) }
     BackHandler(panel.isNotEmpty()) { panel = "" }
-    Box(Modifier.fillMaxSize().background(base)) {
-        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate, actions = {
+    Box(Modifier.fillMaxSize()) {
+        OndaraPlayerBackdrop(song.thumbnailUrl, base, state.settings.blurDisabled || !showBlur, { coverHeightPx }, Modifier.matchParentSize())
+        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate,
+            onPullDown = onCollapse.takeIf { panel.isEmpty() && !fullscreen }, actions = {
             PlayerBottomActions(song, { panel = it }, Color.White) { onNavigate(Nav.AudioEffects) }
             Row {
                 OndaraIconButton(OndaraIcons.Shuffle, "Aleatorio", { onEvent(PlayerEvent.ToggleShuffle) },
@@ -67,12 +69,12 @@ internal fun OndaraPlayerLayout(
             }
         }) {
             Column(Modifier.fillMaxSize().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.fillMaxWidth().weight(.62f)) {
+                Box(Modifier.fillMaxWidth().weight(.62f).onSizeChanged { coverHeightPx = it.height }) {
                     if (video) {
                         VideoModeCard(state, onEvent, fullscreen, { fullscreen = true }, Modifier.align(Alignment.Center))
                     } else {
                         key(song.id) {
-                            OndaraCover(state, base, onEvent, artworkModifier) { onNavigate(Nav.PlayerSettings) }
+                            OndaraCover(state, base, onEvent, artworkModifier, showBlur, canvasEnabled) { onNavigate(Nav.PlayerSettings) }
                         }
                     }
                     Column(Modifier.align(Alignment.TopCenter).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -89,12 +91,13 @@ internal fun OndaraPlayerLayout(
                     OndaraTransport(state.player, onEvent, playModifier)
                 }
                 if (song.canShowLyrics) OndaraLyricCard(line) { panel = "Letra" }
+                OndaraNextSongFooter(state.player, { panel = "Cola" })
             }
         }
         if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
         AnimatedVisibility(panel == "Letra" && song.canShowLyrics,
-            enter = slideInVertically(if (reduced) snap() else spring(.82f, 230f)) { it },
-            exit = slideOutVertically(if (reduced) snap() else spring(1f, 280f)) { it }) {
+            enter = slideInVertically(if (reduced) snap() else spring(.90f, 680f)) { it },
+            exit = slideOutVertically(if (reduced) snap() else spring(1f, 740f)) { it }) {
             Box(Modifier.fillMaxSize()) {
                 PlayerLyricsOverlay(lyrics) { panel = "" }
                 PlayerHandle("Minimizar letra", { panel = "" }, Modifier.align(Alignment.TopCenter).statusBarsPadding()
@@ -104,6 +107,7 @@ internal fun OndaraPlayerLayout(
         if (fullscreen) VideoFullscreen(state, onEvent) { fullscreen = false }
     }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) },
         onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { panel = "" })

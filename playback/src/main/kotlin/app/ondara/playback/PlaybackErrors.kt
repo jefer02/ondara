@@ -2,17 +2,23 @@ package app.ondara.playback
 
 import androidx.media3.common.PlaybackException
 
-/** Política de errores de reproducción. Pura y O(1); probada en `PlaybackErrorsTest`. */
+/** Política de errores de reproducción después de los reintentos de carga de Media3. O(1). */
 internal object PlaybackErrors {
-    /** Tras tantos fallos seguidos sin sonar nada se deja de saltar: el problema no es de la canción. */
-    const val MAX_CONSECUTIVE = 3
+    enum class Action { KEEP, REFRESH_URL, RETRY_RESOLUTION, SKIP }
 
-    /**
-     * Errores de la salida de audio (5xxx, p. ej. una cadena de procesadores mal configurada): no dependen de la
-     * canción y se repetirían con todas. Los del decodificador (4xxx) sí pueden ser de una canción concreta.
-     */
-    fun isPipelineError(code: Int): Boolean =
-        code in PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED..PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED
+    private val refreshableStatus = setOf(403, 404, 410, 416)
 
-    fun shouldSkip(songSpecific: Boolean, consecutiveFailures: Int): Boolean = songSpecific && consecutiveFailures < MAX_CONSECUTIVE
+    fun action(code: Int, httpStatus: Int?, local: Boolean, alreadyRetried: Boolean, resolutionFailed: Boolean = false): Action = when {
+        resolutionFailed && !local && !alreadyRetried -> Action.RETRY_RESOLUTION
+        !local && httpStatus in refreshableStatus && !alreadyRetried -> Action.REFRESH_URL
+        httpStatus == 404 || httpStatus == 410 -> Action.SKIP
+        code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && local -> Action.SKIP
+        code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> Action.SKIP
+        code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && local -> Action.SKIP
+        // La red, el servidor, la salida de audio o una causa desconocida pueden afectar a toda la cola.
+        else -> Action.KEEP
+    }
+
+    fun shouldAdvance(action: Action, consecutiveFailures: Int, playWhenReady: Boolean): Boolean =
+        action == Action.SKIP && consecutiveFailures < 3 && playWhenReady
 }

@@ -20,12 +20,12 @@ import app.ondara.core.ui.SwipeToQueue
 
 /** Fila inmersiva que conserva el contraste de la página y el menú de canción. */
 @Composable
-internal fun ImmersiveSongRow(song: Song, number: Int, onPlay: () -> Unit, onMore: () -> Unit) {
-    SwipeToQueue(song) { ImmersiveSongRowContent(song, number, onPlay, onMore) }
+internal fun ImmersiveSongRow(song: Song, onPlay: () -> Unit, onMore: () -> Unit) {
+    SwipeToQueue(song) { ImmersiveSongRowContent(song, onPlay, onMore) }
 }
 
 @Composable
-private fun ImmersiveSongRowContent(song: Song, number: Int, onPlay: () -> Unit, onMore: () -> Unit) {
+private fun ImmersiveSongRowContent(song: Song, onPlay: () -> Unit, onMore: () -> Unit) {
     val foreground = LocalContentColor.current
     val secondary = ImmersiveSecondaryColor()
     val now = LocalNowPlaying.current
@@ -37,14 +37,13 @@ private fun ImmersiveSongRowContent(song: Song, number: Int, onPlay: () -> Unit,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
     ) {
-        Box(Modifier.width(OndaraTheme.spacing.xxl), contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center) {
+            Artwork(song.thumbnailUrl, Modifier.size(OndaraTheme.spacing.touch), sizePx = 160, playing = current)
             if (current) PlayingBars(animate = now.isPlaying, color = foreground)
-            else Text("$number", style = OndaraTheme.type.mono, color = secondary)
         }
-        Artwork(song.thumbnailUrl, Modifier.size(OndaraTheme.spacing.touch), sizePx = 160, playing = current)
         Column(Modifier.weight(1f)) {
             Text(song.title, style = OndaraTheme.type.bodyStrong, color = foreground, maxLines = 1)
-            Text(song.artistLine, style = OndaraTheme.type.caption, color = secondary, maxLines = 1)
+            Text(listOf(song.artistLine, app.ondara.core.ui.formatDuration(song.durationSec)).filter { it.isNotBlank() }.joinToString(" · "), style = OndaraTheme.type.caption, color = secondary, maxLines = 1)
         }
         OndaraIconButton(OndaraIcons.More, "Más opciones de ${song.title}", onMore, tint = secondary)
     }

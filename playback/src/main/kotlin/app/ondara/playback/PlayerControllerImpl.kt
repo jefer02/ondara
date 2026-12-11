@@ -41,6 +41,7 @@ import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.StreamInfo
+import app.ondara.source.resolver.StreamUnavailableException
 import app.ondara.core.model.UserSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -88,7 +89,9 @@ class PlayerControllerImpl @Inject constructor(
     override val amplitude: StateFlow<Float> = meter.amplitude
 
     private val songs = HashMap<String, Song>()
-    private val retried = HashSet<String>()
+    private var retriedUrl = false
+    private var lastRecoveryPosition = 0L
+    private var recoveryJob: Job? = null
 
     /** Fallos seguidos sin que ninguna canción llegue a sonar; corta el bucle de saltos. */
     private var consecutiveFailures = 0
@@ -100,7 +103,14 @@ class PlayerControllerImpl @Inject constructor(
     private var touchedId: String? = null
     private var serviceRequested = false
     private var normalizationGain = 1f
+    private val autoMixPreload = ExoPlayer.PreloadConfiguration(12_000_000L)
     private var fadeGain = 1f
+    private var transportRevision = 0L
+
+    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+        transportRevision++
+    }
+
     private var crossfadingFrom: String? = null
     private var loggedStream = false
 
@@ -174,7 +184,8 @@ class PlayerControllerImpl @Inject constructor(
         val ordered = if (shuffle) QueueShuffler.shuffle(songs, index) else songs
         originalOrder = if (shuffle) songs.map { it.id } else null
         register(ordered)
-        retried.clear()
+        flowJob?.cancel()
+        consecutiveFailures = 0
         player.setMediaItems(ordered.map { it.toMediaItem() }, if (shuffle) 0 else index, 0)
         player.prepare()
         player.play()
@@ -201,7 +212,10 @@ class PlayerControllerImpl @Inject constructor(
             val item = if (ended && player.mediaItemCount > 0) player.getMediaItemAt(0) else player.currentMediaItem
             item?.let { if (ended) touch(it.mediaId, "play") else PerfLog.begin(it.mediaId, "play") }
             ensureService()
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (player.playbackState == Player.STATE_IDLE) {
+                retriedUrl = false
+                player.prepare()
+            }
             if (ended) player.seekTo(0, 0)
             player.play()
         }
@@ -211,11 +225,13 @@ class PlayerControllerImpl @Inject constructor(
         if (player.hasNextMediaItem()) {
             touch(player.getMediaItemAt(player.nextMediaItemIndex).mediaId, "next")
             player.seekToNextMediaItem()
+            if (player.playerError != null) player.prepare()
         }
     }
 
     override fun previous() {
         if (player.currentPosition > 4_000 || !player.hasPreviousMediaItem()) player.seekTo(0) else player.seekToPreviousMediaItem()
+        if (player.playerError != null) player.prepare()
     }
 
     override fun seekTo(positionMs: Long) = player.seekTo(positionMs)
@@ -231,6 +247,7 @@ class PlayerControllerImpl @Inject constructor(
         if (index in 0 until player.mediaItemCount) {
             touch(player.getMediaItemAt(index).mediaId, "salto")
             player.seekTo(index, 0)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
         }
     }
@@ -348,12 +365,14 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        recoveryJob?.cancel()
+        retriedUrl = false
+        _state.update { it.copy(error = null) }
         _streamInfo.value = null
         loggedStream = false
         val id = mediaItem?.mediaId ?: return
         if (touchedId != id) PerfLog.begin(id, "transicion")
         touchedId = null
-        _state.update { it.copy(error = null) }
         val song = songs[id] ?: mediaItem.toSong().also { songs[id] = it }
         if (song.isLocal) flowJob?.cancel()
         scope.launch { runCatching { library.recordPlay(song) } }
@@ -366,55 +385,59 @@ class PlayerControllerImpl @Inject constructor(
         if (playbackState == Player.STATE_READY) {
             player.currentMediaItem?.mediaId?.let { id ->
                 PerfLog.event(id)?.once("STATE_READY")
-                retried.remove(id)
+                _state.update { it.copy(error = null) }
                 consecutiveFailures = 0
                 updateNormalization(id)
             }
         }
     }
 
-    /**
-     * HTTP 403/410 (URL caducada o rechazada): se invalida la caché y se reintenta **una sola vez**
-     * con la siguiente estrategia, conservando la posición. Si vuelve a fallar se salta la canción.
-     */
     override fun onPlayerError(error: PlaybackException) {
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
-        val http = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        val expired = http?.responseCode in RECOVERABLE_HTTP || error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
-        if (expired && !(songs[id] ?: item.toSong()).isLocal && retried.add(id)) {
-            val position = player.currentPosition
-            val quality = factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) { factory.recover(id, quality) }
-                    if (player.currentMediaItem?.mediaId != id) return@launch
-                    player.seekTo(player.currentMediaItemIndex, position)
-                    player.prepare()
-                    player.play()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (player.currentMediaItem?.mediaId == id) fail(e.message)
-                }
+        val causes = generateSequence<Throwable>(error) { it.cause }
+        val resolutionFailed = causes.any { it is StreamUnavailableException }
+        val http = causes
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (player.currentPosition - lastRecoveryPosition >= 30_000L) retriedUrl = false
+        val action = PlaybackErrors.action(error.errorCode, http?.responseCode, (songs[id] ?: item.toSong()).isLocal,
+            retriedUrl, resolutionFailed)
+        if (action == PlaybackErrors.Action.RETRY_RESOLUTION) {
+            retriedUrl = true
+            lastRecoveryPosition = player.currentPosition
+            recoveryJob = scope.launch {
+                delay(1000)
+                if (player.playerError === error && player.currentMediaItem?.mediaId == id) player.prepare()
             }
-        } else {
-            fail(error.cause?.message ?: error.message, skip = !PlaybackErrors.isPipelineError(error.errorCode))
+            return
+        }
+        if (action != PlaybackErrors.Action.REFRESH_URL) {
+            fail(if (resolutionFailed) "No se pudo cargar el audio. Toca reproducir para reintentar." else error.cause?.message ?: error.message, action)
+            return
+        }
+
+        lastRecoveryPosition = player.currentPosition
+        retriedUrl = true
+        val quality = factory.providerSelection(id)?.quality ?: factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
+        recoveryJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { factory.recover(id, quality) }
+                // prepare conserva la posición vigente y respeta playWhenReady (también desde la notificación).
+                if (player.playerError === error) player.prepare()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (player.playerError === error) fail(if (e is StreamUnavailableException) "No se pudo renovar el audio. Toca reproducir para reintentar." else e.message, PlaybackErrors.Action.KEEP)
+            }
         }
     }
 
-    /**
-     * Muestra el error y, si es propio de la canción, salta a la siguiente. Un fallo del sistema de audio o
-     * del decodificador se repetiría con cualquier canción, así que no se salta; tampoco tras
-     * [PlaybackErrors.MAX_CONSECUTIVE] fallos seguidos (evita recorrer toda la cola sin sonar nada).
-     */
-    private fun fail(message: String?, skip: Boolean = true) {
-        consecutiveFailures++
+    private fun fail(message: String?, action: PlaybackErrors.Action) {
         _state.update { it.copy(error = message ?: "No se pudo reproducir", isBuffering = false) }
-        if (PlaybackErrors.shouldSkip(skip, consecutiveFailures) && player.hasNextMediaItem()) {
+        consecutiveFailures++
+        if (PlaybackErrors.shouldAdvance(action, consecutiveFailures, player.playWhenReady) && player.hasNextMediaItem()) {
             player.seekToNextMediaItem()
             player.prepare()
-            player.play()
         }
     }
 
@@ -541,6 +564,10 @@ class PlayerControllerImpl @Inject constructor(
 
     private fun applySettings(s: UserSettings) {
         val clean = routes.cleanAudioRequested
+        val preload = if (s.autoMix && !clean) autoMixPreload else ExoPlayer.PreloadConfiguration.DEFAULT
+        if (player.preloadConfiguration.targetPreloadDurationUs != preload.targetPreloadDurationUs) {
+            player.preloadConfiguration = preload
+        }
         val skip = s.skipSilence && !clean
         val changed = player.skipSilenceEnabled != skip
         player.skipSilenceEnabled = skip
@@ -572,7 +599,7 @@ class PlayerControllerImpl @Inject constructor(
     @Suppress("ComplexCondition") // el offload exige que ninguna etapa altere la señal
     private fun applyOffload(s: UserSettings) {
         // Bit a bit: sin offload (la pista va al mezclador bit a bit del DAC, no al DSP del sistema).
-        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && s.audioLab.rate == 1f && s.audioLab.pitch == 1f && !s.skipSilence && s.crossfadeSeconds == 0) {
+        val mode = if (!routes.cleanAudioRequested && !effects.chainEnabled.value && s.audioLab.rate == 1f && s.audioLab.pitch == 1f && !s.skipSilence && s.crossfadeSeconds == 0 && !s.autoMix) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -603,6 +630,10 @@ class PlayerControllerImpl @Inject constructor(
     private suspend fun crossfadeLoop() {
         while (scope.isActive) {
             delay(200)
+            if (settings.value.autoMix) {
+                if (canAutoMix()) autoMixIfDue()
+                continue
+            }
             val seconds = crossfadeSeconds()
             if (seconds <= 0 || !player.isPlaying || player.repeatMode == Player.REPEAT_MODE_ONE || !player.hasNextMediaItem()) continue
             val duration = player.duration
@@ -640,6 +671,44 @@ class PlayerControllerImpl @Inject constructor(
         }
     }
 
+    private fun canAutoMix() = settings.value.autoMix && !routes.cleanAudioRequested && player.isPlaying &&
+        player.repeatMode != Player.REPEAT_MODE_ONE && player.hasNextMediaItem()
+
+    /** Prepara la cola saliente en silencio y cede la sesión a la pista entrante al alcanzar el punto de mezcla. */
+    private suspend fun autoMixIfDue() {
+        val duration = player.duration
+        val remaining = duration - player.currentPosition
+        if (remaining !in 2_000L..24_000L) return
+        val current = player.currentMediaItem ?: return
+        val next = player.getMediaItemAt(player.nextMediaItemIndex)
+        val from = songs[current.mediaId]
+        val to = songs[next.mediaId]
+        if (from?.videoType == app.ondara.core.model.MusicVideoType.PODCAST ||
+            to?.videoType == app.ondara.core.model.MusicVideoType.PODCAST) return
+        val shorter = minOf(duration, to?.durationSec?.takeIf { it > 0 }?.times(1000L) ?: duration)
+        if (shorter < 15_000L) return
+        val overlap = (shorter / 24).coerceIn(2_000L, 6_000L)
+        if (remaining > overlap + 12_000L) return
+        val revision = transportRevision
+        fun sameTransition() = canAutoMix() && transportRevision == revision &&
+            player.getMediaItemAt(player.nextMediaItemIndex) == next
+
+        if (remaining < overlap + 1_500L) return
+
+        val pulse = MixPulse()
+        while (duration - player.currentPosition > overlap + 6_000L) {
+            if (!sameTransition()) return
+            pulse.sample(player.currentPosition, amplitude.value)
+            delay(24)
+        }
+        if (!sameTransition()) return
+        val cue = pulse.nearestCue(duration - overlap, player.currentPosition) ?: (duration - 2_000L)
+        runAutoMix(player, outgoing, current, duration, cue, normalizationGain, ::sameTransition,
+            allowMix = { settings.value.autoMix && !routes.cleanAudioRequested },
+            revision = { transportRevision },
+            setIncomingGain = { gain -> fadeGain = gain; applyVolume() })
+    }
+
     internal fun onPlaybackServiceDestroyed() {
         serviceRequested = false
         if (routes.usbDirect.value.claimed) player.stop()
@@ -651,10 +720,6 @@ class PlayerControllerImpl @Inject constructor(
         // Conectar un MediaController arranca PlaybackService, que publica la sesión y la notificación.
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         MediaController.Builder(context, token).buildAsync()
-    }
-
-    private companion object {
-        val RECOVERABLE_HTTP = setOf(403, 404, 410, 416)
     }
 }
 

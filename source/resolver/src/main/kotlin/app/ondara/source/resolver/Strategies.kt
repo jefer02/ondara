@@ -307,6 +307,7 @@ class InnerTubeClientStrategy(
  */
 class ExtensionStrategy(private val http: HttpClient, private val endpoint: () -> String) : StreamStrategy {
     override val name = "extension"
+    override val enabled: Boolean get() = endpoint().isNotBlank()
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = resultOf {
         val base = endpoint().trim().trimEnd('/')

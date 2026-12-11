@@ -93,6 +93,7 @@ data class UserSettings(
     val audioProviderOrder: List<String> = emptyList(),
     val transitionStyle: String = "manual",
     val audioLab: AudioLabSettings = AudioLabSettings(),
+    val autoMix: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

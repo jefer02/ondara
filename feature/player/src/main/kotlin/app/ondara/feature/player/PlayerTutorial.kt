@@ -4,6 +4,7 @@
 // canciones de demostración y portadas generadas por Ondara: no se usa ninguna imagen de Mochy.
 package app.ondara.feature.player
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
@@ -133,7 +134,13 @@ private val TitleTracking = (-0.04).em
  * (slot `tutorial`) y Ajustes → Ver tutorial.
  */
 @Composable
-fun PlayerTutorial(onDone: () -> Unit, modifier: Modifier = Modifier) {
+fun PlayerTutorialRoute(onDone: () -> Unit, viewModel: PlayerSettingsViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    PlayerTutorial(onDone, autoMix = state.settings.autoMix, onAutoMix = { viewModel.onEvent(PlayerSettingsEvent.AutoMix(it)) })
+}
+
+@Composable
+fun PlayerTutorial(onDone: () -> Unit, modifier: Modifier = Modifier, autoMix: Boolean = false, onAutoMix: (Boolean) -> Unit = {}) {
     var page by rememberSaveable { mutableIntStateOf(0) }
     var done by rememberSaveable(page) { mutableIntStateOf(0) }
     val task = tutorialTasks(page).getOrNull(done)
@@ -148,6 +155,11 @@ fun PlayerTutorial(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 }
                 Text("${page + 1}/$TUTORIAL_PAGES · $label", Modifier.padding(top = 12.dp),
                     style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = Muted)
+            }
+            if (page == 0) {
+                Box(Modifier.padding(horizontal = side, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(OndaraTheme.colors.surface)) {
+                    AutoMixSetting(autoMix, onAutoMix)
+                }
             }
             Spacer(Modifier.height(4.dp))
             // La clave reinicia el escenario (y su reproductor) al cambiar de página.
@@ -335,7 +347,7 @@ private fun rememberDemoSongs(): List<Song>? {
 }
 
 private val DemoPalettes = listOf(
-    intArrayOf(0xFF071A20.toInt(), 0xFFFF6B57.toInt(), 0xFF2A7F8F.toInt()),
+    intArrayOf(0xFF071A20.toInt(), 0xFFE8E8EC.toInt(), 0xFF2A7F8F.toInt()),
     intArrayOf(0xFF1B1035.toInt(), 0xFF8E6CFF.toInt(), 0xFFFF9F6B.toInt()),
     intArrayOf(0xFF0E2A1E.toInt(), 0xFF46C68A.toInt(), 0xFFE8D36A.toInt()),
 )

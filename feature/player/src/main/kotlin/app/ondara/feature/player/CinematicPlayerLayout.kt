@@ -62,7 +62,7 @@ internal fun CinematicPlayerLayout(
             gestures.value(PlayerEvent.SeekBy(delta)); wave = System.nanoTime() to delta
         })
     }) {
-        val videoMode = state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable
+        val videoMode = state.showMusicVideo
         Box(Modifier.fillMaxSize().progressiveBottomBlur()) {
             // En modo vídeo el clip de fondo se retira: el vídeo vive en su cuadro y detrás solo queda la
             // portada desenfocada y oscurecida (dos vídeos a la vez distraían).
@@ -74,12 +74,13 @@ internal fun CinematicPlayerLayout(
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
         }
-        VideoModeLifecycle(onEvent)
         Box(Modifier.fillMaxSize()) {
             CinematicScrim(compact)
             SeekWaves(wave, foreground)
         }
-        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate) {
+        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate,
+            onPullDown = onCollapse.takeIf { panel.isEmpty() && !videoFullscreen },
+        ) {
             Column(Modifier.fillMaxSize()
                 .statusBarsPadding().navigationBarsPadding().padding(horizontal = spacing.screen)) {
                 Row(Modifier.fillMaxWidth().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
@@ -100,7 +101,7 @@ internal fun CinematicPlayerLayout(
                     VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
                     Spacer(Modifier.weight(1f).fillMaxWidth())
                 }
-                if (!compact && song.canShowLyrics && !state.videoMode.requested && state.settings.playerLyrics) {
+                if (!compact && song.canShowLyrics && !videoMode && state.settings.playerLyrics) {
                     CinematicLyricBox(lyrics.currentLine, foreground)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
@@ -136,6 +137,7 @@ internal fun CinematicPlayerLayout(
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
+        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) },
         onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }

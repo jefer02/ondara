@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
@@ -42,7 +44,14 @@ class LyricsScreenshotTest(private val themeId: String) {
     fun capturaPorTema() {
         val lines = listOf(
             LyricLine(0, 4000, "A new morning begins", translation = "Comienza una nueva mañana"),
-            LyricLine(4000, 8000, "We follow the light", translation = "Seguimos la luz"),
+            LyricLine(
+                4000, 8000, "We follow the light",
+                words = if (themeId == "ondara") emptyList() else listOf(
+                    LyricWord(4000, 4600, "We"), LyricWord(4600, 5800, "follow"),
+                    LyricWord(5800, 6300, "the"), LyricWord(6300, 8000, "light"),
+                ),
+                translation = "Seguimos la luz",
+            ),
             LyricLine(8000, 12000, "The sea is calling", translation = "El mar nos llama"),
             LyricLine(12000, 16000, "And we sing again", translation = "Y volvemos a cantar"),
         )
@@ -52,6 +61,7 @@ class LyricsScreenshotTest(private val themeId: String) {
         )
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/$themeId.json").readText())
         var closed = false
+        var position = 5_500L
         compose.mainClock.autoAdvance = false
         compose.setContent {
             OndaraTheme(spec, reduceMotion = false, animateColors = false) {
@@ -59,15 +69,35 @@ class LyricsScreenshotTest(private val themeId: String) {
                 androidx.compose.foundation.layout.Box(
                     androidx.compose.ui.Modifier.fillMaxSize().background(OndaraTheme.colors.background),
                 ) {
-                    LyricsContent(state, {}, { 5500L }, onClose = { closed = true })
+                    LyricsContent(state, {}, { position }, onClose = { closed = true })
                 }
             }
         }
         compose.mainClock.advanceTimeBy(1_500)
         compose.onAllNodesWithContentDescription("Seguimos la luz", substring = true).onFirst().assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/lyrics_$themeId.png")
+        if (themeId == "ondara") {
+            val early = brightPixelsInVerse()
+            compose.runOnIdle { position = 7_400L }
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue("El barrido avanza dentro del mismo verso sin marcas por palabra", brightPixelsInVerse() > early + 100)
+        }
         compose.onNodeWithContentDescription("Cerrar letra").assertIsDisplayed().performClick()
         assertTrue(closed)
+    }
+
+    private fun brightPixelsInVerse(): Int {
+        val bounds = compose.onNodeWithContentDescription("We follow the light", substring = true)
+            .fetchSemanticsNode().boundsInRoot
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        var bright = 0
+        for (y in bounds.top.toInt() until bounds.bottom.toInt().coerceAtMost(pixels.height)) {
+            for (x in bounds.left.toInt() until bounds.right.toInt().coerceAtMost(pixels.width)) {
+                val color = pixels[x, y]
+                if (color.red > .82f && color.green > .82f && color.blue > .82f) bright++
+            }
+        }
+        return bright
     }
 
     companion object {

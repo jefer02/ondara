@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
@@ -43,7 +44,8 @@ class CinematicPlayerScreenshotTest(private val themeId: String, private val lay
 
     @Test
     fun capturaPorTema() {
-        val song = Song("frecuencia", "Otra frecuencia", listOf(ArtistRef("aurora", "Aurora")), durationSec = 214)
+        val song = Song("frecuencia", "Otra frecuencia", listOf(ArtistRef("aurora", "Aurora")), durationSec = 214,
+            videoType = if (appearance == UserSettings.APPEARANCE_THEME) MusicVideoType.SONG else MusicVideoType.OFFICIAL_VIDEO)
         val state = PlayerUiState(
             player = PlayerState(queue = listOf(song), currentIndex = 0, isPlaying = true, durationMs = 214_000,
                 context = PlaybackContext("Playlist", "Noches tranquilas")),
@@ -79,6 +81,8 @@ class CinematicPlayerScreenshotTest(private val themeId: String, private val lay
         }
         compose.mainClock.advanceTimeBy(1_500)
         compose.onAllNodesWithText("Otra frecuencia").onFirst().assertIsDisplayed()
+        val selector = compose.onNodeWithText("Canción")
+        if (song.videoType == MusicVideoType.SONG) selector.assertDoesNotExist() else selector.assertIsDisplayed()
         val suffix = if (appearance == UserSettings.APPEARANCE_THEME) "" else "_${appearance.lowercase()}"
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/player_${layout.name.lowercase()}_$themeId$suffix.png")
         compose.onNodeWithContentDescription("Pausar").assertIsDisplayed().performClick()

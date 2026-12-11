@@ -124,11 +124,12 @@ Ondara la creó **Jeferson Manuel Morillo Vallejo**.
 ## Instalar y actualizar desde GitHub
 
 Descarga el APK de [Releases](https://github.com/jefer02/ondara/releases/latest).
-La edición release consulta la última versión estable de GitHub al abrir la app y muestra
-un aviso si hay un APK más reciente. «Descargar» abre el navegador; abre el APK descargado
-y confirma la instalación en Android (permite instalar desde ese navegador si Android lo solicita).
-Sin conexión o si GitHub limita las consultas, la app continúa normalmente y reintenta en la
-siguiente apertura. No instala silenciosamente ni busca actualizaciones en la edición debug.
+La edición release consulta la última versión estable de GitHub al abrir la app. También puedes
+comprobarla desde **Ajustes → Buscar actualizaciones**. Si hay una versión nueva, pulsa **Actualizar**:
+el APK se descarga dentro de Ondara y Android pide confirmar la instalación. Si lo solicita,
+permite a Ondara instalar aplicaciones.
+La consulta manual indica si la app está al día o si no pudo conectarse y permite reintentar.
+La edición debug no hace consultas automáticas. No se instalan actualizaciones silenciosamente.
 
 ### Publicar otra versión
 

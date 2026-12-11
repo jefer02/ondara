@@ -1,7 +1,7 @@
 {
   "id": "ondara",
   "name": "Ondara",
-  "description": "Negro profundo, coral y vidrio flotante.",
+  "description": "Negro profundo, plata y vidrio flotante.",
   "colors": {
     "mode": "DARK",
     "dynamic": false,
@@ -11,10 +11,10 @@
       "surfaceHigh": "#2C2C2E",
       "onBackground": "#F5F5F7",
       "onMuted": "#A1A1A6",
-      "accent": "#FF6B57",
-      "onAccent": "#1A0A07",
+      "accent": "#E8E8EC",
+      "onAccent": "#19191C",
       "outline": "#38383A",
-      "error": "#FF5A5F"
+      "error": "#FFD48C"
     },
     "light": {
       "background": "#F3F8F8",
@@ -22,10 +22,10 @@
       "surfaceHigh": "#E2EEEF",
       "onBackground": "#06222A",
       "onMuted": "#47656C",
-      "accent": "#C9402B",
+      "accent": "#304D54",
       "onAccent": "#FFFFFF",
       "outline": "#C3D6D9",
-      "error": "#C62828"
+      "error": "#724B0A"
     }
   },
   "typography": {
@@ -55,11 +55,11 @@
     "noise": 0.0
   },
   "motion": {
-    "stiffness": 380,
-    "dampingRatio": 0.8,
+    "stiffness": 240,
+    "dampingRatio": 0.92,
     "fastMs": 150,
-    "mediumMs": 300,
-    "slowMs": 500,
+    "mediumMs": 420,
+    "slowMs": 680,
     "pressScale": 0.95,
     "staggerMs": 30
   },

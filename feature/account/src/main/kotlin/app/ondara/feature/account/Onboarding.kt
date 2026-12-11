@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -53,6 +55,7 @@ import app.ondara.core.model.UserSettings
 import app.ondara.core.ui.CollectEffects
 import app.ondara.core.ui.MviViewModel
 import app.ondara.core.ui.Nav
+import app.ondara.core.ui.ProfileBadge
 import app.ondara.core.ui.perf.BlurProbe
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -74,7 +77,7 @@ data class OnboardingUiState(
     val history: List<OnboardingStep> = emptyList(),
     val forward: Boolean = true,
     val name: String = "",
-    val avatarPath: String = "",
+    val badge: ProfileBadge = ProfileBadge(),
     val photo: Bitmap? = null,
     val cropping: Bitmap? = null,
     val cardNumber: String = "",
@@ -152,7 +155,7 @@ class OnboardingViewModel @Inject constructor(
             val photo = prefs.avatarPath.takeIf { it.isNotBlank() }?.let { path -> withContext(Dispatchers.IO) { loadPhoto(path) } }
             setState {
                 copy(
-                    history = listOf(firstStep(prefs)), name = prefs.profileName, avatarPath = prefs.avatarPath, photo = photo,
+                    history = listOf(firstStep(prefs)), name = prefs.profileName, badge = ProfileBadge(prefs), photo = photo,
                     cardNumber = tag.toString(), joinedAtMs = joined, disableBlur = prefs.blurDisabled,
                 )
             }
@@ -176,7 +179,7 @@ class OnboardingViewModel @Inject constructor(
                     val path = withContext(Dispatchers.IO) { saveProfilePhoto(context.filesDir, source, event.crop) }
                     val photo = withContext(Dispatchers.IO) { loadPhoto(path) }
                     settings.update { it.copy(avatarPath = path, avatarRevision = it.avatarRevision + 1) }
-                    setState { copy(avatarPath = path, photo = photo) }
+                    setState { copy(badge = badge.copy(avatarPath = path, revision = badge.revision + 1), photo = photo) }
                 }
             }
             is OnboardingEvent.Probe -> setState { copy(blur = event.result, blurJankPercent = event.percent) }
@@ -310,6 +313,7 @@ fun OnboardingScreen(
                     when (current) {
                         OnboardingStep.PROFILE -> ProfilePage(
                             card, effects,
+                            badge = state.badge,
                             onUsernameChange = { event(OnboardingEvent.Name(it)) },
                             onPhotoClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                             onNext = { event(OnboardingEvent.Next) },
@@ -347,7 +351,8 @@ fun OnboardingScreen(
                 Text(
                     "Omitir", style = onbStyle(14.sp), color = Onb.Muted,
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 20.dp).clip(CircleShape)
-                        .clickable(enabled = !state.saving) { event(OnboardingEvent.Skip) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        .clickable(enabled = !state.saving) { event(OnboardingEvent.Skip) }
+                        .semantics { contentDescription = "Omitir configuración" }.padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
             state.error?.let {

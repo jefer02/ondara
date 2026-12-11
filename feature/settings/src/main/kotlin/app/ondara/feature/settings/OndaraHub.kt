@@ -29,7 +29,9 @@ private enum class HubSheet { PERFORMANCE, WIFI, MOBILE }
 internal fun OndaraHubContent(settings: UserSettings, onNavigate: (Nav) -> Unit, update: ((UserSettings) -> UserSettings) -> Unit) {
     var sheet by rememberSaveable { mutableStateOf<HubSheet?>(null) }
     val modes = listOf(PerformanceMode.AUTO to "Automático", PerformanceMode.LITE to "Siempre activo", PerformanceMode.FULL to "Desactivado")
-    ScreenScaffold("Ondara", actions = { AvatarButton(onClick = { onNavigate(Nav.Account) }) }) {
+    ScreenScaffold("Audio y ajustes rápidos", onBack = { onNavigate(Nav.Back) }, actions = {
+        AvatarButton(onClick = { onNavigate(Nav.Account) })
+    }) {
         section("Laboratorio de audio")
         item { SettingRow("Ecualizador y efectos", icon = OndaraIcons.Wave, onClick = { onNavigate(Nav.AudioEffects) }) }
         item { SettingRow("Velocidad", icon = OndaraIcons.Speed, onClick = { onNavigate(Nav.AudioLabSpeed) }) }

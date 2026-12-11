@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -96,18 +97,38 @@ private val updateClient by lazy {
     OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 }
 
-private suspend fun checkAppUpdate(): AppUpdate? = withContext(Dispatchers.IO) {
+internal val LocalCheckUpdates = staticCompositionLocalOf<() -> Unit> { {} }
+
+internal sealed interface UpdateCheck {
+    data object Checking : UpdateCheck
+    data object Current : UpdateCheck
+    data object Failed : UpdateCheck
+    data class Available(val update: AppUpdate) : UpdateCheck
+}
+
+/** Distingue errores de consulta de una versión ya instalada. O(n) en el JSON. */
+internal fun parseUpdateCheck(statusCode: Int, body: String?, installedCode: Int): UpdateCheck {
+    if (statusCode == 404) return UpdateCheck.Current // Aún no hay una versión publicada.
+    if (statusCode !in 200..299 || body.isNullOrBlank()) return UpdateCheck.Failed
+    return try {
+        parseAppUpdate(body, installedCode)?.let(UpdateCheck::Available) ?: UpdateCheck.Current
+    } catch (_: IllegalArgumentException) {
+        UpdateCheck.Failed
+    }
+}
+
+private suspend fun checkAppUpdate(): UpdateCheck = withContext(Dispatchers.IO) {
     val request = Request.Builder().url(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "Ondara/${BuildConfig.VERSION_NAME}").build()
     try {
         updateClient.newCall(request).execute().use { response ->
-            if (response.isSuccessful) response.body?.string()?.let { parseAppUpdate(it, BuildConfig.VERSION_CODE) } else null
+            parseUpdateCheck(response.code, response.body?.string(), BuildConfig.VERSION_CODE)
         }
     } catch (_: IOException) {
-        null // Sin conexión o límite de GitHub: volverá a comprobarse al abrir la app.
+        UpdateCheck.Failed
     } catch (_: IllegalArgumentException) {
-        null // Una respuesta incompatible no debe impedir usar el reproductor.
+        UpdateCheck.Failed
     }
 }
 
@@ -184,14 +205,28 @@ private sealed interface UpdateStep {
 }
 
 @Composable
-internal fun AppUpdatePrompt() {
+internal fun AppUpdatePrompt(manualRequest: Int = 0) {
     var update by remember { mutableStateOf<AppUpdate?>(null) }
+    var check by remember { mutableStateOf<UpdateCheck?>(null) }
+    var retry by remember { mutableStateOf(0) }
     var step by remember { mutableStateOf<UpdateStep>(UpdateStep.Offer) }
     var job by remember { mutableStateOf<Job?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        if (BuildConfig.CHECK_UPDATES) update = checkAppUpdate()
+    LaunchedEffect(manualRequest, retry) {
+        val manual = manualRequest > 0
+        if (!manual && !BuildConfig.CHECK_UPDATES) return@LaunchedEffect
+        if (update != null) return@LaunchedEffect
+        if (manual) check = UpdateCheck.Checking
+        val result = checkAppUpdate()
+        if (manual && check == null) return@LaunchedEffect
+        if (result is UpdateCheck.Available) {
+            step = UpdateStep.Offer
+            update = result.update
+            check = null
+        } else {
+            check = result.takeIf { manual }
+        }
     }
 
     fun install(apk: File) {
@@ -229,6 +264,7 @@ internal fun AppUpdatePrompt() {
         onDispose { lifecycle.removeObserver(observer) }
     }
 
+    UpdateCheckFeedback(check, onClose = { check = null }, onRetry = { check = UpdateCheck.Checking; retry++ })
     val available = update ?: return
     fun start() {
         step = UpdateStep.Downloading(0f)
@@ -298,5 +334,29 @@ private fun UpdateProgress(progress: Float) {
     val colors = OndaraTheme.colors
     Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(colors.surfaceHigh)) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(colors.accent))
+    }
+}
+
+@Composable
+private fun UpdateCheckFeedback(check: UpdateCheck?, onClose: () -> Unit, onRetry: () -> Unit) {
+    when (check) {
+        UpdateCheck.Checking -> OndaraDialog(
+            title = "Buscando actualizaciones",
+            text = "Consultando la última versión de Ondara…",
+            confirmText = "Buscando…", confirmEnabled = false,
+            dismissText = "Cerrar", onDismiss = onClose, onConfirm = {},
+        )
+        UpdateCheck.Current -> OndaraDialog(
+            title = "Ondara está al día",
+            text = "Versión instalada: ${BuildConfig.VERSION_NAME}. No hay actualizaciones disponibles.",
+            confirmText = "Aceptar", onDismiss = onClose, onConfirm = onClose,
+        )
+        UpdateCheck.Failed -> OndaraDialog(
+            title = "No se pudo comprobar",
+            text = "No se pudieron consultar las actualizaciones. Comprueba tu conexión e inténtalo de nuevo.",
+            confirmText = "Reintentar", dismissText = "Cerrar",
+            onDismiss = onClose, onConfirm = onRetry,
+        )
+        else -> Unit
     }
 }

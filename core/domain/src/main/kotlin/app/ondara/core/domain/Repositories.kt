@@ -62,6 +62,8 @@ interface CatalogRepository {
     /** Pestaña Novedades: lanzamientos, listas de éxitos y vídeos populares. */
     fun news(forceRefresh: Boolean = false): Flow<Resource<List<HomeShelf>>>
 
+    fun livePerformances(): Flow<Resource<List<Song>>> = kotlinx.coroutines.flow.emptyFlow()
+
     /** Géneros y estados de ánimo (categorías de Buscar y chips del Inicio). */
     fun moods(): Flow<Resource<List<MoodCategory>>>
 

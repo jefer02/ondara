@@ -14,6 +14,7 @@ import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.Song
 import app.ondara.core.ui.Nav
+import app.ondara.core.ui.dismissOnPullDown
 import app.ondara.core.ui.formatPosition
 import app.ondara.core.ui.rememberArtworkPalette
 
@@ -24,12 +25,13 @@ internal fun PlayerDetails(
     lyrics: LyricsSlots,
     onLyrics: () -> Unit,
     onNavigate: (Nav) -> Unit,
+    onPullDown: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
     firstPage: @Composable () -> Unit,
 ) {
     val spacing = OndaraTheme.spacing
     val colors = OndaraTheme.colors
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().dismissOnPullDown(onPullDown)) {
         val viewport = maxHeight
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().height(viewport).clipToBounds()) { firstPage() }

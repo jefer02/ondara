@@ -12,6 +12,12 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -24,6 +30,7 @@ import app.ondara.core.model.Album
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.PersonalHome
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
@@ -44,6 +51,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -87,6 +95,26 @@ class HomeMochyScreenshotTest(private val appearance: String) {
     }
 
     @Test
+    fun logoDeEntradaSeDesplazaDesdeElCentroAlEncabezado() {
+        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).withAppearance(appearance)
+        var finished = false
+        compose.setContent {
+            OndaraTheme(spec, reduceMotion = false, animateColors = false) {
+                HomeLogoIntro(ink = OndaraTheme.colors.onBackground, onFinished = { finished = true })
+            }
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val logo = compose.onNodeWithContentDescription("Logotipo de Ondara")
+        val initial = logo.fetchSemanticsNode().boundsInRoot.center
+        assertEquals(compose.onRoot().fetchSemanticsNode().boundsInRoot.center.y, initial.y, 2f)
+        compose.mainClock.advanceTimeBy(480)
+        val moving = logo.fetchSemanticsNode().boundsInRoot.center
+        assertTrue(moving.y < initial.y && moving.x < initial.x)
+        compose.mainClock.advanceTimeBy(300)
+        compose.runOnIdle { assertTrue(finished) }
+    }
+
+    @Test
     fun enReproduccion() {
         val songs = songs()
         capturar(estado(songs).copy(nowPlaying = songs.first(), isPlaying = true), "playing")
@@ -106,7 +134,7 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.mainClock.advanceTimeBy(64)
         compose.onNodeWithText("Música aleatoria").assertIsDisplayed()
         compose.onNodeWithText("Girar").performClick()
-        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events) }
+        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events.filterNot { it == HomeEvent.LoadLivePerformances }) }
 
         compose.mainClock.advanceTimeBy(3_800)
         compose.onNodeWithText("Música aleatoria").assertIsDisplayed()
@@ -120,7 +148,7 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.onNodeWithContentDescription("Siguiente sección").performClick()
         compose.mainClock.advanceTimeBy(450)
         compose.onNode(hasText("Faro") and heading).assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events) }
+        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events.filterNot { it == HomeEvent.LoadLivePerformances }) }
     }
 
     @Test
@@ -130,8 +158,58 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.onNodeWithText("Reproducir").assertIsDisplayed()
     }
 
-    private fun capturar(state: HomeUiState, name: String) {
-        mostrar(state)
+    @Test
+    fun primeraAperturaConCatalogoPublico() {
+        val items = songs().map(MusicItem::SongItem)
+        val state = HomeUiState(
+            loading = false, catalogLoading = false, historyLoaded = true, settings = UserSettings(),
+            shelves = listOf(HomeShelf("Descubre música", items = items)),
+        )
+        var event: HomeEvent? = null
+        capturar(state, "first_open") { event = it }
+        compose.onNodeWithText("Abrir").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(HomeEvent.Open(items.first(), state.shelves.first()), event)
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Luz de noviembre").assertIsDisplayed()
+    }
+
+    @Test
+    fun primeraAperturaSinCatalogo() {
+        val state = HomeUiState(loading = false, catalogLoading = false, settings = UserSettings())
+        capturar(state, "without_catalog")
+        compose.onNodeWithText("Buscar música").assertIsDisplayed()
+        compose.onNodeWithText("Reintentar").assertIsDisplayed()
+        compose.onNodeWithText("Ir a descargas").assertIsDisplayed()
+    }
+
+    @Test
+    fun tocarYDeslizarLaPortadaCambiaElDestacadoSinReproducir() {
+        val song = MusicItem.SongItem(songs().first())
+        val playlist = MusicItem.PlaylistItem(Playlist("lista", "Selección de prueba", thumbnailUrl = cover(1)))
+        val album = MusicItem.AlbumItem(Album("album", "Álbum de prueba", thumbnailUrl = cover(2)))
+        val shelf = HomeShelf("Descubre música", items = listOf(song, playlist, album))
+        val opened = mutableListOf<HomeEvent.Open>()
+        capturar(HomeUiState(loading = false, catalogLoading = false, shelves = listOf(shelf)), "carousel") {
+            if (it is HomeEvent.Open) opened += it
+        }
+        val cover = compose.onNodeWithContentDescription("Cambiar destacado")
+        cover.performTouchInput { click(Offset(center.x, height * 0.3f)) }
+        compose.runOnIdle { assertEquals(emptyList<HomeEvent.Open>(), opened) }
+        compose.onNodeWithText("Abrir").performClick()
+        cover.performTouchInput { swipe(Offset(width * .8f, height * .3f), Offset(width * .2f, height * .3f)) }
+        compose.onNodeWithText("Abrir").performClick()
+        cover.performTouchInput { swipe(Offset(width * .2f, height * .3f), Offset(width * .8f, height * .3f)) }
+        compose.onNodeWithText("Abrir").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(playlist, album, playlist).map { HomeEvent.Open(it, shelf) }, opened)
+        }
+    }
+
+    private fun capturar(state: HomeUiState, name: String, onEvent: (HomeEvent) -> Unit = {}) {
+        mostrar(state, onEvent = onEvent)
         compose.mainClock.advanceTimeBy(64)
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/home_mochy_${name}_${appearance.lowercase()}.png")
     }

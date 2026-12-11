@@ -167,13 +167,28 @@ class StreamResolverTest {
     }
 
     @Test
-    fun `el reintento no reutiliza la unica estrategia si ya fallo`() = runTest {
+    fun `el reintento rechaza el mismo enlace caducado`() = runTest {
         val only = Fake("única")
         val resolver = StreamResolver(listOf(only), cache())
         val failed = resolver.resolve("v", AudioQuality.HIGH)
         assertThrows<StreamUnavailableException> { resolver.resolveAfterFailure("v", AudioQuality.HIGH, failed) }
-        assertEquals(1, only.calls)
+        assertEquals(2, only.calls)
         assertNull(resolver.cached("v", AudioQuality.HIGH))
+    }
+
+    @Test
+    fun `renueva con el proveedor original cuando el respaldo falla`() = runTest {
+        var generation = 0
+        val provider = object : StreamStrategy {
+            override val name = "original"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(stream(videoId, name).copy(url = "https://audio.test/${++generation}"))
+        }
+        val resolver = StreamResolver(listOf(provider, Fake("respaldo", fail = true)), cache())
+        val first = resolver.resolve("v", AudioQuality.NORMAL)
+        val renewed = resolver.resolveAfterFailure("v", AudioQuality.NORMAL, first)
+        assertEquals("https://audio.test/2", renewed.url)
+        assertEquals(renewed, resolver.cached("v", AudioQuality.NORMAL))
     }
 
     @Test

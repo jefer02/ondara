@@ -46,6 +46,7 @@ data class PlayerUiState(
 sealed interface PlayerEvent {
     data class SeekBy(val deltaMs: Long) : PlayerEvent
     data object NotInterested : PlayerEvent
+    data object ToggleAutoMix : PlayerEvent
     data object TogglePlayerLyrics : PlayerEvent
     data class VideoQuality(val maxHeight: Int) : PlayerEvent
     data class CanvasActive(val active: Boolean) : PlayerEvent
@@ -149,6 +150,7 @@ class PlayerViewModel @Inject constructor(
     override fun onEvent(event: PlayerEvent) {
         when (event) {
             is PlayerEvent.SeekBy -> player.seekBy(event.deltaMs)
+            PlayerEvent.ToggleAutoMix -> viewModelScope.launch { settings.update { it.copy(autoMix = !it.autoMix) } }
             PlayerEvent.TogglePlayerLyrics -> viewModelScope.launch { settings.update { it.copy(playerLyrics = !it.playerLyrics) } }
             is PlayerEvent.VideoQuality -> viewModelScope.launch { settings.update { it.copy(videoQuality = event.maxHeight) } }
             is PlayerEvent.CanvasActive -> setCanvasActive(event.active)
