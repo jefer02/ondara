@@ -53,8 +53,10 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.ListStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.DownloadRepository
+import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.Resource
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.DownloadInfo
@@ -84,6 +86,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -123,6 +126,8 @@ sealed interface LibraryEvent {
     data class ResumeDownload(val info: DownloadInfo) : LibraryEvent
     data class RemoveDownload(val songId: String) : LibraryEvent
     data class TogglePin(val item: MusicItem) : LibraryEvent
+    data class RemoveFromLibrary(val item: MusicItem) : LibraryEvent
+    data class DownloadItem(val item: MusicItem) : LibraryEvent
     data class SourceChanged(val source: PlaylistSource?) : LibraryEvent
     data class Open(val item: MusicItem) : LibraryEvent
     data object OpenAudioPicker : LibraryEvent
@@ -143,6 +148,7 @@ class LibraryViewModel @Inject constructor(
     private val downloads: DownloadRepository,
     private val player: PlayerController,
     private val settings: SettingsRepository,
+    private val catalog: CatalogRepository,
 ) : MviViewModel<LibraryUiState, LibraryEvent, LibraryEffect>(LibraryUiState()) {
     init {
         viewModelScope.launch { library.pins().collect { setState { copy(pins = it) } } }
@@ -165,6 +171,13 @@ class LibraryViewModel @Inject constructor(
             is LibraryEvent.TogglePin -> viewModelScope.launch {
                 if (!library.togglePin(event.item)) setState { copy(notice = "Solo puedes fijar 6 elementos") }
             }
+            is LibraryEvent.RemoveFromLibrary -> viewModelScope.launch {
+                if (state.value.pins.any { it.key == event.item.key }) library.togglePin(event.item)
+                if (state.value.saved.any { it.item.key == event.item.key }) library.toggleSaved(event.item)
+                val playlist = (event.item as? MusicItem.PlaylistItem)?.playlist
+                if (playlist != null && playlist.isLocal) library.deletePlaylist(playlist.id)
+            }
+            is LibraryEvent.DownloadItem -> downloadItem(event.item)
             is LibraryEvent.SourceChanged -> setState { copy(source = event.source) }
             is LibraryEvent.Open -> event.item.toNav()?.let { emit(LibraryEffect.Navigate(it)) }
             LibraryEvent.OpenAudioPicker -> emit(LibraryEffect.OpenAudioPicker)
@@ -180,6 +193,31 @@ class LibraryViewModel @Inject constructor(
             }
             LibraryEvent.ClearHistory -> viewModelScope.launch { library.clearHistory() }
         }
+    }
+
+    /** Descarga la playlist o el álbum desde la hoja de la biblioteca, según lo que haya en su catálogo. */
+    private fun downloadItem(item: MusicItem) = viewModelScope.launch {
+        val songs = when (item) {
+            is MusicItem.PlaylistItem -> if (item.playlist.isLocal) {
+                library.playlistSongs(item.playlist.id).first()
+            } else {
+                when (val page = catalog.playlist(item.playlist.id).first()) {
+                    is Resource.Success -> page.data.songs
+                    else -> emptyList()
+                }
+            }
+            is MusicItem.AlbumItem -> when (val page = catalog.album(item.album.id).first()) {
+                is Resource.Success -> page.data.songs
+                else -> emptyList()
+            }
+            is MusicItem.ArtistItem -> when (val page = catalog.artist(item.artist.id).first()) {
+                is Resource.Success -> page.data.topSongs
+                else -> emptyList()
+            }
+            is MusicItem.SongItem -> listOf(item.song)
+        }.filterNot { it.isLocal }
+        if (songs.isEmpty()) return@launch
+        downloads.enqueue(songs, settings.settings.first().downloadQuality).notice()?.let { text -> setState { copy(notice = text) } }
     }
 
     private fun playAudioDocument(uri: Uri) = viewModelScope.launch {
