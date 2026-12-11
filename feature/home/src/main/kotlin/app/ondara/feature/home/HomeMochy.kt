@@ -216,6 +216,9 @@ internal fun MochyHomeContent(
                 if (featured != null) Hero(state, send, featured, stepFeature, featureDirection, heroHeight) { progress }
                 else Welcome(state, send)
             }
+            item(key = FeaturedSectionsKey, contentType = FeaturedSectionsKey) {
+                FeaturedSections(state, send, listState, heroHeight)
+            }
             mochySections(state, send, onSongMenu = { menu = it }, onExpand = { expandedShelf = it })
             if (state.catalogLoading && state.shelves.isEmpty() && state.catalogReleases.isEmpty()) {
                 item(key = "loading", contentType = "skeleton") {
@@ -427,7 +430,7 @@ private fun CatalogUnavailable(send: (HomeEvent) -> Unit) {
  * las secciones no deje una franja en el modo claro.
  */
 @Composable
-private fun BoxScope.HeroScrims(base: Color) {
+internal fun BoxScope.HeroScrims(base: Color) {
     Box(
         Modifier.matchParentSize().drawWithCache {
             fun shade(gradient: Float) = base.copy(alpha = 1f - (1f - HeroDim) * (1f - gradient))
