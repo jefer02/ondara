@@ -147,6 +147,9 @@ internal fun MochyHomeContent(state: HomeUiState, send: (HomeEvent) -> Unit, mod
             contentPadding = PaddingValues(bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
         ) {
             item(key = "hero", contentType = "hero") { Hero(state, send, heroHeight) { progress } }
+            item(key = FeaturedSectionsKey, contentType = FeaturedSectionsKey) {
+                FeaturedSections(state, send, listState, heroHeight)
+            }
             if (!state.connected && state.settings?.accountsBannerDismissed == false) {
                 item(key = "accounts", contentType = "banner") { MochyAccountsNote(send) }
             }
@@ -251,7 +254,7 @@ private fun Hero(state: HomeUiState, send: (HomeEvent) -> Unit, height: Dp, prog
  * las secciones no deje una franja en el modo claro.
  */
 @Composable
-private fun BoxScope.HeroScrims(base: Color) {
+internal fun BoxScope.HeroScrims(base: Color) {
     Box(
         Modifier.matchParentSize().drawWithCache {
             fun shade(gradient: Float) = base.copy(alpha = 1f - (1f - HeroDim) * (1f - gradient))

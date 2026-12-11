@@ -4,10 +4,17 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import app.ondara.core.designsystem.component.OndaraBackground
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -36,6 +43,7 @@ import java.nio.ByteBuffer
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -85,7 +93,34 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.onNodeWithText("En reproducción").assertIsDisplayed()
         compose.onNodeWithText("Otra frecuencia - Aurora").assertIsDisplayed()
         compose.onNodeWithText("Pausa").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
+    }
+
+    @Test
+    fun seccionesInferioresAlternanCadaCuatroSegundos() {
+        val events = mutableListOf<HomeEvent>()
+        mostrar(estado(songs()), reduceMotion = false, onEvent = events::add)
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText("Música aleatoria").assertIsDisplayed()
+        compose.onNodeWithText("Girar").performClick()
+        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events) }
+
+        compose.mainClock.advanceTimeBy(3_800)
+        compose.onNodeWithText("Música aleatoria").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(700)
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        compose.onNode(hasText("Mix Descubrir") and heading).assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Pausar cambio de sección").performClick()
+        compose.mainClock.advanceTimeBy(4_500)
+        compose.onNode(hasText("Mix Descubrir") and heading).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Siguiente sección").performClick()
+        compose.mainClock.advanceTimeBy(450)
+        compose.onNode(hasText("Faro") and heading).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(HomeEvent.PlayRandom), events) }
     }
 
     @Test
@@ -96,16 +131,20 @@ class HomeMochyScreenshotTest(private val appearance: String) {
     }
 
     private fun capturar(state: HomeUiState, name: String) {
+        mostrar(state)
+        compose.mainClock.advanceTimeBy(64)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/home_mochy_${name}_${appearance.lowercase()}.png")
+    }
+
+    private fun mostrar(state: HomeUiState, reduceMotion: Boolean = true, onEvent: (HomeEvent) -> Unit = {}) {
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).withAppearance(appearance)
         compose.setContent {
-            OndaraTheme(spec, reduceMotion = true, animateColors = false) {
+            OndaraTheme(spec, reduceMotion = reduceMotion, animateColors = false) {
                 CompositionLocalProvider(LocalMixCoverDispatcher provides Dispatchers.Unconfined) {
-                    OndaraBackground { HomeContent(state, {}, greetingText = "Buenos días") }
+                    OndaraBackground { HomeContent(state, onEvent, greetingText = "Buenos días") }
                 }
             }
         }
-        compose.mainClock.advanceTimeBy(64)
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/home_mochy_${name}_${appearance.lowercase()}.png")
     }
 
     private fun songs() = listOf("Otra frecuencia", "Luz de noviembre", "Mar abierto", "Órbita").mapIndexed { i, title ->

@@ -47,10 +47,20 @@ data class HomeUiState(
     /** Lo que suena (héroe del tema Ondara, v8). */
     val nowPlaying: Song? = null,
     val isPlaying: Boolean = false,
+    val randomSong: Song? = null,
 ) {
     /** Canción del héroe: la que suena o, si no hay, la última escuchada («Continuar»). */
     val heroSong: Song? get() = nowPlaying ?: recent.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
     val beginner: Boolean get() = historyLoaded && settings != null && !hasHistory && !connected
+}
+
+/** Reúne las pistas disponibles en Inicio, incluida la que ya está sonando. */
+internal fun HomeUiState.randomMusicCandidates(): Sequence<Song> = sequence {
+    yieldAll(recent.asSequence().filterIsInstance<MusicItem.SongItem>().map { it.song })
+    yieldAll(shelves.asSequence().flatMap { it.items }.filterIsInstance<MusicItem.SongItem>().map { it.song })
+    yieldAll(personal.topPicks.asSequence().map { it.item }.filterIsInstance<MusicItem.SongItem>().map { it.song })
+    yieldAll(personal.replay)
+    nowPlaying?.let { yield(it) }
 }
 
 sealed interface HomeEvent {
@@ -60,6 +70,7 @@ sealed interface HomeEvent {
     data class Navigate(val nav: Nav) : HomeEvent
     data object DismissBanner : HomeEvent
     data object PlayReplay : HomeEvent
+    data object PlayRandom : HomeEvent
 
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
     data object HeroPlay : HomeEvent
@@ -110,8 +121,21 @@ class HomeViewModel @Inject constructor(
                 if (current.nowPlaying != null) player.togglePlayPause()
                 else current.heroSong?.let { player.play(listOf(it), context = PlaybackContext("Inicio", "Continuar")) }
             }
+            HomeEvent.PlayRandom -> playRandom()
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
         }
+    }
+
+    /** Elige la pista inicial y deja el resto de la cola en aleatorio. O(n) en tiempo y espacio. */
+    private fun playRandom() {
+        val current = state.value
+        val songs = current.randomMusicCandidates().distinctBy { it.id }.toList()
+        if (songs.isEmpty()) return
+        val previous = current.nowPlaying ?: current.randomSong
+        val choices = songs.indices.filter { songs[it].id != previous?.id }.ifEmpty { songs.indices.toList() }
+        val start = choices.random()
+        setState { copy(randomSong = songs[start]) }
+        player.play(songs, start, shuffle = true, context = PlaybackContext("Inicio", "Música aleatoria"))
     }
 
     /** Filtra el carrusel una vez para reproducir sus canciones desde la elegida. O(n) en tiempo y espacio. */
