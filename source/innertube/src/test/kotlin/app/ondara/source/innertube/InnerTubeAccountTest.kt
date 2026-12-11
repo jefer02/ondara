@@ -50,6 +50,21 @@ class InnerTubeAccountTest {
     // ---- Parseo --------------------------------------------------------------------------------
 
     @Test
+    fun `home keeps the first page when the continuation fails`() = runTest {
+        var requestedContinuation = false
+        val client = client(cookie = "") { request ->
+            if (request.url.parameters["continuation"] == null) {
+                json(fixtureText("home"))
+            } else {
+                requestedContinuation = true
+                json("{}", HttpStatusCode.BadRequest)
+            }
+        }
+        assertEquals(InnerTubeParser.shelves(fixture("home")), client.home())
+        assertTrue(requestedContinuation)
+    }
+
+    @Test
     fun `new releases yield titled shelves with albums and videos`() {
         val shelves = InnerTubeParser.newReleases(fixture("new_releases"))
         assertTrue(shelves.size >= 2)

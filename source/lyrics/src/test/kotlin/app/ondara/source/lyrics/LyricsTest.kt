@@ -58,6 +58,16 @@ class LyricsTest {
         assertTrue(lyrics.wordSynced)
     }
 
+    @Test
+    fun `enhanced lrc applies the same offset to lines and words`() {
+        for (offset in listOf(350L, -250L)) {
+            val line = LrcParser.parse("[offset:$offset]\n[00:01]<00:01>Hoy <00:02>sí\n[00:03]fin", "t")!!.lines.first()
+            assertEquals(line.startMs, line.words.first().startMs)
+            assertEquals(2000L - offset, line.words.first().endMs)
+            assertEquals(line.endMs, line.words.last().endMs)
+        }
+    }
+
     private fun encodeKrc(text: String): String {
         val key = intArrayOf(64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105)
         val deflater = Deflater().apply { setInput(text.toByteArray()); finish() }

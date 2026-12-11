@@ -183,6 +183,11 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Calidad de streaming", subtitle = "Wi-Fi: ${qualityLabel(settings.streamQuality)} · Datos: ${qualityLabel(settings.streamQualityMobile)}",
                 icon = OndaraIcons.Wave,
                 onClick = { dialog = Dialog.STREAM_QUALITY }) }
+        item(key = "automix", contentType = "setting") {
+            SettingRow("Automix", subtitle = "Sincroniza el ritmo entre canciones compatibles", icon = OndaraIcons.Shuffle) {
+                OndaraSwitch(settings.autoMix, { enabled -> update { it.copy(autoMix = enabled) } })
+            }
+        }
         item(key = "setting-5", contentType = "setting") {
             SettingRow("Crossfade", subtitle = if (settings.crossfadeSeconds == 0) "Desactivado · reproducción sin pausas (gapless)" else "${settings.crossfadeSeconds} s · curva de igual potencia",
                 icon = OndaraIcons.Shuffle)
@@ -288,6 +293,11 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         item(key = "tutorial", contentType = "setting") {
             SettingRow("Ver tutorial", subtitle = "Los gestos del reproductor, paso a paso",
                 icon = OndaraIcons.Play, onClick = { onNavigate(Nav.Tutorial) }) }
+        item(key = "updates", contentType = "setting") {
+            SettingRow("Buscar actualizaciones", subtitle = "Comprueba si hay una nueva versión de Ondara",
+                icon = OndaraIcons.Download,
+                onClick = { onNavigate(Nav.CheckUpdates) })
+        }
         item(key = "about", contentType = "setting") {
             SettingRow("Acerca de Ondara",
                 icon = OndaraIcons.Info,

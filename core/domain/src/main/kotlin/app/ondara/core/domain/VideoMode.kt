@@ -11,7 +11,7 @@ sealed interface VideoModeState {
     data class Loading(val songId: String) : VideoModeState
     data class Playing(val songId: String) : VideoModeState
 
-    /** La canción actual no tiene vídeo: fondo normal y aviso breve; el modo sigue pedido. */
+    /** La canción actual no tiene vídeo: fondo normal; el modo sigue pedido. */
     data class Unavailable(val songId: String) : VideoModeState
     data class Error(val songId: String, val message: String) : VideoModeState
 
@@ -46,7 +46,7 @@ data class VideoModeTransition(val state: VideoModeState, val effects: List<Vide
  * - Loading/Playing → Toggle → Off (+Release).
  * - Loading(id) → FirstFrame(id) → Playing(id) (crossfade en la UI). Un FirstFrame de otra canción se ignora.
  * - Cualquier estado pedido → SongChanged con vídeo → Loading(nuevo) (+Release +Load); sin vídeo →
- *   Unavailable (+Release +Notify), que vuelve a Loading en cuanto otra canción tenga vídeo.
+ *   Unavailable (+Release), que vuelve a Loading en cuanto otra canción tenga vídeo.
  * - Loading/Playing(id) → Failed(id) → Error (+Release); el audio nunca se toca.
  */
 object VideoModeMachine {
@@ -85,11 +85,11 @@ object VideoModeMachine {
             is VideoModeState.Playing -> state.songId
             else -> null
         }
-        if (current == id) return VideoModeTransition(state)
+        if (current == id && event.hasVideo) return VideoModeTransition(state)
         return if (event.hasVideo) {
             VideoModeTransition(VideoModeState.Loading(id), listOf(VideoModeEffect.Release, VideoModeEffect.Load(id)))
         } else {
-            VideoModeTransition(VideoModeState.Unavailable(id), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("Esta canción no tiene vídeo")))
+            VideoModeTransition(VideoModeState.Unavailable(id), listOf(VideoModeEffect.Release))
         }
     }
 }
@@ -146,7 +146,7 @@ interface VideoModeController {
     /** La canción actual tiene vídeo (el selector solo se muestra entonces). */
     val available: StateFlow<Boolean>
 
-    /** Aviso breve pendiente ("Esta canción no tiene vídeo"); `null` tras mostrarlo. */
+    /** Aviso de error al cargar el vídeo musical; `null` tras mostrarlo. */
     val notice: StateFlow<String?>
 
     /** Proporción del vídeo (ancho, alto) para el recorte; 0 si se desconoce. */

@@ -24,6 +24,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -118,7 +119,15 @@ class InnerTubeClient(
         var token = InnerTubeParser.sectionContinuation(json)
         var left = continuations
         while (token != null && left-- > 0) {
-            json = call("browse", continuation = token) {}
+            json = try {
+                call("browse", continuation = token) {}
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // Una página adicional fallida no descarta un inicio que ya tiene contenido.
+                if (shelves.none { it.items.isNotEmpty() }) throw error
+                break
+            }
             shelves += InnerTubeParser.shelves(json)
             token = InnerTubeParser.sectionContinuation(json)
         }

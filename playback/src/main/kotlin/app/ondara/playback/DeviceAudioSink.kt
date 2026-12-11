@@ -44,6 +44,7 @@ internal class DeviceAudioSink(
     private val internal: ((Format, Int?, String?, Boolean) -> HqPlan?)? = null,
     private val dspChain: (DspChainConfig) -> DspPort? = DspPort::native,
     private val dsdConverter: (channels: Int, dsdRate: Int) -> DspPort? = DsdPort::create,
+    private val mix: SinkMix? = null,
     private val needsProcessing: () -> Boolean,
 ) : AudioSink {
     /** Etapa HQ activa delante de [highResolution] (ruta PROCESSED de una salida interna), o `null`. */
@@ -54,6 +55,7 @@ internal class DeviceAudioSink(
     private var configuration: Configuration? = null
     private var pending: Configuration? = null
     private var bufferInFlight: ByteBuffer? = null
+    private var mixedBuffer: ByteBuffer? = null
     private var initialPosition = 0
     private var androidPresentationTimeUs = C.TIME_UNSET
     private var listener: AudioSink.Listener? = null
@@ -194,14 +196,25 @@ internal class DeviceAudioSink(
             bufferInFlight = buffer
             initialPosition = buffer.position()
             androidPresentationTimeUs = presentationTimeUs
+            val format = configuration?.sink?.format
+            mixedBuffer = if (active !== direct && !directRequested() && format != null &&
+                format.dopMarker() == null && format.encoderDelay == 0 && format.encoderPadding == 0) {
+                mix?.buffer(buffer, presentationTimeUs, format)?.takeUnless { it === buffer }
+            } else null
+            if (buffer.position() != initialPosition && format != null) {
+                val frameBytes = checkNotNull(UsbPcm.from(format)).bytes * format.channelCount
+                androidPresentationTimeUs += (buffer.position() - initialPosition) / frameBytes * C.MICROS_PER_SECOND / format.sampleRate
+            }
         }
-        stage?.let { return finishBuffer(it.handle(buffer, androidPresentationTimeUs, writeActive)) }
+        val audio = mixedBuffer ?: buffer
+        if (!audio.hasRemaining() && buffer.position() != initialPosition) return finishBuffer(true)
+        stage?.let { return finishBuffer(it.handle(audio, androidPresentationTimeUs, writeActive)) }
         if (active === direct) {
             val consumed = direct.failure == null && direct.handleBuffer(buffer, presentationTimeUs, count)
             if (direct.failure == null || consumed) return finishBuffer(consumed)
             fallBack(buffer, presentationTimeUs)
         }
-        return finishBuffer(active.handleBuffer(buffer, androidPresentationTimeUs, count))
+        return finishBuffer(active.handleBuffer(audio, androidPresentationTimeUs, count))
     }
 
     /** Pista siguiente con el mismo formato en el DAC: sin vaciar ni reabrir (gapless real). O(1). */
@@ -233,7 +246,11 @@ internal class DeviceAudioSink(
     }
 
     private fun finishBuffer(consumed: Boolean): Boolean {
-        if (consumed) bufferInFlight = null
+        if (consumed) {
+            if (mixedBuffer != null) bufferInFlight?.let { it.position(it.limit()) }
+            mixedBuffer = null
+            bufferInFlight = null
+        }
         return consumed
     }
 
@@ -253,7 +270,11 @@ internal class DeviceAudioSink(
         playing = false
         active.pause()
     }
+    internal fun registerMixStream(offsetUs: Long, uid: Any) = mix?.stream(offsetUs, uid)
+
     override fun flush() {
+        mix?.flush()
+        mixedBuffer = null
         val reselect = active === direct || pending != null || directRequested()
         active.flush()
         stage?.flush()
@@ -299,7 +320,10 @@ internal class DeviceAudioSink(
     override fun setAuxEffectInfo(info: AuxEffectInfo) = sinks.forEach { with(it) { setAuxEffectInfo(info) } }
     override fun setPreferredDevice(device: AudioDeviceInfo?) = sinks.forEach { with(it) { setPreferredDevice(device) } }
     override fun setVirtualDeviceId(id: Int) = sinks.forEach { with(it) { setVirtualDeviceId(id) } }
-    override fun setOutputStreamOffsetUs(offset: Long) = sinks.forEach { with(it) { setOutputStreamOffsetUs(offset) } }
+    override fun setOutputStreamOffsetUs(offset: Long) {
+        mix?.offsetUs = offset
+        sinks.forEach { with(it) { setOutputStreamOffsetUs(offset) } }
+    }
     override fun getAudioTrackBufferSizeUs() = active.audioTrackBufferSizeUs
     override fun enableTunnelingV21() = sinks.forEach { with(it) { enableTunnelingV21() } }
     override fun disableTunneling() = sinks.forEach { with(it) { disableTunneling() } }

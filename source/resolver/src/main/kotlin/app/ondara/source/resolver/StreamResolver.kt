@@ -16,6 +16,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Un motor capaz de convertir un `videoId` en una URL de audio (patrón Strategy). */
 interface StreamStrategy {
     val name: String
+    val enabled: Boolean get() = true
     suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream>
 }
 
@@ -37,7 +38,7 @@ class StreamResolver(
     private val cache: ResolvedStreamCache,
     private val videoCache: ResolvedVideoCache = ResolvedVideoCache(),
     private val graceMs: Long = 800,
-    private val timeoutMs: Long = 4_000,
+    private val timeoutMs: Long = 20_000,
     private val clockMs: () -> Long = PerfLog::now,
     /**
      * Estrategias de vídeo, en orden. Por defecto, las de audio que saben de vídeo. En la app solo NewPipe:
@@ -82,9 +83,23 @@ class StreamResolver(
         val preferYoutube = youtubeFirst()
         val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
-            cache.get(key)?.takeIf { failed != null && it.source != failed.source } ?: run {
+            cache.get(key)?.takeIf { failed != null && it.url != failed.url } ?: run {
                 cache.invalidate(key)
-                runChain(videoId, quality, preferYoutube, skip = failed?.source).also { cache.put(key, it) }
+                val fresh = try {
+                    runChain(videoId, quality, preferYoutube, skip = failed?.source)
+                } catch (alternatives: StreamUnavailableException) {
+                    // Un enlace firmado puede caducar aunque su proveedor siga disponible.
+                    val original = strategies.firstOrNull { it.enabled && it.name == failed?.source } ?: throw alternatives
+                    attempt(videoId, "audio/${original.name}", PerfLog.event(videoId), timeoutMs) {
+                        original.resolve(videoId, quality).getOrThrow().also {
+                            check(it.url.isNotBlank() && it.url != failed?.url && cache.usable(it)) { "El enlace de audio sigue caducado" }
+                        }
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        throw StreamUnavailableException(videoId, alternatives.errors + error)
+                    }
+                }
+                fresh.also { cache.put(key, it) }
             }
         }
     }
@@ -152,7 +167,7 @@ class StreamResolver(
     }
 
     private suspend fun runChain(videoId: String, quality: AudioQuality, preferYoutube: Boolean, skip: String?): ResolvedStream {
-        val eligible = strategies.filter { it.name != skip }
+        val eligible = strategies.filter { it.enabled && it.name != skip }
         val ordered = if (preferYoutube) eligible.sortedBy { it.name == "extension" } else eligible
         return race(videoId, "audio", ordered.map { it.name }, timeoutMs) { index ->
             ordered[index].resolve(videoId, quality).getOrThrow().also {

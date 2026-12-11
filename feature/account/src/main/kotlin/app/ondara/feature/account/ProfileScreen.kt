@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.ondara.core.designsystem.component.*
@@ -84,10 +86,14 @@ fun ProfileScreen(
         bentoModifier = Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) },
         onChooseAvatar = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onShowCard = { showCard = true },
+        onNavigate = onNavigate,
+        accounts = { ConnectedAccounts(onNavigate) },
     )
     if (showCard) {
         val prefs = state.settings
-        ProfileCardScreen(prefs.profileName, prefs.avatarPath, prefs.profileTag, prefs.joinedAtMs, onBack = { showCard = false })
+        Dialog(onDismissRequest = { showCard = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            ProfileCardScreen(prefs.profileName, prefs.avatarPath, prefs.profileTag, prefs.joinedAtMs, onBack = { showCard = false })
+        }
     }
 }
 
@@ -95,9 +101,13 @@ fun ProfileScreen(
 internal fun ProfileContent(
     state: ProfileUiState, onEvent: (ProfileEvent) -> Unit, modifier: Modifier = Modifier,
     bentoModifier: Modifier = Modifier, onChooseAvatar: () -> Unit = {}, onShowCard: () -> Unit = {},
+    onNavigate: (Nav) -> Unit = {},
+    accounts: @Composable () -> Unit = {},
 ) {
     val event = onEvent
-    ScreenScaffold("Perfil", modifier, onBack = { event(ProfileEvent.Back) }, actions = {
+    if (OndaraTheme.mochyChrome) {
+        OndaraProfile(state, event, onNavigate, onChooseAvatar, onShowCard, modifier, bentoModifier, accounts)
+    } else ScreenScaffold("Perfil", modifier, onBack = { event(ProfileEvent.Back) }, actions = {
         OndaraIconButton(OndaraIcons.Person, "Ver mi tarjeta", onShowCard)
         OndaraIconButton(OndaraIcons.Edit, "Editar perfil", { event(ProfileEvent.Edit) })
         OndaraIconButton(OndaraIcons.Share, "Compartir perfil", { event(ProfileEvent.Share) }, enabled = !state.loading)
@@ -105,6 +115,15 @@ internal fun ProfileContent(
         item(key = "bento", contentType = "perfil") {
             if (state.loading) Skeleton(Modifier.fillMaxWidth().height(OndaraTheme.spacing.touch * 8))
             else ProfileBento(state, { event(ProfileEvent.Play) }, onChooseAvatar, { event(ProfileEvent.Edit) }, bentoModifier)
+        }
+        item(key = "accounts") { accounts() }
+        item(key = "options") {
+            Column {
+                SettingRow("Apariencia", onClick = { onNavigate(Nav.Themes) })
+                SettingRow("Ajustes", onClick = { onNavigate(Nav.Settings) })
+                SettingRow("Descargas", onClick = { onNavigate(Nav.Downloads) })
+                SettingRow("Acerca de Ondara", onClick = { onNavigate(Nav.About) })
+            }
         }
         item(key = "error", contentType = "error") { ErrorMessage(state.error) }
     }

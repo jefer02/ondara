@@ -28,6 +28,11 @@ internal fun CrossmixContent(settings: UserSettings, update: ((UserSettings) -> 
         else -> CrossmixMode.MANUAL_CROSSFADE
     }
     ScreenScaffold("Transiciones", onBack = { onNavigate(Nav.Back) }) {
+        item {
+            SettingRow("Automix", subtitle = "Sincroniza canciones compatibles. El fundido elegido se usa como alternativa.", trailing = {
+                OndaraSwitch(settings.autoMix, { enabled -> update { it.copy(autoMix = enabled) } })
+            })
+        }
         item { SettingRow("Sin fundido", subtitle = if (seconds == 0) "Activo · reproducción sin pausas" else "Reproducción sin pausas",
             onClick = { update { it.copy(crossfadeSeconds = 0) } }) }
         item {

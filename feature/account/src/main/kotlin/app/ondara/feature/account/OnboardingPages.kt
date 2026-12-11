@@ -25,12 +25,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.ui.ProfileBadge
 
 /** 1 · Crear perfil: nombre de usuario y foto sobre la tarjeta de identidad, que sigue la inclinación del teléfono. */
 @Composable
 internal fun ProfilePage(
     card: CardInfo,
     effects: Boolean,
+    badge: ProfileBadge,
     onUsernameChange: (String) -> Unit,
     onPhotoClick: () -> Unit,
     onNext: () -> Unit,
@@ -50,18 +53,19 @@ internal fun ProfilePage(
         Spacer(Modifier.height(10.dp))
         OnbTextField(card.username, { onUsernameChange(it.take(MAX_USERNAME)) }, "usuario")
         Spacer(Modifier.height(24.dp))
-        OnbPrompt("¡Elige una foto de perfil aquí!")
+        OnbPrompt("Añade una foto de perfil")
         Spacer(Modifier.height(12.dp))
         val tilt = rememberDeviceTilt(enabled = effects)
-        ProfileIdCard(
-            card,
-            onPhotoClick = onPhotoClick,
-            modifier = Modifier.graphicsLayer {
-                rotationX = tilt.rotationX
-                rotationY = tilt.rotationY
-                cameraDistance = 14f * density
-            },
-        )
+        val cardModifier = Modifier.graphicsLayer {
+            rotationX = tilt.rotationX
+            rotationY = tilt.rotationY
+            cameraDistance = 14f * density
+        }
+        if (OndaraTheme.mochyChrome) {
+            ProfileIdentity(badge.copy(name = card.username.trim()), card.cardNumber, card.joinedText, onPhotoClick, cardModifier)
+        } else {
+            ProfileIdCard(card, onPhotoClick = onPhotoClick, modifier = cardModifier)
+        }
     }
 }
 

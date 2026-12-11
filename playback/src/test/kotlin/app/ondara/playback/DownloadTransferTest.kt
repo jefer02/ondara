@@ -3,11 +3,15 @@ package app.ondara.playback
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.Song
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -99,6 +103,25 @@ class DownloadTransferTest {
     @Test fun reproduceSinAbrirLaFuenteQueResuelveUrls() = runBlocking {
         transfer { it.reply(200, bytes) }.download()
         assertArrayEquals(bytes, readOffline())
+    }
+
+    @Test fun unHuecoDeCacheResuelveElIdOriginalConCaracteresReservados() {
+        val id = "srv.test:carpeta/pista?x#1@HIGH"
+        val key = streamKey(id, AudioQuality.HIGH)
+        val item = Song(id, "Prueba").toMediaItem()
+        val spec = DataSpec.Builder().setUri(requireNotNull(item.localConfiguration).uri).setKey(id).build()
+        val factory = CacheDataSource.Factory().setCache(cache).setCacheKeyFactory { key }
+            .setUpstreamDataSourceFactory {
+                val source = ByteArrayDataSource(bytes)
+                object : DataSource by source {
+                    override fun open(dataSpec: DataSpec): Long {
+                        assertEquals(key, dataSpec.key)
+                        assertEquals(id, dataSpec.streamSongId())
+                        return source.open(dataSpec)
+                    }
+                }
+            }
+        assertArrayEquals(bytes, DataSourceInputStream(factory.createDataSource(), spec).use { it.readBytes() })
     }
 
     private fun readOffline(): ByteArray {

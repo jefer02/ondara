@@ -101,7 +101,7 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     .build()
 
 private fun Song.playbackUri(): Uri {
-    if (!isLocal) return "$SONG_SCHEME://song/$id".toUri()
+    if (!isLocal) return Uri.Builder().scheme(SONG_SCHEME).authority("song").appendPath(id).build()
     val value = id.removePrefix(Song.LOCAL_PREFIX)
     return (if (value.startsWith("content://")) value else Uri.decode(value)).toUri().takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: Uri.EMPTY
 }
@@ -222,10 +222,10 @@ class PlayerFactory @Inject constructor(
      * dos pistas distintas, y la clave se conoce **antes** de resolver la URL, así que un prefijo
      * precargado se lee sin tocar la red. O(1).
      */
-    private fun streamingFactory(upstream: DataSource.Factory, quality: () -> AudioQuality = ::effectiveStreamQuality) =
+    private fun streamingFactory(upstream: DataSource.Factory, quality: AudioQuality) =
         CacheDataSource.Factory()
             .setCache(caches.streaming).setUpstreamDataSourceFactory(upstream)
-            .setCacheKeyFactory { spec -> (spec.key ?: spec.uri.toString()).let { key -> streamKey(key, keyQuality(key, quality())) } }
+            .setCacheKeyFactory { spec -> (spec.key ?: spec.uri.toString()).let { key -> streamKey(key, keyQuality(key, quality)) } }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /**
@@ -233,10 +233,13 @@ class PlayerFactory @Inject constructor(
      * Los documentos `content://` los abre `DefaultDataSource`.
      */
     fun dataSourceFactory(): DataSource.Factory {
-        val network = ResolvingDataSource.Factory(OkHttpDataSource.Factory(okHttp), ::resolve)
-        val remote = DefaultDataSource.Factory(context, streamingFactory(network))
-        val uncached = DefaultDataSource.Factory(context, network)
+        val http = OkHttpDataSource.Factory(okHttp)
         return DataSource.Factory {
+            // Una fuente conserva el mismo formato al abrir más rangos, incluso al pasar de Wi-Fi a datos.
+            val quality = effectiveStreamQuality()
+            val network = ResolvingDataSource.Factory(http) { spec -> resolve(spec, quality) }
+            val remote = DefaultDataSource.Factory(context, streamingFactory(network, quality))
+            val uncached = DefaultDataSource.Factory(context, network)
             val cached = downloadOrStream(caches.downloads, remote.createDataSource())
             FirstByteSource(RoutingDataSource(cached, uncached.createDataSource()) { spec ->
                 spec.key?.let(::providerFor)?.capabilities?.cacheAllowed == false
@@ -256,7 +259,7 @@ class PlayerFactory @Inject constructor(
         val stream = resolver.resolve(id, quality)
         val bytes = minOf(256L * 1024, stream.contentLength?.takeIf { it > 0 } ?: Long.MAX_VALUE)
         val spec = DataSpec.Builder().setUri(stream.url).setKey(id).setLength(bytes).build()
-        streamingFactory(OkHttpDataSource.Factory(okHttp)) { quality }.warm(spec)
+        streamingFactory(OkHttpDataSource.Factory(okHttp), quality).warm(spec)
     }
 
     /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
@@ -273,11 +276,10 @@ class PlayerFactory @Inject constructor(
     }
 
     /** Solo se llama cuando falta un tramo en ambas cachés: resuelve la URL conservando la clave. */
-    private fun resolve(spec: DataSpec): DataSpec {
-        if (spec.uri.scheme != SONG_SCHEME) return spec
-        val id = spec.key ?: spec.uri.lastPathSegment ?: return spec
-        if (id.startsWith(SERVER_PREFIX)) return resolveProvider(spec, id, effectiveStreamQuality())
-        val quality = effectiveStreamQuality().forYouTube()
+    private fun resolve(spec: DataSpec, requested: AudioQuality): DataSpec {
+        val id = spec.streamSongId() ?: return spec
+        if (id.startsWith(SERVER_PREFIX)) return resolveProvider(spec, id, requested)
+        val quality = requested.forYouTube()
         val stream = try {
             resolver.cached(id, quality) ?: runBlocking { resolver.resolve(id, quality) }
         } catch (e: Exception) {
@@ -285,7 +287,12 @@ class PlayerFactory @Inject constructor(
             throw java.io.IOException(e.message, e)
         }
         selections.put(id, StreamSelection(quality, stream))
-        return spec.withUri(stream.url.toUri())
+        val resolved = spec.withUri(stream.url.toUri())
+        // Algunos CDN rechazan bytes=N- al continuar tras el prefijo precargado.
+        val remaining = stream.contentLength?.minus(spec.position)
+        return if (spec.length == C.LENGTH_UNSET.toLong() && remaining != null && remaining > 0) {
+            resolved.buildUpon().setLength(remaining).build()
+        } else resolved
     }
 
     /**
@@ -304,7 +311,9 @@ class PlayerFactory @Inject constructor(
         return spec.buildUpon().setUri(chosen.url.toUri()).setHttpRequestHeaders(spec.httpRequestHeaders + chosen.headers).build()
     }
 
-    fun create(handleAudioFocus: Boolean): ExoPlayer {
+    fun create(handleAudioFocus: Boolean): ExoPlayer = create(handleAudioFocus, null)
+
+    internal fun create(handleAudioFocus: Boolean, transition: MixTransition?): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
                 // La ruta de alta resolución solo se usa cuando el EQ no procesa (o con bit a bit): sin su
@@ -322,6 +331,7 @@ class PlayerFactory @Inject constructor(
                 return DeviceAudioSink(
                     sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested },
                     internal = internal?.let { route -> route::plan },
+                    mix = transition?.let { SinkMix(it) { routes.cleanAudioRequested } },
                 ) {
                     !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence ||
                         settings.value.audioLab.rate != 1f || settings.value.audioLab.pitch != 1f)
@@ -378,6 +388,10 @@ class PlayerFactory @Inject constructor(
     }
 }
 
+/** La clave que Media3 pasa al upstream incluye la calidad; la URI conserva el id original. */
+@OptIn(UnstableApi::class)
+internal fun DataSpec.streamSongId(): String? = uri.takeIf { it.scheme == SONG_SCHEME }?.lastPathSegment
+
 internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}"
 
 /**
@@ -391,6 +405,14 @@ private class LosslessFloatAudioRenderer(
     fallback: Boolean, handler: android.os.Handler, listener: AudioRendererEventListener, private val sink: AudioSink,
     private val directRequested: () -> Boolean,
 ) : MediaCodecAudioRenderer(context, factory, selector, fallback, handler, listener, sink) {
+    override fun onStreamChanged(
+        formats: Array<out Format>, startPositionUs: Long, offsetUs: Long,
+        mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId,
+    ) {
+        (sink as? DeviceAudioSink)?.registerMixStream(offsetUs, mediaPeriodId.periodUid)
+        super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+    }
+
     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float): MediaFormat {
         val media = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
         if (format.sampleMimeType !in LOSSLESS_MIMES && media.containsKey(MediaFormat.KEY_PCM_ENCODING)) {

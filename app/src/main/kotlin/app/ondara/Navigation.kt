@@ -3,7 +3,7 @@ package app.ondara
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -25,7 +25,7 @@ import app.ondara.feature.album.AlbumScreen
 import app.ondara.feature.library.LibraryCategoryScreen
 import app.ondara.feature.news.NewsScreen
 import app.ondara.feature.player.PlayerSettingsScreen
-import app.ondara.feature.player.PlayerTutorial
+import app.ondara.feature.player.PlayerTutorialRoute
 import app.ondara.feature.settings.AudioLab
 import app.ondara.feature.settings.AudioEffectsScreen
 import app.ondara.feature.settings.AudioPassScreen
@@ -136,6 +136,8 @@ fun OndaraNavHost(
 ) {
     val motion = OndaraTheme.motion
     val duration = if (motion.reduced) 150 else motion.mediumMs
+    val tabEnter = if (motion.reduced) fadeIn(tween(duration)) else
+        fadeIn(tween(motion.fastMs)) + slideInVertically(tween(motion.fastMs)) { it / 60 }
     NavHost(
         navController = navController,
         startDestination = HomeRoute,
@@ -148,24 +150,24 @@ fun OndaraNavHost(
             if (motion.reduced) fadeOut(tween(duration)) else fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { it / 10 } + scaleOut(tween(duration), 0.97f)
         },
     ) {
-        composable<HomeRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { HomeScreen(onNavigate, scrollRequest = homeScrollRequest) }
-        composable<HubRoute> {
+        composable<HomeRoute>(enterTransition = { tabEnter }) { HomeScreen(onNavigate, scrollRequest = homeScrollRequest) }
+        composable<HubRoute>(enterTransition = { tabEnter }) {
             if (OndaraTheme.mochyChrome) {
                 app.ondara.feature.settings.OndaraHub(onNavigate)
             } else {
                 LaunchedEffect(Unit) { navController.popBackStack(HomeRoute, inclusive = false) }
             }
         }
-        composable<SearchRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { SearchScreen(onNavigate) }
-        composable<LibraryRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { LibraryScreen(onNavigate) }
-        composable<NewsRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { NewsScreen(onNavigate) }
-        composable<RadioRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { RadioScreen(onNavigate) }
+        composable<SearchRoute>(enterTransition = { tabEnter }) { SearchScreen(onNavigate) }
+        composable<LibraryRoute>(enterTransition = { tabEnter }) { LibraryScreen(onNavigate) }
+        composable<NewsRoute>(enterTransition = { tabEnter }) { NewsScreen(onNavigate) }
+        composable<RadioRoute>(enterTransition = { tabEnter }) { RadioScreen(onNavigate) }
         composable<LibraryCategoryRoute> { LibraryCategoryScreen(it.toRoute<LibraryCategoryRoute>().category, onNavigate) }
         composable<ProfileRoute> { ProfileScreen(onNavigate) }
         composable<OnboardingRoute> {
-            OnboardingScreen(onFinished = onOnboardingFinished, onNavigate = onNavigate, tutorial = { done -> PlayerTutorial(done) })
+            OnboardingScreen(onFinished = onOnboardingFinished, onNavigate = onNavigate, tutorial = { done -> PlayerTutorialRoute(done) })
         }
-        composable<TutorialRoute> { PlayerTutorial(onDone = { onNavigate(Nav.Back) }) }
+        composable<TutorialRoute> { PlayerTutorialRoute(onDone = { onNavigate(Nav.Back) }) }
         composable<SpotifyConnectRoute> { SpotifyConnectScreen(onNavigate) }
         composable<UnmatchedRoute> { UnmatchedScreen(onNavigate) }
         composable<AboutRoute> { AboutScreen(onNavigate) }

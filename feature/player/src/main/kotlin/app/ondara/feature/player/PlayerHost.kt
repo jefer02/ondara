@@ -4,14 +4,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -34,7 +36,12 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.core.designsystem.component.rememberHaptics
@@ -44,6 +51,22 @@ import app.ondara.core.ui.MiniPlayer
 import app.ondara.core.ui.Nav
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun coverBoundsTransform(): androidx.compose.animation.BoundsTransform {
+    val reduced = OndaraTheme.motion.reduced
+    val lite = OndaraTheme.lite
+    return remember(reduced, lite) {
+        androidx.compose.animation.BoundsTransform { _, _ ->
+            when {
+                reduced -> tween(150)
+                lite -> tween(440)
+                else -> tween(650, delayMillis = 65, easing = androidx.compose.animation.core.CubicBezierEasing(.18f, .72f, .2f, 1f))
+            }
+        }
+    }
+}
 
 internal const val KEY_ARTWORK = "player-artwork"
 internal const val KEY_TITLE = "player-title"
@@ -81,7 +104,24 @@ fun PlayerHost(
     val player = state.player
     if (player.current == null) return
 
+    if (expanded) {
+        val view = LocalView.current
+        val window = view.context.findActivity()?.window
+        DisposableEffect(window, view) {
+            val bars = WindowInsetsCompat.Type.systemBars()
+            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+            val previousBehavior = controller?.systemBarsBehavior
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(bars)
+            onDispose {
+                controller?.show(bars)
+                if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
+            }
+        }
+    }
+
     val motion = OndaraTheme.motion
+    val settleMs = if (OndaraTheme.lite) 480 else 760
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val seekable = remember { SeekableTransitionState(expanded) }
@@ -92,13 +132,13 @@ fun PlayerHost(
 
     LaunchedEffect(expanded) {
         if (seekable.currentState != expanded || seekable.targetState != expanded) {
-            seekable.animateTo(expanded, if (motion.reduced) tween(150) else spring(motion.dampingRatio.coerceAtLeast(0.8f), motion.stiffness * 0.7f))
+            seekable.animateTo(expanded, if (motion.reduced) tween(150) else tween(settleMs))
         }
     }
     BackHandler(enabled = expanded) { onExpandedChange(false) }
 
     // Gesto compartido por ambos estados: arrastrar hacia arriba expande, hacia abajo colapsa.
-    val dragModifier = Modifier.pointerInput(Unit) {
+    val dragModifier = Modifier.pointerInput(screenHeight, motion, settleMs) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             dragFraction = 0f
@@ -119,12 +159,15 @@ fun PlayerHost(
                     move(change.positionChange().y)
                     change.consume()
                 }
-                val target = if (completed && dragFraction > 0.22f) !currentExpanded else currentExpanded
-                if (target != currentExpanded) haptics.edge()
-                scope.launch {
-                    seekable.animateTo(target, if (motion.reduced) tween(150) else spring(0.85f, motion.stiffness * 0.7f))
+                val target = if (completed && dragFraction * screenHeight * 0.7f >= 56.dp.toPx()) !currentExpanded else currentExpanded
+                if (target != currentExpanded) {
+                    haptics.edge()
+                    onExpandedChange(target)
+                } else {
+                    scope.launch {
+                        seekable.animateTo(target, if (motion.reduced) tween(150) else tween(settleMs))
+                    }
                 }
-                onExpandedChange(target)
             }
         }
     }
@@ -132,7 +175,14 @@ fun PlayerHost(
     SharedTransitionLayout(modifier.fillMaxSize()) {
         transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
-            transitionSpec = { fadeIn(tween(motion.fastMs)) togetherWith fadeOut(tween(motion.fastMs)) },
+            transitionSpec = {
+                if (!targetState && !motion.reduced) {
+                    (EnterTransition.None togetherWith slideOutVertically(tween(motion.slowMs)) { it })
+                        .apply { targetContentZIndex = -1f }
+                } else {
+                    fadeIn(tween(motion.fastMs)) togetherWith fadeOut(tween(motion.fastMs))
+                }
+            },
             contentAlignment = Alignment.BottomCenter,
         ) { isExpanded ->
             if (isExpanded) {
@@ -204,7 +254,7 @@ private fun AnimatedMiniPlayer(
             onNext = onNext,
             onExpand = onExpand,
             modifier = modifier,
-            artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+            artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
             titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
             playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
         )

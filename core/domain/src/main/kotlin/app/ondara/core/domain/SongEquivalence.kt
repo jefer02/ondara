@@ -9,6 +9,9 @@ import java.util.Locale
 /** Tipo de vídeo con una posible versión de audio. O(1). */
 fun Song.isMusicVideo(): Boolean = videoType == MusicVideoType.OFFICIAL_VIDEO || videoType == MusicVideoType.USER_VIDEO
 
+/** Un vídeo en una cola antigua puede carecer de tipo en el catálogo. */
+fun Song.canResolveVideoClip(): Boolean = !isLocal && (isMusicVideo() || videoType == MusicVideoType.UNKNOWN)
+
 private val FEATURED = Regex("""\b(?:ft|feat)\.?\s.*$""")
 private val MARKS = Regex("\\p{M}+")
 private val SPACES = Regex("\\s+")

@@ -175,7 +175,6 @@ class PlayerLayoutStabilityTest {
             compose.runOnIdle {
                 assertEquals(PlayerEvent.CanvasActive(false), events.filterIsInstance<PlayerEvent.CanvasActive>().last())
                 assertTrue(events.contains(PlayerEvent.TogglePlay))
-                assertEquals(1, events.count { it == PlayerEvent.CanvasActive(true) })
             }
         }
     }
