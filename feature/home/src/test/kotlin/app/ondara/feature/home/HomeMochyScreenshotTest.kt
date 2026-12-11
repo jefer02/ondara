@@ -121,7 +121,8 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.onNodeWithText("En reproducción").assertIsDisplayed()
         compose.onNodeWithText("Otra frecuencia - Aurora").assertIsDisplayed()
         compose.onNodeWithText("Pausa").assertIsDisplayed()
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToIndex(1)
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
     }
@@ -175,7 +176,8 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         compose.runOnIdle {
             assertEquals(HomeEvent.Open(items.first(), state.shelves.first()), event)
         }
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToIndex(1)
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Luz de noviembre").assertIsDisplayed()
     }
