@@ -65,12 +65,12 @@ class StreamResolver(
     }
 
     /** Las descargas solicitan una URL nueva aun si la anterior sigue dentro del TTL. */
-    suspend fun resolveFresh(videoId: String, quality: AudioQuality): ResolvedStream {
+    suspend fun resolveFresh(videoId: String, quality: AudioQuality, timeoutMs: Long = this.timeoutMs): ResolvedStream {
         val preferYoutube = youtubeFirst()
         val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
             cache.invalidate(key)
-            runChain(videoId, quality, preferYoutube, skip = null).also { cache.put(key, it) }
+            runChain(videoId, quality, preferYoutube, skip = null, timeout = timeoutMs).also { cache.put(key, it) }
         }
     }
 
@@ -86,6 +86,24 @@ class StreamResolver(
                 cache.invalidate(key)
                 runChain(videoId, quality, preferYoutube, skip = failed?.source).also { cache.put(key, it) }
             }
+        }
+    }
+
+    /**
+     * Reintento tras un 403/410: resuelve saltándose la estrategia que falló (p. ej. InnerTube →
+     * NewPipe). O(k) llamadas en el peor caso.
+     */
+    suspend fun resolveSkipping(
+        videoId: String,
+        quality: AudioQuality,
+        skipped: String,
+        timeoutMs: Long = this.timeoutMs,
+    ): ResolvedStream {
+        val preferYoutube = youtubeFirst()
+        val key = cacheKey(videoId, quality, preferYoutube)
+        return locks.withKey(key) {
+            cache.invalidate(key)
+            runChain(videoId, quality, preferYoutube, skip = skipped, timeout = timeoutMs).also { cache.put(key, it) }
         }
     }
 
@@ -151,10 +169,16 @@ class StreamResolver(
         return result.getOrNull()
     }
 
-    private suspend fun runChain(videoId: String, quality: AudioQuality, preferYoutube: Boolean, skip: String?): ResolvedStream {
+    private suspend fun runChain(
+        videoId: String,
+        quality: AudioQuality,
+        preferYoutube: Boolean,
+        skip: String?,
+        timeout: Long = timeoutMs,
+    ): ResolvedStream {
         val eligible = strategies.filter { it.name != skip }
         val ordered = if (preferYoutube) eligible.sortedBy { it.name == "extension" } else eligible
-        return race(videoId, "audio", ordered.map { it.name }, timeoutMs) { index ->
+        return race(videoId, "audio", ordered.map { it.name }, timeout) { index ->
             ordered[index].resolve(videoId, quality).getOrThrow().also {
                 check(it.url.isNotBlank() && cache.usable(it)) { "URL de audio vacía o caducada" }
             }

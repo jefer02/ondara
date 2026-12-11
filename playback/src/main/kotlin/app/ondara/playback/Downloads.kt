@@ -260,11 +260,18 @@ class DownloadWorker @AssistedInject constructor(
      * URL a descargar: YouTube Music por el resolutor; servidores por su versión del nivel pedido. Las extensiones que
      * prohíben la caché tampoco permiten descargas.
      */
-    private suspend fun downloadUrl(id: String, quality: AudioQuality): DownloadSource {
+    private suspend fun downloadUrl(id: String, quality: AudioQuality, skipped: String? = null): DownloadSource {
         if (!id.startsWith(SERVER_PREFIX)) {
             val wanted = quality.forYouTube()
-            val stream = resolver.resolveFresh(id, wanted)
-            return DownloadSource(stream.url, "${stream.itag}:${stream.mimeType}:${stream.bitrate}", stream.contentLength?.takeIf { it > 0 })
+            // Las URLs de InnerTube (cliente IOS) rechazan los rangos que usan las descargas; se
+            // empieza por la estrategia que sí los acepta y se salta la que falló en cada reintento.
+            val stream = resolver.resolveSkipping(id, wanted, skipped ?: "innertube", RESOLVE_TIMEOUT_MS)
+            return DownloadSource(
+                stream.url,
+                "${stream.itag}:${stream.mimeType}:${stream.bitrate}",
+                stream.contentLength?.takeIf { it > 0 },
+                source = stream.source,
+            )
         }
         val provider = servers.providers.value.firstOrNull { id.startsWith(it.id + ":") } ?: error("El servidor de esta canción ya no está configurado")
         check(provider.capabilities.cacheAllowed) { "${provider.displayName} no permite descargas" }
@@ -295,7 +302,7 @@ class DownloadWorker @AssistedInject constructor(
                 val others = (dao.sumBytes() - (dao.get(id)?.bytes ?: 0)).coerceAtLeast(0)
                 val quota = if (limit > 0) (limit - others).coerceAtLeast(0) else Long.MAX_VALUE
                 val transfer = DownloadTransfer(caches.downloads, okHttp, { applicationContext.filesDir.usableSpace }, { quota })
-                val total = transfer.fetch(id, { downloadUrl(id, quality) }) { bytes, length ->
+                val total = transfer.fetch(id, { skipped -> downloadUrl(id, quality, skipped) }) { bytes, length ->
                     val next = (100.0 * bytes / length).toInt()
                     if (next != percent) {
                         percent = next
@@ -316,6 +323,7 @@ class DownloadWorker @AssistedInject constructor(
                 }
                 throw e
             } catch (e: Exception) {
+                android.util.Log.w(TAG, "No se pudo descargar $id (intento ${runAttemptCount + 1})", e)
                 val status = when {
                     e is StorageLimit -> DownloadStatus.AT_LIMIT
                     e is StorageFull -> DownloadStatus.NO_SPACE
@@ -375,6 +383,10 @@ class DownloadWorker @AssistedInject constructor(
         const val KEY_ID = "id"
         const val KEY_QUALITY = "quality"
         private const val CHANNEL = "downloads"
+        private const val TAG = "OndaraDownload"
+
+        /** NewPipe extrae con JS y compite con la reproducción: las descargas pueden esperar más. */
+        private const val RESOLVE_TIMEOUT_MS = 20_000L
     }
 }
 

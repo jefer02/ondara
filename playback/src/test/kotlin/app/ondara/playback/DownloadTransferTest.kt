@@ -74,6 +74,17 @@ class DownloadTransferTest {
         assertArrayEquals(bytes, readOffline())
     }
 
+    @Test fun trasUn403ReintentaSaltandoseLaEstrategiaQueFallo() = runBlocking {
+        val pedidos = mutableListOf<String?>()
+        val fuente = stream.copy(source = "innertube")
+        val error = runCatching {
+            transfer { it.reply(403, byteArrayOf()) }
+                .fetch("id", { skipped -> pedidos += skipped; fuente }) { _, _ -> }
+        }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertEquals(listOf(null, "innertube"), pedidos)
+    }
+
     private suspend fun interruptTransfer() {
         val worker = transfer { it.reply(206, bytes.take(2).toByteArray(), "bytes 0-3/4") }
         assertTrue(runCatching { worker.download() }.exceptionOrNull() is IOException)
@@ -109,6 +120,16 @@ class DownloadTransferTest {
     @Test fun reproduceSinAbrirLaFuenteQueResuelveUrls() = runBlocking {
         transfer { it.reply(200, bytes) }.download()
         assertArrayEquals(bytes, readOffline())
+    }
+
+    @Test fun siemprePideUnRangoAcotadoAunqueNoConozcaLaLongitud() = runBlocking {
+        val sinLongitud = DownloadSource("https://test.invalid/x", "opus", null)
+        var pedido: String? = null
+        transfer {
+            pedido = it.header("Range")
+            it.reply(206, bytes, "bytes 0-3/4")
+        }.fetch("id", { sinLongitud }) { _, _ -> }
+        assertEquals("bytes=0-4194303", pedido)
     }
 
     private fun readOffline(): ByteArray {
