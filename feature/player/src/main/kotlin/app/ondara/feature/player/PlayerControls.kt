@@ -140,7 +140,7 @@ internal fun PlayerSongMenu(
         onAlbum = { onNavigate(Nav.Album(it)) },
         streamDetails = streamInfo?.label(),
         extra = {
-            MenuAction(OndaraIcons.Equalizer, if (autoMix) "Desactivar Auto Mix" else "Activar Auto Mix", { onToggleAutoMix(); onDismiss() }, active = autoMix)
+            MenuAction(OndaraIcons.Equalizer, if (autoMix) "Desactivar Automix" else "Activar Automix", { onToggleAutoMix(); onDismiss() }, active = autoMix)
             if (lyricsShown != null && song.canShowLyrics) {
                 MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
             }

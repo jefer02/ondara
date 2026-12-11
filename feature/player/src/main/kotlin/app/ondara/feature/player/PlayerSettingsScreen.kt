@@ -196,7 +196,7 @@ private fun LayoutPreview(state: PlayerSettingsUiState, position: Flow<Long>, mo
 
 @Composable
 internal fun AutoMixSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
-    SettingRow("Auto Mix", subtitle = "Enlaza el final de una canción con la entrada de la siguiente para escuchar la cola sin cortes.", trailing = {
-        OndaraSwitch(enabled, onChange, Modifier.semantics { contentDescription = "Auto Mix" })
+    SettingRow("Automix", subtitle = "Sincroniza el ritmo entre canciones compatibles.", trailing = {
+        OndaraSwitch(enabled, onChange, Modifier.semantics { contentDescription = "Automix" })
     })
 }

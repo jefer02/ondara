@@ -311,7 +311,9 @@ class PlayerFactory @Inject constructor(
         return spec.buildUpon().setUri(chosen.url.toUri()).setHttpRequestHeaders(spec.httpRequestHeaders + chosen.headers).build()
     }
 
-    fun create(handleAudioFocus: Boolean): ExoPlayer {
+    fun create(handleAudioFocus: Boolean): ExoPlayer = create(handleAudioFocus, null)
+
+    internal fun create(handleAudioFocus: Boolean, transition: MixTransition?): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
                 // La ruta de alta resolución solo se usa cuando el EQ no procesa (o con bit a bit): sin su
@@ -329,6 +331,7 @@ class PlayerFactory @Inject constructor(
                 return DeviceAudioSink(
                     sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested },
                     internal = internal?.let { route -> route::plan },
+                    mix = transition?.let { SinkMix(it) { routes.cleanAudioRequested } },
                 ) {
                     !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence ||
                         settings.value.audioLab.rate != 1f || settings.value.audioLab.pitch != 1f)
@@ -402,6 +405,14 @@ private class LosslessFloatAudioRenderer(
     fallback: Boolean, handler: android.os.Handler, listener: AudioRendererEventListener, private val sink: AudioSink,
     private val directRequested: () -> Boolean,
 ) : MediaCodecAudioRenderer(context, factory, selector, fallback, handler, listener, sink) {
+    override fun onStreamChanged(
+        formats: Array<out Format>, startPositionUs: Long, offsetUs: Long,
+        mediaPeriodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId,
+    ) {
+        (sink as? DeviceAudioSink)?.registerMixStream(offsetUs, mediaPeriodId.periodUid)
+        super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+    }
+
     override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float): MediaFormat {
         val media = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
         if (format.sampleMimeType !in LOSSLESS_MIMES && media.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
