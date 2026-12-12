@@ -41,6 +41,7 @@ sealed interface AlbumEvent {
     data class Play(val index: Int, val shuffle: Boolean = false) : AlbumEvent
     data object Share : AlbumEvent
     data object Download : AlbumEvent
+    data object ToggleDownload : AlbumEvent
     data object Save : AlbumEvent
     data object Pin : AlbumEvent
     data object Radio : AlbumEvent
@@ -62,6 +63,7 @@ class AlbumViewModel @Inject constructor(
     private var loadedId: String? = null
     private var loadJob: Job? = null
 
+    @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
     override fun onEvent(event: AlbumEvent) {
         val page = state.value.page
         when (event) {
@@ -77,9 +79,33 @@ class AlbumViewModel @Inject constructor(
             AlbumEvent.Download -> viewModelScope.launch {
                 page?.let { downloads.enqueue(it.songs, settings.settings.first().downloadQuality).notice()?.let { text -> emit(AlbumEffect.Message(text)) } }
             }
+            AlbumEvent.ToggleDownload -> toggleDownload()
             AlbumEvent.Save -> viewModelScope.launch { page?.let { library.toggleSaved(MusicItem.AlbumItem(it.album)) } }
             AlbumEvent.Pin -> viewModelScope.launch { page?.let { library.togglePin(MusicItem.AlbumItem(it.album)) } }
             AlbumEvent.Radio -> page?.songs?.firstOrNull()?.let { player.startRadio(it) }
+        }
+    }
+
+    /** La bolita de la cabecera alterna: descarga, pausa lo que baja y reanuda lo pausado. */
+    private fun toggleDownload() = viewModelScope.launch {
+        val snapshot = state.value
+        val songs = snapshot.page?.songs.orEmpty()
+        val infos = songs.mapNotNull { snapshot.downloadInfo[it.id] }
+        val active = infos.filter { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING }
+        if (active.isNotEmpty()) {
+            active.forEach { downloads.pause(it.song.id) }
+            emit(AlbumEffect.Message("Descarga en pausa"))
+            return@launch
+        }
+        val paused = infos.filter { it.status == DownloadStatus.PAUSED }
+        if (paused.isNotEmpty()) {
+            downloads.enqueue(paused.map { it.song }, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(AlbumEffect.Message(it)) }
+            return@launch
+        }
+        if (songs.isNotEmpty()) {
+            downloads.enqueue(songs, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(AlbumEffect.Message(it)) }
         }
     }
 
@@ -136,6 +162,7 @@ fun AlbumScreen(albumId: String, onNavigate: (Nav) -> Unit, modifier: Modifier =
     val infos = state.downloadInfo
     val songs = page?.songs.orEmpty()
     val allDownloaded = songs.isNotEmpty() && songs.all { infos[it.id]?.status == DownloadStatus.COMPLETED }
+    val pausedDownload = !allDownloaded && songs.any { infos[it.id]?.status == DownloadStatus.PAUSED }
     val progress = spotifyDownloadProgress(songs, infos)
     val detailBody: LazyListScope.() -> Unit = {
         if (state.loading && page == null) items(8, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
@@ -178,10 +205,15 @@ fun AlbumScreen(albumId: String, onNavigate: (Nav) -> Unit, modifier: Modifier =
             centerActions = {
                 if (page != null) {
                     SpotifyDownloadBubble(
-                        onClick = { viewModel.onEvent(AlbumEvent.Download) },
+                        onClick = { viewModel.onEvent(AlbumEvent.ToggleDownload) },
                         downloaded = allDownloaded,
                         progress = progress,
-                        contentDescription = if (allDownloaded) "Álbum descargado" else "Descargar álbum",
+                        paused = pausedDownload,
+                        contentDescription = when {
+                            allDownloaded -> "Álbum descargado"
+                            pausedDownload -> "Reanudar descarga"
+                            else -> "Descargar álbum"
+                        },
                     )
                     Spacer(Modifier.weight(1f))
                     SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { viewModel.onEvent(AlbumEvent.Play(0, true)) }, size = 24.dp)

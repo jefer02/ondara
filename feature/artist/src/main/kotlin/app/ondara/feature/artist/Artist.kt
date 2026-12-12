@@ -37,6 +37,7 @@ sealed interface ArtistEvent {
     data object Pin : ArtistEvent
     data object Share : ArtistEvent
     data object Download : ArtistEvent
+    data object ToggleDownload : ArtistEvent
     data class SaveRelease(val album: Album) : ArtistEvent
     data object Radio : ArtistEvent
     data class PlaySong(val song: Song) : ArtistEvent
@@ -76,6 +77,30 @@ class ArtistViewModel @Inject constructor(
                     downloads.enqueue(page.topSongs, settings.settings.first().downloadQuality).notice()?.let { text -> emit(ArtistEffect.Message(text)) }
                 }
             }
+            ArtistEvent.ToggleDownload -> toggleDownload()
+        }
+    }
+
+    /** La bolita de la cabecera alterna: descarga, pausa lo que baja y reanuda lo pausado. */
+    private fun toggleDownload() = viewModelScope.launch {
+        val snapshot = state.value
+        val songs = snapshot.page?.topSongs.orEmpty()
+        val infos = songs.mapNotNull { snapshot.downloadInfo[it.id] }
+        val active = infos.filter { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING }
+        if (active.isNotEmpty()) {
+            active.forEach { downloads.pause(it.song.id) }
+            emit(ArtistEffect.Message("Descarga en pausa"))
+            return@launch
+        }
+        val paused = infos.filter { it.status == DownloadStatus.PAUSED }
+        if (paused.isNotEmpty()) {
+            downloads.enqueue(paused.map { it.song }, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(ArtistEffect.Message(it)) }
+            return@launch
+        }
+        if (songs.isNotEmpty()) {
+            downloads.enqueue(songs, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(ArtistEffect.Message(it)) }
         }
     }
 
@@ -139,6 +164,7 @@ internal fun ArtistContent(
     val infos = state.downloadInfo
     val topSongs = page?.topSongs.orEmpty()
     val allDownloaded = topSongs.isNotEmpty() && topSongs.all { infos[it.id]?.status == DownloadStatus.COMPLETED }
+    val pausedDownload = !allDownloaded && topSongs.any { infos[it.id]?.status == DownloadStatus.PAUSED }
     val progress = spotifyDownloadProgress(topSongs, infos)
     val detailBody: LazyListScope.() -> Unit = {
         if (state.loading && page == null) items(6, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
@@ -210,10 +236,15 @@ internal fun ArtistContent(
             centerActions = {
                 if (page != null) {
                     SpotifyDownloadBubble(
-                        onClick = { onEvent(ArtistEvent.Download) },
+                        onClick = { onEvent(ArtistEvent.ToggleDownload) },
                         downloaded = allDownloaded,
                         progress = progress,
-                        contentDescription = if (allDownloaded) "Canciones descargadas" else "Descargar canciones populares",
+                        paused = pausedDownload,
+                        contentDescription = when {
+                            allDownloaded -> "Canciones descargadas"
+                            pausedDownload -> "Reanudar descarga"
+                            else -> "Descargar canciones populares"
+                        },
                     )
                     Spacer(Modifier.weight(1f))
                     SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { onEvent(ArtistEvent.Play(0, true)) }, size = 24.dp)

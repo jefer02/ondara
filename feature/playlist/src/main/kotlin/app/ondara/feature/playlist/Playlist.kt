@@ -47,6 +47,7 @@ sealed interface PlaylistEvent {
     data class Play(val index: Int, val shuffle: Boolean = false) : PlaylistEvent
     data object Share : PlaylistEvent
     data object Download : PlaylistEvent
+    data object ToggleDownload : PlaylistEvent
     data object SaveCopy : PlaylistEvent
     data object Save : PlaylistEvent
     data object Pin : PlaylistEvent
@@ -88,6 +89,7 @@ class PlaylistViewModel @Inject constructor(
             is PlaylistEvent.Play -> player.play(state.value.songs, event.index, event.shuffle, PlaybackContext("Playlist", state.value.playlist?.title.orEmpty()))
             PlaylistEvent.Share -> share()
             PlaylistEvent.Download -> downloadAll(state.value)
+            PlaylistEvent.ToggleDownload -> toggleDownload(state.value)
             PlaylistEvent.SaveCopy -> saveCopy()
             PlaylistEvent.Save -> toggleSave()
             PlaylistEvent.Pin -> togglePin()
@@ -137,6 +139,24 @@ class PlaylistViewModel @Inject constructor(
             likes -> playable.forEach { library.addFavorite(it) }
             editable -> id?.let { library.addToPlaylist(it, playable) }
         }
+    }
+
+    /** La bolita de la cabecera alterna: descarga, pausa lo que baja y reanuda lo pausado. */
+    private fun toggleDownload(snapshot: PlaylistUiState) = viewModelScope.launch {
+        val infos = snapshot.songs.mapNotNull { snapshot.downloadInfo[it.id] }
+        val active = infos.filter { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING }
+        if (active.isNotEmpty()) {
+            active.forEach { downloads.pause(it.song.id) }
+            emit(PlaylistEffect.Message("Descarga en pausa"))
+            return@launch
+        }
+        val paused = infos.filter { it.status == DownloadStatus.PAUSED }
+        if (paused.isNotEmpty()) {
+            downloads.enqueue(paused.map { it.song }, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(PlaylistEffect.Message(it)) }
+            return@launch
+        }
+        downloadAll(snapshot)
     }
 
     /** O(n) canciones y O(p) tokens. Resuelve las p páginas restantes antes de persistir la cola. */
@@ -306,6 +326,7 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     val infos = state.downloadInfo
     val downloadedCount = state.songs.count { infos[it.id]?.status == DownloadStatus.COMPLETED }
     val allDownloaded = state.songs.isNotEmpty() && downloadedCount == state.songs.size
+    val pausedDownload = !allDownloaded && state.songs.any { infos[it.id]?.status == DownloadStatus.PAUSED }
     val playlistProgress = spotifyDownloadProgress(state.songs, infos)
     val sourceLabel = when (playlist?.source) {
         PlaylistSource.SPOTIFY -> "De Spotify"
@@ -375,10 +396,15 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
             centerActions = {
                 if (playlist != null) {
                     SpotifyDownloadBubble(
-                        onClick = { viewModel.onEvent(PlaylistEvent.Download) },
+                        onClick = { viewModel.onEvent(PlaylistEvent.ToggleDownload) },
                         downloaded = allDownloaded,
                         progress = playlistProgress,
-                        contentDescription = if (allDownloaded) "Playlist descargada" else "Descargar playlist",
+                        paused = pausedDownload,
+                        contentDescription = when {
+                            allDownloaded -> "Playlist descargada"
+                            pausedDownload -> "Reanudar descarga"
+                            else -> "Descargar playlist"
+                        },
                     )
                     Spacer(Modifier.weight(1f))
                     SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) }, size = 24.dp)

@@ -109,6 +109,7 @@ fun SpotifyIconButton(
  *
  * @param progress 0..1 mientras descarga; `null` si no hay descarga en curso.
  * @param downloaded círculo verde relleno con la flecha, como Spotify.
+ * @param paused descarga en pausa: anillo quieto con el triángulo de reanudar.
  */
 @Composable
 fun SpotifyDownloadBubble(
@@ -116,6 +117,7 @@ fun SpotifyDownloadBubble(
     modifier: Modifier = Modifier,
     downloaded: Boolean = false,
     progress: Float? = null,
+    paused: Boolean = false,
     size: Dp = 32.dp,
     contentDescription: String? = null,
 ) {
@@ -123,6 +125,7 @@ fun SpotifyDownloadBubble(
     val percent = progress?.let { (it.coerceIn(0f, 1f) * 100).roundToInt() }
     val description = when {
         downloaded -> contentDescription ?: "Descargada"
+        paused -> "Reanudar descarga"
         percent != null -> "Descargando $percent %"
         else -> contentDescription ?: "Descargar"
     }
@@ -136,7 +139,7 @@ fun SpotifyDownloadBubble(
     ) {
         when {
             downloaded -> Icon(OndaraIcons.Download, null, tint = colors.onAccent, size = size * 0.52f)
-            progress != null -> DownloadRing(progress, size)
+            progress != null -> DownloadRing(progress, size, paused)
             else -> Icon(OndaraIcons.Download, null, tint = colors.onBackground, size = size * 0.48f)
         }
     }
@@ -144,10 +147,11 @@ fun SpotifyDownloadBubble(
 
 /**
  * Anillo de progreso con la flecha dentro. A 0 % gira un arco corto para que se vea que la cola
- * está viva; en ningún estado queda solo un punto verde.
+ * está viva; en ningún estado queda solo un punto verde. En pausa el anillo se queda quieto y
+ * muestra el triángulo para reanudar.
  */
 @Composable
-private fun DownloadRing(progress: Float, size: Dp) {
+private fun DownloadRing(progress: Float, size: Dp, paused: Boolean = false) {
     val colors = OndaraTheme.colors
     val idle = progress < 0.005f
     val spin = rememberInfiniteTransition(label = "downloadRing")
@@ -157,6 +161,7 @@ private fun DownloadRing(progress: Float, size: Dp) {
         animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
         label = "downloadRingAngle",
     )
+    val start = if (paused) -90f else if (idle) angle - 90f else -90f
     Canvas(Modifier.fillMaxSize().padding(3.dp)) {
         val stroke = 2.dp.toPx()
         val inset = stroke / 2
@@ -172,15 +177,15 @@ private fun DownloadRing(progress: Float, size: Dp) {
         )
         drawArc(
             color = colors.accent,
-            startAngle = if (idle) angle - 90f else -90f,
-            sweepAngle = if (idle) 60f else maxOf(360f * progress.coerceIn(0f, 1f), 18f),
+            startAngle = start,
+            sweepAngle = if (paused) maxOf(360f * progress.coerceIn(0f, 1f), 18f) else if (idle) 60f else maxOf(360f * progress.coerceIn(0f, 1f), 18f),
             useCenter = false,
             topLeft = Offset(inset, inset),
             size = arc,
             style = Stroke(width = stroke, cap = StrokeCap.Round),
         )
     }
-    Icon(OndaraIcons.Download, null, tint = colors.onBackground, size = size * 0.4f)
+    Icon(if (paused) OndaraIcons.Play else OndaraIcons.Download, null, tint = colors.onBackground, size = size * 0.4f)
 }
 
 /** Flecha de descarga completada: círculo verde con la flecha del tema, como en las filas de Spotify. */
