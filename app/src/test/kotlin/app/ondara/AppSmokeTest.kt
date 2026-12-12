@@ -121,7 +121,8 @@ class AppSmokeTest {
 
         compose.onNodeWithContentDescription("Biblioteca").performClick()
         settle()
-        compose.onNodeWithText("Tu biblioteca empieza aquí").assertIsDisplayed()
+        // «Tus me gusta» viene fijada por defecto, así que la biblioteca nunca arranca vacía.
+        compose.onNodeWithText("Tus me gusta").assertIsDisplayed()
         shot("library_ondara")
 
         // El avatar (con punto: sin cuentas) abre la hoja de Cuenta; de ahí se llega al perfil y a Ajustes.
@@ -145,8 +146,8 @@ class AppSmokeTest {
         compose.onNodeWithText("Temas").performClick()
         settle()
         shot("themes_gallery")
-        for (theme in listOf("Cupertino", "Mono", "Vinilo", "Neón", "Dinámico", "Tinta", "Ondara")) {
-            // Con siete temas la galería no cabe en pantalla: se desplaza hasta la tarjeta antes de pulsarla.
+        for (theme in listOf("Cupertino", "Mono", "Vinilo", "Neón", "Dinámico", "Tinta", "Spotify", "Ondara")) {
+            // Con ocho temas la galería no cabe en pantalla: se desplaza hasta la tarjeta antes de pulsarla.
             val card = hasContentDescription("Tema $theme", substring = true)
             scrollUntilComposed(card)
             compose.onNode(card).performSemanticsAction(SemanticsActions.OnClick)
@@ -154,12 +155,12 @@ class AppSmokeTest {
             shot("themes_" + theme.lowercase())
         }
 
-        // Vuelve a la Biblioteca con el último tema aplicado: la navegación sigue viva tras siete cambios.
+        // Vuelve a la Biblioteca con el último tema aplicado: la navegación sigue viva tras ocho cambios.
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
         settle()
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
         settle()
-        compose.onNodeWithText("Tu biblioteca empieza aquí").assertIsDisplayed()
+        compose.onNodeWithText("Tus me gusta").assertIsDisplayed()
         compose.onAllNodesWithText("Biblioteca").onFirst().assertIsDisplayed()
     }
 
@@ -172,7 +173,7 @@ class AppSmokeTest {
         val tabs = listOf(
             "Inicio" to "Tu música, en otra frecuencia.",
             "Ondara" to "Ecualizador y efectos",
-            "Biblioteca" to "Tu biblioteca empieza aquí",
+            "Biblioteca" to "Tus me gusta",
             "Buscar" to "Artistas, canciones, letras y más",
         )
         tabs.forEach { (tab, marker) ->
