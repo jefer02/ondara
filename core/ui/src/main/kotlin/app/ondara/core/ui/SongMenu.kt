@@ -1,5 +1,6 @@
 package app.ondara.core.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,13 +89,26 @@ class SongActionsViewModel @Inject constructor(
 }
 
 @Composable
-fun MenuAction(icon: ImageVector, text: String, onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false) {
+fun MenuAction(
+    icon: ImageVector,
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    emoji: String? = null,
+) {
     Row(
         modifier.fillMaxWidth().pressable(haptic = true, onClick = onClick)
             .heightIn(min = OndaraTheme.spacing.touch + 4.dp).padding(horizontal = OndaraTheme.spacing.screen),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = if (active) OndaraTheme.colors.accent else OndaraTheme.colors.onBackground, size = 22.dp)
+        if (emoji != null) {
+            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                Text(emoji, style = OndaraTheme.type.headline.copy(fontSize = 18.sp))
+            }
+        } else {
+            Icon(icon, null, tint = if (active) OndaraTheme.colors.accent else OndaraTheme.colors.onBackground, size = 22.dp)
+        }
         Spacer(Modifier.width(OndaraTheme.spacing.lg))
         Text(text, style = OndaraTheme.type.headline, maxLines = 1)
     }
