@@ -2,6 +2,7 @@ package app.ondara.core.designsystem.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -210,6 +211,9 @@ data class OndaraMotion(
     }
     fun <T> tabSelection(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(.95f, stiffness.coerceAtLeast(1000f))
 
+    fun <T> heroReel(durationMs: Int): FiniteAnimationSpec<T> = tween(durationMs, easing = CubicBezierEasing(.15f, .45f, .20f, 1f))
+    fun <T> diceTurn(): FiniteAnimationSpec<T> = tween(620, easing = LinearEasing)
+
     companion object {
         const val REDUCED_MS = 150
     }
@@ -219,3 +223,5 @@ internal fun MotionTokens.resolve(reduced: Boolean) =
     OndaraMotion(stiffness, dampingRatio, fastMs, mediumMs, slowMs, pressScale, staggerMs, reduced)
 
 internal fun MaterialTokens.resolve() = OndaraMaterials(blur.dp, surfaceOpacity, saturation, hairline, noise)
+
+const val HomeCarouselIntervalMs = 4_000

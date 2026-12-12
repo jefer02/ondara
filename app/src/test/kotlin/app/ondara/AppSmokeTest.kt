@@ -86,7 +86,8 @@ class AppSmokeTest {
 
     private fun assertHomeDisplayed() {
         compose.onNodeWithContentDescription("Abrir perfil").assertIsDisplayed()
-        compose.onNode(hasText("Buscar música") or hasText("Abrir")).assertIsDisplayed()
+        // El carrusel de reproducción aleatoria precede al contenido del catálogo en Inicio.
+        compose.onNode(hasText("Reproducciones aleatorias")).assertIsDisplayed()
     }
 
     /**

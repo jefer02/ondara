@@ -60,6 +60,7 @@ internal class CupertinoScreenshotScene(private val compose: ComposeContentTestR
             }
         }
         compose.mainClock.advanceTimeBy(SettleMs)
+        compose.scrollHomeTo("recent")
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
         compose.onNodeWithText("Hecho para ti").assertIsDisplayed()
         compose.onNodeWithText("Estados de ánimo").assertIsDisplayed()

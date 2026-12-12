@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import app.ondara.feature.home.LocalHomeCovered
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -660,6 +661,7 @@ private fun AppScaffold(
                 LocalBottomInset provides bottomInset,
                 LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp,
                 LocalChromeState provides chrome,
+                LocalHomeCovered provides (playerExpanded || LocalPictureInPicture.current),
                 // Dentro de la fuente de la app no puede haber efectos de su haze: cada pantalla usa el suyo.
                 LocalHazeState provides null,
             ) {

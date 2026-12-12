@@ -3,7 +3,20 @@
 // heroGlyphSwap, heroHeight), HomeCards.kt (HomeSectionTitle, HomeCoverCard, medidas del Figma) y ScrollAwayCover.kt.
 package app.ondara.feature.home
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import app.ondara.core.model.PerformanceTier
+import app.ondara.core.designsystem.theme.HomeCarouselIntervalMs
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
@@ -14,11 +27,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -49,28 +59,23 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -105,6 +110,8 @@ import app.ondara.core.ui.Nav
 import app.ondara.core.ui.ShelfSkeleton
 import app.ondara.core.ui.SongMenuSheet
 import app.ondara.core.ui.SwipeToQueue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import app.ondara.core.ui.display
 
 // Medidas del Figma de la referencia (HomeCards.kt, HeroCarousel.kt).
@@ -120,11 +127,6 @@ private const val HeroDim = 0.36f
 private val Tracking = (-0.06).em
 
 // ScrollAwayCover: al irse sube un 20 % extra, crece un 22 %, se oscurece y se funde.
-private const val CoverFollow = 0.2f
-private const val CoverZoom = 0.22f
-private const val CoverFadeFrom = 0.2f
-private const val CoverFadeTo = 0.85f
-private const val CoverDim = 0.22f
 
 private val LabelStyle = TextStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 19.sp, letterSpacing = Tracking)
 private val TitleStyle = TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = Tracking)
@@ -172,10 +174,9 @@ private fun featuredSelections(state: HomeUiState): List<HomeFeature> {
     return (listOfNotNull(current) + varied + candidates).distinctBy { it.item.key }.take(12)
 }
 
-/**
- * Inicio del tema Ondara (v8): héroe a pantalla completa con la canción que suena (o «Continuar»), logo y avatar
- * arriba, y secciones con carátulas de 137 dp. Novedades y Radio viven aquí como secciones con acceso a su pantalla.
- */
+val LocalHomeCovered = staticCompositionLocalOf { false }
+
+/** Inicio de Ondara con carrusel, acceso al perfil y secciones del catálogo. */
 @Composable
 internal fun MochyHomeContent(
     state: HomeUiState, send: (HomeEvent) -> Unit, modifier: Modifier, listState: LazyListState,
@@ -185,36 +186,27 @@ internal fun MochyHomeContent(
     val features = remember(state.shelves, state.catalogReleases, state.recent, state.personal.mixes, state.heroSong) {
         featuredSelections(state)
     }
-    var featuredKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var featureDirection by remember { mutableIntStateOf(1) }
-    val index = features.indexOfFirst { it.item.key == featuredKey }.coerceAtLeast(0)
-    val featured = features.getOrNull(index)
-    val stepFeature: ((Int) -> Unit)? = if (features.size > 1) {
-        { step ->
-            featureDirection = step
-            featuredKey = features[(index + step + features.size) % features.size].item.key
-        }
-    } else {
-        null
+    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val heroHeight = (windowHeight * HeroHeightFraction).coerceIn(240.dp, 490.dp)
+    val visible by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "hero" } }
     }
-    val immersive = featured != null
-    val heroHeight = (LocalConfiguration.current.screenHeightDp * HeroHeightFraction).dp.coerceIn(320.dp, 490.dp)
-    val heroPx = with(density) { heroHeight.toPx() }
-    val progress by remember(listState, heroPx, immersive) {
-        derivedStateOf { if (immersive) heroProgress(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, heroPx) else 1f }
+    val carouselVisible = visible && !LocalHomeCovered.current
+    val progress by remember(listState) {
+        derivedStateOf { if (listState.firstVisibleItemIndex > 0) 1f else 0f }
     }
-    val headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp
     var menu by remember { mutableStateOf<Song?>(null) }
     var expandedShelf by remember { mutableStateOf<HomeShelf?>(null) }
     LaunchedEffect(Unit) { send(HomeEvent.LoadLivePerformances) }
     Box(modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(), state = listState,
-            contentPadding = PaddingValues(top = if (immersive) 0.dp else headerHeight, bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
+            contentPadding = PaddingValues(bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
         ) {
             item(key = "hero", contentType = "hero") {
-                if (featured != null) Hero(state, send, featured, stepFeature, featureDirection, heroHeight) { progress }
-                else Welcome(state, send)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    HomeCarousel(state, send, features, heroHeight, carouselVisible)
+                }
             }
             mochySections(state, send, onSongMenu = { menu = it }, onExpand = { expandedShelf = it })
             if (state.catalogLoading && state.shelves.isEmpty() && state.catalogReleases.isEmpty()) {
@@ -230,14 +222,14 @@ internal fun MochyHomeContent(
                 item(key = "accounts", contentType = "banner") { MochyAccountsNote(send) }
             }
         }
-        TopBar(send, showLogo = onIntroFinished == null, compact = !immersive) { progress }
+        TopBar(send, showLogo = onIntroFinished == null) { progress }
         if (onIntroFinished != null) {
             HomeLogoIntro(ink = heroInk(), onFinished = onIntroFinished)
         }
     }
     expandedShelf?.let { shelf ->
-        OndaraSheet({ expandedShelf = null }, title = shelf.title) {
-            LazyColumn(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.6f).dp)) {
+        OndaraSheet({ expandedShelf = null }, title = shelf.title, scrollContent = false) {
+            LazyColumn(Modifier.heightIn(max = windowHeight * 0.6f)) {
                 items(shelf.items, key = { it.key }) { item ->
                     val (title, subtitle) = item.display()
                     SettingRow(title, subtitle = subtitle, onClick = {
@@ -255,7 +247,7 @@ internal fun MochyHomeContent(
 
 /** Logo arriba a la izquierda y avatar a la derecha; al irse el héroe aparece «Inicio» sobre un velo del fondo. */
 @Composable
-private fun BoxScope.TopBar(send: (HomeEvent) -> Unit, showLogo: Boolean, compact: Boolean, progress: () -> Float) {
+private fun BoxScope.TopBar(send: (HomeEvent) -> Unit, showLogo: Boolean, progress: () -> Float) {
     val colors = OndaraTheme.colors
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(
@@ -274,14 +266,13 @@ private fun BoxScope.TopBar(send: (HomeEvent) -> Unit, showLogo: Boolean, compac
             modifier = Modifier.align(Alignment.CenterStart).graphicsLayer {
                 alpha = when {
                     !showLogo -> 0f
-                    compact -> 1f
                     else -> 1f - smoothstep(0.36f, 0.7f, progress())
                 }
             },
         )
         Text(
             "Inicio",
-            Modifier.align(Alignment.CenterStart).padding(start = if (compact) HomeLogoSize + 12.dp else 0.dp)
+            Modifier.align(Alignment.CenterStart)
                 .semantics { heading() }.graphicsLayer {
                 val p = smoothstep(0.45f, 0.78f, progress())
                 alpha = p
@@ -302,68 +293,125 @@ private fun BoxScope.TopBar(send: (HomeEvent) -> Unit, showLogo: Boolean, compac
     }
 }
 
+internal fun carouselBlurFraction(offset: Float): Float = kotlin.math.abs(offset).coerceIn(0f, 1f)
+
+internal fun carouselCanAdvance(
+    count: Int, visible: Boolean, resumed: Boolean, touching: Boolean, scrolling: Boolean, rolling: Boolean,
+): Boolean {
+    val active = count > 1 && visible && resumed
+    return active && !touching && !scrolling && !rolling
+}
+
+internal suspend fun awaitCarouselAdvance(page: Int, count: Int): Int {
+    delay(HomeCarouselIntervalMs.toLong())
+    return (page + 1) % count
+}
+
+@Composable
+private fun HomeCarousel(
+    state: HomeUiState, send: (HomeEvent) -> Unit, features: List<HomeFeature>, height: Dp, visible: Boolean,
+) {
+    val count = features.size + 1
+    // La última página repite la primera para conservar la transición al cerrar el ciclo.
+    val pager = rememberPagerState { if (count > 1) count + 1 else 1 }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    var touching by remember { mutableStateOf(false) }
+    val rolling = state.randomRoll != null
+    val tier = OndaraTheme.tier
+    val reduced = OndaraTheme.motion.reduced
+    val blur = tier == PerformanceTier.FULL && OndaraTheme.blurEffects && !reduced && Build.VERSION.SDK_INT >= 31
+    val progress = remember { Animatable(0f) }
+    val settledPage = pager.settledPage
+    val settled = settledPage % count
+    LaunchedEffect(settledPage, count) {
+        if (settledPage == count) pager.scrollToPage(0)
+    }
+    val advance = carouselCanAdvance(count, visible, lifecycle == Lifecycle.State.RESUMED, touching, pager.isScrollInProgress || settledPage == count, rolling)
+    val move: suspend (Int) -> Unit = { next ->
+        if (tier == PerformanceTier.MINIMAL || reduced) pager.scrollToPage(next)
+        else pager.animateScrollToPage(if (next == 0) count else next)
+    }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(advance, settled, count, tier, reduced) {
+        progress.snapTo(0f)
+        if (advance) {
+            launch {
+                progress.animateTo(1f, tween(HomeCarouselIntervalMs, easing = androidx.compose.animation.core.LinearEasing))
+            }
+            val next = awaitCarouselAdvance(settled, count)
+            scope.launch { move(next) }
+        }
+    }
+    val ink = OndaraTheme.colors.onBackground
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(top = status + HomeHeaderTop + 60.dp)) {
+        HorizontalPager(
+            state = pager,
+            beyondViewportPageCount = if (count > 1) 1 else 0,
+            userScrollEnabled = count > 1 && !rolling,
+            modifier = Modifier.clip(OndaraTheme.shapes.large)
+                .semantics { contentDescription = "Carrusel de Inicio" }.pointerInput(Unit) {
+                try {
+                    awaitPointerEventScope {
+                        while (true) touching = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                    }
+                } finally {
+                    touching = false
+                }
+            },
+        ) { page ->
+            val accessibility = if (page == settledPage) Modifier else Modifier.clearAndSetSemantics {}
+            Box(
+                Modifier.fillMaxWidth().height(height).clipToBounds().then(accessibility)
+                    .carouselPageEffect(pager, page, tier, reduced, blur),
+            ) {
+                val onNext: (() -> Unit)? = if (count > 1 && !rolling) {
+                    { scope.launch { move((settled + 1) % count) } }
+                } else null
+                if (page % count == 0) RandomPlayHero(state, send, height, onNext)
+                else features.getOrNull(page - 1)?.let { Hero(state, send, it, onNext, height) }
+            }
+        }
+        if (count > 1) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = HomeInset, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(count) { page ->
+                    Box(Modifier.weight(1f).height(3.dp).drawWithContent {
+                        drawRect(ink.copy(alpha = .2f))
+                        if (page == settled) drawRect(ink, size = Size(size.width * progress.value, size.height))
+                    })
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.carouselPageEffect(
+    pager: PagerState, page: Int, tier: PerformanceTier, reduced: Boolean, blur: Boolean,
+): Modifier {
+    if (tier == PerformanceTier.MINIMAL) return this
+    return graphicsLayer {
+        val offset = pager.currentPage - page + pager.currentPageOffsetFraction
+        val distance = carouselBlurFraction(offset)
+        alpha = 1f - distance * .6f
+        scaleX = if (reduced) 1f else 1f - distance * .06f
+        scaleY = scaleX
+        translationX = if (reduced) 0f else offset.coerceIn(-1f, 1f) * 12.dp.toPx()
+        val radius = distance * 16.dp.toPx()
+        renderEffect = if (blur && radius > .5f) BlurEffect(radius, radius) else null
+    }
+}
+
 @Composable
 private fun Hero(
-    state: HomeUiState, send: (HomeEvent) -> Unit, featured: HomeFeature, onStep: ((Int) -> Unit)?,
-    direction: Int, height: Dp, progress: () -> Float,
+    state: HomeUiState, send: (HomeEvent) -> Unit, featured: HomeFeature, onNext: (() -> Unit)?, height: Dp,
 ) {
     val reduced = OndaraTheme.motion.reduced
     val background = OndaraTheme.colors.background
     val (title, description) = featured.item.display()
-    val latestStep by rememberUpdatedState(onStep)
-    val onNext = onStep?.let { step -> { step(1) } }
-    val swipe = if (onStep == null) Modifier else Modifier.pointerInput(Unit) {
-        var distance = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { distance = 0f },
-            onDragEnd = {
-                if (distance <= -40.dp.toPx()) latestStep?.invoke(1)
-                if (distance >= 40.dp.toPx()) latestStep?.invoke(-1)
-            },
-        ) { change, delta ->
-            change.consume()
-            distance += delta
-        }
-    }
-    Box(
-        Modifier.fillMaxWidth().height(height).then(swipe)
-            .graphicsLayer {
-                val p = progress()
-                translationY = p * size.height * CoverFollow
-                alpha = 1f - smoothstep(CoverFadeFrom, CoverFadeTo, p)
-                compositingStrategy = if (p > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-            }
-            .drawWithContent {
-                drawContent()
-                val p = progress()
-                if (p > 0f) {
-                    drawRect(Color.Black.copy(alpha = CoverDim * p))
-                    val clear = 0.1f + 0.45f * smoothstep(0f, 0.8f, p)
-                    val top = size.height * (1f - clear)
-                    drawRect(
-                        Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = top, endY = size.height),
-                        topLeft = Offset(0f, top), size = Size(size.width, size.height - top), blendMode = BlendMode.DstIn,
-                    )
-                }
-            },
-    ) {
-        AnimatedContent(featured.cover, Modifier.fillMaxSize().clipToBounds().graphicsLayer {
-            val zoom = if (reduced) 1f else 1f + progress() * CoverZoom
-            scaleX = zoom
-            scaleY = zoom
-            transformOrigin = TransformOrigin(0.5f, 0.35f)
-        }, transitionSpec = {
-            // Los desplazamientos trabajan con píxeles de la portada, sin superponer imágenes.
-            slideInHorizontally(if (reduced) snap() else tween(230)) { it * direction } togetherWith
-                slideOutHorizontally(if (reduced) snap() else tween(230)) { -it * direction }
-        }, label = "heroCover") { url ->
-            Artwork(url, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), sizePx = 1080)
-        }
+    Box(Modifier.fillMaxWidth().height(height)) {
+        Artwork(featured.cover, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), sizePx = 1080)
         HeroScrims(background)
-        if (onNext != null) Box(
-            Modifier.matchParentSize().pressable(onClickLabel = "Cambiar destacado", onClick = onNext)
-                .semantics { contentDescription = "Cambiar destacado" },
-        )
         Column(Modifier.align(Alignment.BottomStart).padding(start = HomeInset, end = HomeInset, bottom = 64.dp)) {
             val ink = heroInk()
             val label = if (featured.resume) heroLabel(state) else description.ifBlank { featured.shelf.title }
@@ -380,31 +428,9 @@ private fun Hero(
                 }
                 if (onNext != null) {
                     OndaraIconButton(OndaraIcons.Next, "Siguiente destacado", onNext, tint = ink,
-                        container = OndaraTheme.colors.surface.copy(alpha = 0.85f), containerSize = 38.dp, size = 18.dp)
+                        container = OndaraTheme.colors.surface.copy(alpha = 0.85f), containerSize = 48.dp, size = 18.dp)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Welcome(state: HomeUiState, send: (HomeEvent) -> Unit) {
-    val song = state.heroSong
-    val colors = OndaraTheme.colors
-    val spacing = OndaraTheme.spacing
-    Column(
-        Modifier.padding(horizontal = HomeInset).fillMaxWidth().clip(OndaraTheme.shapes.large)
-            .background(Brush.horizontalGradient(listOf(colors.surface, colors.surfaceHigh)))
-            .padding(spacing.xl),
-        verticalArrangement = Arrangement.spacedBy(spacing.md),
-    ) {
-        Icon(OndaraIcons.Wave, null, tint = colors.accent, size = 30.dp)
-        heroLabel(state)?.let { Text(it, color = colors.onMuted, style = OndaraTheme.type.label) }
-        Text(song?.let(::heroTitle) ?: "Tu música, en otra frecuencia.", style = OndaraTheme.type.display, maxLines = 2)
-        if (song == null) {
-            OndaraButton("Buscar música", { send(HomeEvent.Navigate(Nav.Search)) }, icon = OndaraIcons.Search)
-        } else {
-            HeroPill(state.nowPlaying != null && state.isPlaying, OndaraTheme.motion.reduced) { send(HomeEvent.HeroPlay) }
         }
     }
 }
@@ -416,6 +442,7 @@ private fun CatalogUnavailable(send: (HomeEvent) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
     ) {
         Text("El catálogo no está disponible", style = OndaraTheme.type.headline)
+        OndaraButton("Buscar música", { send(HomeEvent.Navigate(Nav.Search)) }, icon = OndaraIcons.Search)
         OndaraButton("Reintentar", { send(HomeEvent.Refresh) }, style = ButtonStyle.TONAL)
         OndaraButton("Ir a descargas", { send(HomeEvent.Navigate(Nav.Downloads)) }, style = ButtonStyle.GHOST, icon = OndaraIcons.Download)
     }

@@ -9,7 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,15 +23,19 @@ import app.ondara.core.model.*
 import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import java.util.Calendar
 import javax.inject.Inject
+import kotlin.random.Random
 
 @androidx.compose.runtime.Immutable
 data class HomeUiState(
@@ -55,6 +60,13 @@ data class HomeUiState(
     val mostPlayed: List<Song> = emptyList(),
     val related: List<Song> = emptyList(),
     val livePerformances: List<Song> = emptyList(),
+    val randomHistory: List<Song> = emptyList(),
+    val randomFavorites: List<Song> = emptyList(),
+    val randomDownloads: List<Song> = emptyList(),
+    val randomLibrary: List<Song> = emptyList(),
+    val randomRecommendations: List<Song> = emptyList(),
+    val randomRoll: RandomRoll? = null,
+    val randomWinner: Song? = null,
 ) {
     /** Canción del héroe: la que suena o, si no hay, la última escuchada («Continuar»). */
     val heroSong: Song? get() = nowPlaying ?: history.firstOrNull()
@@ -70,6 +82,7 @@ sealed interface HomeEvent {
     data class Navigate(val nav: Nav) : HomeEvent
     data object DismissBanner : HomeEvent
     data object PlayReplay : HomeEvent
+    data class RollDice(val animate: Boolean) : HomeEvent
 
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
     data object HeroPlay : HomeEvent
@@ -87,6 +100,7 @@ class HomeViewModel @Inject constructor(
     private val personal: PersonalRepository,
     private val accounts: AccountRepository,
     private val settings: SettingsRepository,
+    private val downloads: DownloadRepository,
 ) : MviViewModel<HomeUiState, HomeEvent, HomeEffect>(HomeUiState()) {
     private var loadJob: Job? = null
     private val moodRequests = mutableSetOf<MoodCategory>()
@@ -94,10 +108,16 @@ class HomeViewModel @Inject constructor(
     private var liveRequest: Job? = null
 
     init {
+        viewModelScope.launch { library.favorites().collect { setState { copy(randomFavorites = it) } } }
+        viewModelScope.launch {
+            downloads.downloads().collect { items ->
+                setState { copy(randomDownloads = items.filter { it.status == DownloadStatus.COMPLETED }.map { it.song }) }
+            }
+        }
         viewModelScope.launch { library.recentItems().collect { setState { copy(recent = it.distinctBy(MusicItem::key)) } } }
         viewModelScope.launch {
-            library.history(4).collect { songs ->
-                setState { copy(history = songs, hasHistory = songs.isNotEmpty(), historyLoaded = true) }
+            library.history().collect { songs ->
+                setState { copy(history = songs.take(4), randomHistory = songs, hasHistory = songs.isNotEmpty(), historyLoaded = true) }
                 val plays = if (songs.isEmpty()) emptyList() else library.playsSince(
                     System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(90),
                 )
@@ -119,7 +139,27 @@ class HomeViewModel @Inject constructor(
                 setState { copy(related = related) }
             }
         }
-        viewModelScope.launch { library.playlists().collect { setState { copy(playlists = it.filter { p -> p.source != PlaylistSource.ONDARA }) } } }
+        viewModelScope.launch {
+            library.playlists().collectLatest { entries ->
+                val playlists = entries.filter { it.source != PlaylistSource.ONDARA }
+                setState { copy(playlists = playlists) }
+                val songFlows = entries.take(6).map { library.playlistSongs(it.id) }
+                if (songFlows.isEmpty()) setState { copy(randomLibrary = emptyList()) }
+                else combine(songFlows) { rows -> rows.flatMap { it.take(30) } }
+                    .collect { tracks -> setState { copy(randomLibrary = tracks) } }
+            }
+        }
+        viewModelScope.launch {
+            state.map { it.randomCatalogCollection() }.distinctUntilChanged().collectLatest { collection ->
+                setState { copy(randomRecommendations = emptyList()) }
+                val tracks = when (collection) {
+                    is MusicItem.AlbumItem -> catalog.album(collection.album.id).firstTracks { it.songs }
+                    is MusicItem.PlaylistItem -> catalog.playlist(collection.playlist.id).firstTracks { it.songs }
+                    else -> emptyList()
+                }
+                setState { copy(randomRecommendations = tracks) }
+            }
+        }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(connected = it.anyConnected) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
         viewModelScope.launch {
@@ -147,6 +187,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             HomeEvent.Refresh -> load(true)
+            is HomeEvent.RollDice -> rollDice(event.animate)
             is HomeEvent.Navigate -> emit(HomeEffect.Navigate(event.nav))
             is HomeEvent.Open -> open(event.item, event.shelf)
             HomeEvent.DismissBanner -> viewModelScope.launch { settings.update { it.copy(accountsBannerDismissed = true) } }
@@ -156,6 +197,28 @@ class HomeViewModel @Inject constructor(
                 else current.heroSong?.let { player.play(listOf(it), context = PlaybackContext("Inicio", "Continuar")) }
             }
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
+        }
+    }
+
+    private suspend fun <T> kotlinx.coroutines.flow.Flow<Resource<T>>.firstTracks(songs: (T) -> List<Song>): List<Song> =
+        when (val result = firstOrNull { it !is Resource.Loading }) {
+            is Resource.Success -> songs(result.data)
+            is Resource.Error -> result.cached?.let(songs).orEmpty()
+            Resource.Loading, null -> emptyList()
+        }
+
+    private fun rollDice(animate: Boolean) {
+        val current = state.value
+        if (current.randomRoll != null) return
+        val pool = current.randomPool()
+        if (pool.isEmpty()) return
+        val queue = pool.shuffled().take(30)
+        val roll = RandomRoll(queue, if (animate) Random.nextInt(3_500, 9_001) else 0)
+        setState { copy(randomRoll = roll) }
+        viewModelScope.launch {
+            delay(roll.durationMs.toLong())
+            player.play(roll.queue, context = PlaybackContext("Inicio", "Reproducciones aleatorias"))
+            setState { copy(randomRoll = null, randomWinner = roll.queue.first()) }
         }
     }
 
@@ -243,7 +306,8 @@ internal fun HomeContent(
     val send = onEvent
     val name = state.settings?.profileName.orEmpty().trim()
     val subtitle = greetingText + if (name.isEmpty()) " · Tu música, en otra frecuencia." else ", $name · Tu música, en otra frecuencia."
-    val pickWidth = LocalConfiguration.current.screenWidthDp.dp * 0.7f
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val pickWidth = with(LocalDensity.current) { windowWidth.toDp() * 0.7f }.coerceIn(160.dp, 400.dp)
     val listState = rememberLazyListState()
     var handledScrollRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(scrollRequest) {
@@ -260,6 +324,7 @@ internal fun HomeContent(
         "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
         actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
     ) {
+        item(key = "gacha", contentType = "hero") { RandomPlayHero(state, send, 340.dp) }
         if (!state.connected && state.settings?.accountsBannerDismissed == false) {
             item(key = "accounts", contentType = "banner") { AccountsBanner(send) }
         }

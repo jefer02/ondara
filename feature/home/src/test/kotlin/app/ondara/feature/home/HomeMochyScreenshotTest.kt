@@ -4,13 +4,17 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onRoot
@@ -111,15 +115,22 @@ class HomeMochyScreenshotTest(private val appearance: String) {
     fun enReproduccion() {
         val songs = songs()
         capturar(estado(songs).copy(nowPlaying = songs.first(), isPlaying = true), "playing")
+        compose.scrollHomeTo("hero")
+        compose.onNodeWithContentDescription("Siguiente destacado").performClick()
+        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("En reproducción").assertIsDisplayed()
         compose.onNodeWithText("Otra frecuencia - Aurora").assertIsDisplayed()
         compose.onNodeWithText("Pausa").assertIsDisplayed()
+        compose.scrollHomeTo("recent")
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
     }
 
     @Test
     fun continuar() {
         capturar(estado(songs()), "continue")
+        compose.scrollHomeTo("hero")
+        compose.onNodeWithContentDescription("Siguiente destacado").performClick()
+        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("Continuar").assertIsDisplayed()
         compose.onNodeWithText("Reproducir").assertIsDisplayed()
     }
@@ -133,10 +144,18 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         )
         var event: HomeEvent? = null
         capturar(state, "first_open") { event = it }
+        compose.onNodeWithText("¡Gacha por aquí!").assertIsDisplayed()
+        compose.onNodeWithText("Reproducciones aleatorias").assertIsDisplayed()
+        compose.onNodeWithText("¡¡girar!!").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(HomeEvent.RollDice(animate = false), event) }
+        compose.scrollHomeTo("hero")
+        compose.onNodeWithContentDescription("Siguiente destacado").performClick()
+        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("Abrir").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(HomeEvent.Open(items.first(), state.shelves.first()), event)
         }
+        compose.scrollHomeTo("discover")
         compose.onNodeWithText("Luz de noviembre").assertIsDisplayed()
     }
 
@@ -144,13 +163,14 @@ class HomeMochyScreenshotTest(private val appearance: String) {
     fun primeraAperturaSinCatalogo() {
         val state = HomeUiState(loading = false, catalogLoading = false, settings = UserSettings())
         capturar(state, "without_catalog")
+        compose.scrollHomeTo("catalog-empty")
         compose.onNodeWithText("Buscar música").assertIsDisplayed()
         compose.onNodeWithText("Reintentar").assertIsDisplayed()
         compose.onNodeWithText("Ir a descargas").assertIsDisplayed()
     }
 
     @Test
-    fun tocarYDeslizarLaPortadaCambiaElDestacadoSinReproducir() {
+    fun deslizarLaPortadaCambiaElDestacadoSinReproducir() {
         val song = MusicItem.SongItem(songs().first())
         val playlist = MusicItem.PlaylistItem(Playlist("lista", "Selección de prueba", thumbnailUrl = cover(1)))
         val album = MusicItem.AlbumItem(Album("album", "Álbum de prueba", thumbnailUrl = cover(2)))
@@ -159,16 +179,20 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         capturar(HomeUiState(loading = false, catalogLoading = false, shelves = listOf(shelf)), "carousel") {
             if (it is HomeEvent.Open) opened += it
         }
-        val cover = compose.onNodeWithContentDescription("Cambiar destacado")
-        cover.performTouchInput { click(Offset(center.x, height * 0.3f)) }
+        compose.scrollHomeTo("hero")
+        val cover = compose.onNodeWithContentDescription("Carrusel de Inicio")
+        cover.performTouchInput { swipe(Offset(width * .8f, height * .3f), Offset(width * .2f, height * .3f)) }
+        compose.mainClock.advanceTimeBy(400)
         compose.runOnIdle { assertEquals(emptyList<HomeEvent.Open>(), opened) }
         compose.onNodeWithText("Abrir").performClick()
         cover.performTouchInput { swipe(Offset(width * .8f, height * .3f), Offset(width * .2f, height * .3f)) }
+        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("Abrir").performClick()
         cover.performTouchInput { swipe(Offset(width * .2f, height * .3f), Offset(width * .8f, height * .3f)) }
+        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("Abrir").performClick()
         compose.runOnIdle {
-            assertEquals(listOf(playlist, album, playlist).map { HomeEvent.Open(it, shelf) }, opened)
+            assertEquals(listOf(song, playlist, song).map { HomeEvent.Open(it, shelf) }, opened)
         }
     }
 
@@ -193,6 +217,8 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         loading = false, catalogLoading = false, historyLoaded = true, hasHistory = true,
         settings = UserSettings(profileName = "Luna", accountsBannerDismissed = true),
         recent = songs.map { MusicItem.SongItem(it) },
+        history = songs,
+        randomHistory = songs,
         personal = PersonalHome(
             mixes = listOf(Playlist(MixIds.DISCOVER, "Mix Descubrir", author = "40 canciones", songCount = 40, artworkUrls = listOf(1, 2, 3).map(::cover))),
             releases = listOf(MusicItem.AlbumItem(Album("al", "Faro", listOf(ArtistRef("b", "Bruma")), year = 2026, thumbnailUrl = cover(4)))),
@@ -215,4 +241,10 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun appearances() = listOf("DARK", "LIGHT")
     }
+}
+
+
+internal fun ComposeContentTestRule.scrollHomeTo(key: String) {
+    onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasScrollToIndexAction())
+        .performScrollToKey(key)
 }
