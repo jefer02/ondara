@@ -323,6 +323,7 @@ internal fun HomeContent(
     ScreenScaffold(
         "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
         actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
+        keepCupertinoActionsOnScroll = true,
     ) {
         item(key = "gacha", contentType = "hero") { RandomPlayHero(state, send, 340.dp) }
         if (!state.connected && state.settings?.accountsBannerDismissed == false) {

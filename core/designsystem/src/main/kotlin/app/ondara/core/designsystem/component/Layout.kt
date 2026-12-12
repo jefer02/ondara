@@ -178,6 +178,7 @@ fun ScreenScaffold(
     subtitle: String? = null,
     listState: LazyListState = rememberLazyListState(),
     actions: @Composable RowScope.() -> Unit = {},
+    keepCupertinoActionsOnScroll: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val type = OndaraTheme.type
@@ -192,6 +193,9 @@ fun ScreenScaffold(
     val scrimRange = with(density) { 20.dp.toPx() }
     val offset by remember(listState) {
         derivedStateOf { if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE else listState.firstVisibleItemScrollOffset.toFloat() }
+    }
+    val compactCupertino by remember(listState, cupertino) {
+        derivedStateOf { cupertino && offset >= titleHeight * CupertinoCollapseStart }
     }
     val chrome = LocalChromeState.current
     val brandBackground = OndaraTheme.brandBackground
@@ -234,7 +238,9 @@ fun ScreenScaffold(
                     if (cupertino) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(title, Modifier.weight(1f).semantics { heading() }, style = type.largeTitle, maxLines = 2)
-                            actions()
+                            if (keepCupertinoActionsOnScroll) {
+                                Spacer(Modifier.width(OndaraTheme.spacing.touch))
+                            } else actions()
                         }
                     } else {
                         Text(
@@ -253,10 +259,19 @@ fun ScreenScaffold(
             content()
         }
         if (cupertino) {
-            val compact by remember(listState) {
-                derivedStateOf { offset >= titleHeight * CupertinoCollapseStart }
+            val actionInset = if (keepCupertinoActionsOnScroll) OndaraTheme.spacing.screen else 0.dp
+            if (compactCupertino) {
+                CupertinoCompactHeader(title, haze, status, actionInset) { offset / collapseRange }
             }
-            if (compact) CupertinoCompactHeader(title, haze, status) { offset / collapseRange }
+            if (keepCupertinoActionsOnScroll) {
+                val top = status + if (compactCupertino) 0.dp else OndaraTheme.spacing.sm
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(top = top, end = actionInset)
+                        .height(CupertinoCompactHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
             return@Box
         }
         Box(Modifier.fillMaxWidth().height(status + TopBarHeight)) {
@@ -315,7 +330,9 @@ private const val CupertinoCollapseStart = 0.55f
 private const val CupertinoCollapseSpan = 0.25f
 
 @Composable
-private fun CupertinoCompactHeader(title: String, haze: HazeState?, status: Dp, collapse: () -> Float) {
+private fun CupertinoCompactHeader(
+    title: String, haze: HazeState?, status: Dp, actionInset: Dp, collapse: () -> Float,
+) {
     CompositionLocalProvider(LocalHazeState provides haze) {
         GlassSurface(
             Modifier.fillMaxWidth().height(status + CupertinoCompactHeight)
@@ -324,7 +341,7 @@ private fun CupertinoCompactHeader(title: String, haze: HazeState?, status: Dp, 
         ) {
             Box(Modifier.fillMaxSize().padding(top = status), contentAlignment = Alignment.Center) {
                 Text(
-                    title, Modifier.padding(horizontal = OndaraTheme.spacing.touch).semantics { heading() },
+                    title, Modifier.padding(horizontal = OndaraTheme.spacing.touch + actionInset).semantics { heading() },
                     style = OndaraTheme.type.headline, maxLines = 1, textAlign = TextAlign.Center,
                 )
                 Hairline(Modifier.align(Alignment.BottomCenter))
