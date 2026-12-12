@@ -4,11 +4,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -18,7 +20,7 @@ import app.ondara.core.ui.dismissOnPullDown
 import app.ondara.core.ui.formatPosition
 import app.ondara.core.ui.rememberArtworkPalette
 
-/** La primera página mide exactamente el viewport, incluidos los insets que consume su contenido. */
+/** El contenido conserva altura para los controles; en ventanas cortas se desplaza con los detalles. */
 @Composable
 internal fun PlayerDetails(
     song: Song,
@@ -32,9 +34,9 @@ internal fun PlayerDetails(
     val spacing = OndaraTheme.spacing
     val colors = OndaraTheme.colors
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().dismissOnPullDown(onPullDown)) {
-        val viewport = maxHeight
+        val viewport = maxOf(maxHeight, 560.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().height(viewport).clipToBounds()) { firstPage() }
+            Box(Modifier.widthIn(max = 800.dp).fillMaxWidth().height(viewport).align(Alignment.CenterHorizontally).clipToBounds()) { firstPage() }
             Column(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.xl),
@@ -75,7 +77,7 @@ private fun LyricPreview(song: Song, lyrics: LyricsSlots, onLyrics: () -> Unit) 
         Column(Modifier.fillMaxWidth().padding(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.md)) {
             Text("Vista previa de la letra", style = OndaraTheme.type.title)
             lyrics.preview(Modifier.fillMaxWidth())
-            Box(Modifier.heightIn(min = spacing.touch).pressable(onClick = onLyrics), contentAlignment = androidx.compose.ui.Alignment.CenterStart) {
+            Box(Modifier.heightIn(min = spacing.touch).pressable(onClick = onLyrics), contentAlignment = Alignment.CenterStart) {
                 Text("Ver letra completa", style = OndaraTheme.type.bodyStrong)
             }
         }

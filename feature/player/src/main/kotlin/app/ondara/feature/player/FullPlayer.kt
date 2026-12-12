@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ondara.core.designsystem.component.LocalPictureInPicture
 import app.ondara.core.designsystem.component.ProgressiveBottomScrim
 import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.Label
@@ -96,11 +97,11 @@ internal fun FullPlayer(
 ) {
     val player = state.player
     val song = player.current ?: return
-    if (active) VideoModeLifecycle(onEvent)
+    if (active && !LocalPictureInPicture.current) VideoModeLifecycle(onEvent)
     val layout = resolvePlayerLayout(state.settings, OndaraTheme.spec)
     val cupertino = OndaraTheme.cupertinoChrome && layout == PlayerLayout.IMMERSIVE
     val supportsClip = layout == PlayerLayout.CINEMATIC || (layout == PlayerLayout.MOCHY && song.canResolveVideoClip())
-    val canvasEnabled = active && !state.showMusicVideo && supportsClip &&
+    val canvasEnabled = active && !LocalPictureInPicture.current && !state.showMusicVideo && supportsClip &&
         state.settings.videoBackground && canvasAllowed()
     DisposableEffect(canvasEnabled) {
         onEvent(PlayerEvent.CanvasActive(canvasEnabled))

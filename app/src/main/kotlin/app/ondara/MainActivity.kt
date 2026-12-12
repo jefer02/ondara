@@ -4,7 +4,14 @@ import android.hardware.display.DisplayManager
 import android.Manifest
 import android.view.KeyEvent
 import android.content.Intent
-import android.content.pm.ActivityInfo
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.graphics.drawable.Icon
+import android.util.Rational
 import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
@@ -19,6 +26,14 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -40,12 +55,15 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavHostController
@@ -93,7 +111,11 @@ import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
 import app.ondara.core.domain.SyncRepository
+import app.ondara.core.domain.VideoModeController
+import app.ondara.core.domain.VideoModeState
 import app.ondara.core.model.Song
+import app.ondara.core.model.PerformanceTier
+import app.ondara.core.model.PlayerState
 import app.ondara.core.model.UserSettings
 import android.view.MotionEvent
 import app.ondara.core.ui.Artwork
@@ -112,6 +134,8 @@ import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
 import app.ondara.feature.player.LyricsSlots
 import app.ondara.feature.player.PlayerHost
+import app.ondara.feature.player.PictureInPictureVideo
+import app.ondara.core.designsystem.component.LocalPictureInPicture
 import app.ondara.feature.settings.UsbDacNotice
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -122,6 +146,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -230,7 +255,26 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var governor: AppPerformanceGovernor
 
     @Inject lateinit var routes: AudioRouteMonitor
+
+    @Inject lateinit var player: PlayerController
+
+    @Inject lateinit var video: VideoModeController
+
     private var tracker: JankStats? = null
+    private var inPip by mutableStateOf(false)
+    private val videoVisible = MutableStateFlow(false)
+    private val supportsPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+    private val pipAction by lazy { "$packageName.PIP_TRANSPORT" }
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!inPip || intent.action != pipAction) return
+            when (intent.getIntExtra(PIP_COMMAND, 0)) {
+                PIP_PREVIOUS -> player.previous()
+                PIP_PLAY_PAUSE -> player.togglePlayPause()
+                PIP_NEXT -> player.next()
+            }
+        }
+    }
 
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private val refreshListener = object : DisplayManager.DisplayListener {
@@ -278,7 +322,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        applyOrientationPolicy(resources.configuration)
+        inPip = isInPictureInPictureMode
+        if (supportsPip) {
+            ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipAction), ContextCompat.RECEIVER_NOT_EXPORTED)
+            lifecycleScope.launch {
+                combine(player.state, video.state, video.videoSize, videoVisible) { playback, mode, size, visible ->
+                    PipPlayback(
+                        playing = playback.isPlaying || playback.isBuffering,
+                        hasTrack = playback.current != null,
+                        canSkipNext = playback.canSkipNext,
+                        eligible = visible && canEnterPip(playback, mode),
+                        size = size,
+                    )
+                }.distinctUntilChanged().collect { presentation ->
+                    if (inPip || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || presentation.eligible) {
+                        runCatching { setPictureInPictureParams(pipParams(presentation)) }
+                    }
+                }
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -286,29 +348,53 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (savedInstanceState == null) handleDeepLink(intent)
-        setContent { OndaraRoot(appViewModel, governor, routes) }
+        setContent { OndaraRoot(appViewModel, governor, routes, inPip) { videoVisible.value = it } }
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // Un plegable que se abre o se cierra cambia de teléfono a tableta sin recrear la actividad.
-        applyOrientationPolicy(newConfig)
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
     }
 
-    /**
-     * Teléfonos solo en vertical; tabletas (ancho mínimo ≥ 600 dp) en cualquier orientación. La pantalla
-     * completa del modo vídeo fuerza horizontal por su cuenta y al cerrarse restaura esta política.
-     */
-    private fun applyOrientationPolicy(config: Configuration) {
-        val wanted = if (config.smallestScreenWidthDp >= TABLET_MIN_DP) {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !supportsPip || inPip) return
+        val playback = player.state.value
+        if (videoVisible.value && canEnterPip(playback, video.state.value)) {
+            runCatching {
+                enterPictureInPictureMode(pipParams(PipPlayback(true, true, playback.canSkipNext, true, video.videoSize.value)))
+            }
         }
-        // No pisar la orientación horizontal que pide la pantalla completa del vídeo.
-        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE && requestedOrientation != wanted) {
-            requestedOrientation = wanted
+    }
+
+    override fun onDestroy() {
+        if (supportsPip) unregisterReceiver(pipReceiver)
+        super.onDestroy()
+    }
+
+    private fun pipParams(presentation: PipPlayback): PictureInPictureParams {
+        val playing = presentation.playing
+        val (width, height) = presentation.size
+        val aspect = if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(1f / 2.39f, 2.39f) else 16f / 9f
+        val actions = buildList {
+            if (presentation.hasTrack) {
+                add(pipControl(PIP_PREVIOUS, android.R.drawable.ic_media_previous, "Anterior"))
+                add(pipControl(PIP_PLAY_PAUSE, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (playing) "Pausar" else "Reproducir"))
+                add(pipControl(PIP_NEXT, android.R.drawable.ic_media_next, "Siguiente").apply { isEnabled = presentation.canSkipNext })
+            }
         }
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((aspect * 1000).toInt().coerceIn(419, 2390), 1000))
+            .setActions(actions)
+            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(presentation.eligible) }
+            .build()
+    }
+
+    private fun pipControl(command: Int, icon: Int, label: String): RemoteAction {
+        val intent = Intent(pipAction).setPackage(packageName).putExtra(PIP_COMMAND, command)
+        val pending = PendingIntent.getBroadcast(this, command, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return RemoteAction(Icon.createWithResource(this, icon), label, label, pending)
     }
 
     // Falso positivo de lint: es el override público de Activity, no la API restringida de androidx.core.
@@ -369,9 +455,16 @@ private val FULLSCREEN_ROUTES = listOf(
 )
 
 @Composable
-private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: AudioRouteMonitor) {
+private fun OndaraRoot(
+    viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: AudioRouteMonitor,
+    inPip: Boolean, onVideoVisible: (Boolean) -> Unit,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val tier by governor.tier.collectAsStateWithLifecycle()
+    val recommended by governor.tier.collectAsStateWithLifecycle()
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val layout = with(density) { windowLayout(window.width.toDp().value, window.height.toDp().value, recommended) }
+    val tier = if (inPip) PerformanceTier.MINIMAL else layout.tier
     val lite = tier.isLite
     // En modo ligero el cambio de tema es un fundido corto en vez del círculo a pantalla completa.
     val systemReduceMotion = rememberReduceMotion()
@@ -410,9 +503,19 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
                 LocalThemeTransition provides transition,
                 LocalProfileBadge provides state.profile,
                 LocalDitherArtwork provides state.ditherArtwork,
+                LocalPictureInPicture provides inPip,
             ) {
-                AppScaffold(theme, state, viewModel, governor, routes)
-                AppUpdatePrompt(updateRequest)
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = if (inPip) 0f else 1f }
+                        .windowInsetsPadding(WindowInsets.captionBar)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .imePadding()) {
+                        AppScaffold(theme, state, viewModel, governor, routes, layout, onVideoVisible)
+                        if (!inPip) AppUpdatePrompt(updateRequest)
+                    }
+                    if (inPip) PictureInPictureVideo()
+                }
             }
         }
     }
@@ -421,7 +524,7 @@ private fun OndaraRoot(viewModel: AppViewModel, governor: AppPerformanceGovernor
 @Composable
 private fun AppScaffold(
     theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor,
-    routes: AudioRouteMonitor,
+    routes: AudioRouteMonitor, layout: WindowLayout, onVideoVisible: (Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
@@ -433,8 +536,13 @@ private fun AppScaffold(
     var homeScrollRequest by rememberSaveable { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val rail = theme.navigation == NavStyle.SIDE_RAIL
-    val pill = theme.navigation == NavStyle.FLOATING_GLASS_PILL
+    val navStyle = when {
+        theme.navigation == NavStyle.SIDE_RAIL && !layout.railFits -> NavStyle.BOTTOM_BAR
+        theme.navigation == NavStyle.FLOATING_GLASS_PILL && layout.narrow && !ondara -> NavStyle.BOTTOM_BAR
+        else -> theme.navigation
+    }
+    val rail = navStyle == NavStyle.SIDE_RAIL && !ondara
+    val pill = navStyle == NavStyle.FLOATING_GLASS_PILL
     val entry by navController.currentBackStackEntryAsState()
     val destination = entry?.destination
     val view = LocalView.current
@@ -462,13 +570,16 @@ private fun AppScaffold(
     LaunchedEffect(usbAtFullVolume) {
         if (usbAtFullVolume) snackbar?.show("USB directo al 100 %. Ajusta el volumen en el DAC.")
     }
-    if (state.onboardingDone == true) {
+    if (state.onboardingDone == true && !LocalPictureInPicture.current) {
         UsbDacNotice(routes, state.usbBitPerfect, state.usbDirect, viewModel::enableUsbBitPerfect, viewModel::enableUsbDirect) {
             navController.navigate(UsbOutputRoute) { launchSingleTop = true }
         }
     }
-    val fullscreen = (!ondara && destination?.hasRoute(ProfileRoute::class) == true) ||
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val fullscreen = (keyboardOpen && destination?.hasRoute(SearchRoute::class) == true) ||
+        (!ondara && destination?.hasRoute(ProfileRoute::class) == true) ||
         FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
+    SideEffect { onVideoVisible(playerExpanded && !fullscreen && state.nowPlaying.songId != null) }
     val selected = when {
         ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
@@ -480,7 +591,7 @@ private fun AppScaffold(
         ondara -> OndaraPillHeight + OndaraPillGap
         pill -> NavPillHeight + NavPillMargin
         cupertino -> CupertinoTabBarHeight
-        theme.navigation == NavStyle.BOTTOM_BAR -> 58.dp
+        navStyle == NavStyle.BOTTOM_BAR -> 58.dp
         else -> 0.dp
     }
     val hasPlayer = state.nowPlaying.songId != null && !fullscreen
@@ -570,7 +681,7 @@ private fun AppScaffold(
             if (!fullscreen && (!playerExpanded || rail)) {
                 if (ondara) OndaraTabPill(
                     remember { ONDARA_TABS.map { it.first } }, selected,
-                    { selectTab(ONDARA_TABS[it].second) }, Modifier.align(Alignment.BottomCenter),
+                    { selectTab(ONDARA_TABS[it].second) }, Modifier.align(Alignment.BottomCenter).widthIn(max = 600.dp),
                 ) else OndaraNavigation(
                     items = remember { TABS.map { it.first } },
                     selected = selected,
@@ -578,6 +689,7 @@ private fun AppScaffold(
                     modifier = Modifier.align(if (rail) Alignment.CenterStart else Alignment.BottomCenter),
                     search = SEARCH_TAB,
                     collapsed = collapsed,
+                    style = navStyle,
                     onExpand = {
                         if (TABS.getOrNull(selected)?.second == HomeRoute) selectTab(HomeRoute) else chrome.expand()
                     },
@@ -638,7 +750,25 @@ private fun AppScaffold(
 }
 
 private const val NOTICE_MS = 4_000L
-private const val TABLET_MIN_DP = 600
+private const val PIP_COMMAND = "comando"
+private const val PIP_PREVIOUS = 1
+private const val PIP_PLAY_PAUSE = 2
+private const val PIP_NEXT = 3
+
+private data class PipPlayback(
+    val playing: Boolean, val hasTrack: Boolean, val canSkipNext: Boolean, val eligible: Boolean, val size: Pair<Int, Int>,
+)
+
+internal data class WindowLayout(val narrow: Boolean, val railFits: Boolean, val tier: PerformanceTier)
+
+internal fun windowLayout(widthDp: Float, heightDp: Float, tier: PerformanceTier): WindowLayout = WindowLayout(
+    narrow = widthDp > 0f && widthDp < 360f,
+    railFits = widthDp >= 600f && heightDp >= 360f,
+    tier = if ((widthDp > 0f && widthDp < 360f) || (heightDp > 0f && heightDp < 480f)) maxOf(tier, PerformanceTier.LIGHT) else tier,
+)
+
+internal fun canEnterPip(playback: PlayerState, mode: VideoModeState): Boolean =
+    playback.isPlaying && mode is VideoModeState.Playing && mode.songId == playback.current?.id
 
 internal fun NavHostController.navigateTo(nav: Nav) {
     when (nav) {

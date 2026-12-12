@@ -22,7 +22,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.progressiveBottomBlur
@@ -52,7 +53,7 @@ internal fun CinematicPlayerLayout(
     var wave by remember { mutableStateOf(0L to 0L) }
     val haptics = rememberHaptics()
     val gestures = rememberUpdatedState(onEvent)
-    val compact = LocalConfiguration.current.screenHeightDp.dp < spacing.touch * 10
+    val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < spacing.touch * 10
     BackHandler(panel.isNotEmpty()) { panel = "" }
     val covered = panel == "Cola" || panel == "Letra"
     LaunchedEffect(covered) { onEvent(PlayerEvent.CanvasCovered(covered)) }
@@ -96,10 +97,8 @@ internal fun CinematicPlayerLayout(
                 }
                 // Modo vídeo: el clip va en un cuadro 16:9 centrado en el hueco libre entre el encabezado y los
                 // controles (ampliable a pantalla completa).
-                Spacer(Modifier.weight(1f).fillMaxWidth())
-                if (videoMode) {
-                    VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
-                    Spacer(Modifier.weight(1f).fillMaxWidth())
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (videoMode) VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
                 }
                 if (!compact && song.canShowLyrics && !videoMode && state.settings.playerLyrics) {
                     CinematicLyricBox(lyrics.currentLine, foreground)
@@ -124,11 +123,9 @@ internal fun CinematicPlayerLayout(
                     PlayerTransport(state.player, onEvent,
                         Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope), foreground)
                 }
-                if (!compact) {
-                    PlayerScrollHint(foreground)
-                    PlayerBottomActions(song, { panel = it }, foreground) { onNavigate(Nav.AudioEffects) }
-                    Spacer(Modifier.height(spacing.lg))
-                }
+                if (!compact) PlayerScrollHint(foreground)
+                PlayerBottomActions(song, { panel = it }, foreground) { onNavigate(Nav.AudioEffects) }
+                Spacer(Modifier.height(spacing.lg))
             }
         }
         if (videoFullscreen) VideoFullscreen(state, onEvent) { videoFullscreen = false }

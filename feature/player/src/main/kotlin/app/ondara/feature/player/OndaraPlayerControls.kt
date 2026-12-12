@@ -75,9 +75,12 @@ internal fun OndaraSongInfo(
 
 @Composable
 internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit, playModifier: Modifier) {
-    BoxWithConstraints(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 32.dp)) {
-        val button = (maxWidth * .21f).coerceIn(64.dp, 96.dp)
-        val gap = (maxWidth * .09f).coerceIn(22.dp, 40.dp)
+    BoxWithConstraints(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
+        val side = (maxWidth * .08f).coerceIn(8.dp, 32.dp)
+        val available = maxWidth - side * 2
+        val gap = (available * .08f).coerceIn(8.dp, 40.dp)
+        val button = minOf((available * .24f).coerceIn(48.dp, 96.dp), (available - gap * 2) / 3)
+            .coerceAtLeast(48.dp)
         val motion = OndaraTheme.motion
         val squash = remember { androidx.compose.animation.core.Animatable(1f) }
         var showsPause by remember { mutableStateOf(player.isPlaying) }
@@ -92,7 +95,7 @@ internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit
             }
         }
         CompositionLocalProvider(LocalOndaraMotion provides motion.copy(pressScale = if (motion.reduced) 1f else .86f, pressDamping = .54f, pressStiffness = 720f)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            Row(Modifier.fillMaxWidth().padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },
                     Modifier.size(button), tint = Color.White, size = button * .73f)

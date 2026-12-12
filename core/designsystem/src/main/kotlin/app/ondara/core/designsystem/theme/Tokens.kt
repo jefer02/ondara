@@ -1,6 +1,8 @@
 package app.ondara.core.designsystem.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
@@ -199,6 +201,14 @@ data class OndaraMotion(
     fun <T> gentle(): FiniteAnimationSpec<T> = if (reduced) tween(REDUCED_MS) else spring(1f, stiffness * 0.35f)
 
     fun <T> fade(durationMs: Int = mediumMs): FiniteAnimationSpec<T> = tween(if (reduced) REDUCED_MS.coerceAtMost(durationMs) else durationMs)
+
+    fun <T> playerSettle(lite: Boolean): FiniteAnimationSpec<T> = if (reduced) snap() else tween(if (lite) 480 else 760)
+    fun <T> sharedCover(lite: Boolean): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        lite -> tween(440)
+        else -> tween(650, delayMillis = 65, easing = CubicBezierEasing(.18f, .72f, .2f, 1f))
+    }
+    fun <T> tabSelection(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(.95f, stiffness.coerceAtLeast(1000f))
 
     companion object {
         const val REDUCED_MS = 150

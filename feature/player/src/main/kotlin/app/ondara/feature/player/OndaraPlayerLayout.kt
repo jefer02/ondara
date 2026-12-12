@@ -71,7 +71,10 @@ internal fun OndaraPlayerLayout(
             Column(Modifier.fillMaxSize().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().weight(.62f).onSizeChanged { coverHeightPx = it.height }) {
                     if (video) {
-                        VideoModeCard(state, onEvent, fullscreen, { fullscreen = true }, Modifier.align(Alignment.Center))
+                        Box(
+                            Modifier.fillMaxSize().statusBarsPadding().padding(top = 96.dp, bottom = 64.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { VideoModeCard(state, onEvent, fullscreen, { fullscreen = true }) }
                     } else {
                         key(song.id) {
                             OndaraCover(state, base, onEvent, artworkModifier, showBlur, canvasEnabled) { onNavigate(Nav.PlayerSettings) }

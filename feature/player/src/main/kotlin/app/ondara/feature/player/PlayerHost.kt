@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,12 +36,8 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.core.designsystem.component.rememberHaptics
@@ -55,16 +51,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun coverBoundsTransform(): androidx.compose.animation.BoundsTransform {
-    val reduced = OndaraTheme.motion.reduced
+    val motion = OndaraTheme.motion
     val lite = OndaraTheme.lite
-    return remember(reduced, lite) {
-        androidx.compose.animation.BoundsTransform { _, _ ->
-            when {
-                reduced -> tween(150)
-                lite -> tween(440)
-                else -> tween(650, delayMillis = 65, easing = androidx.compose.animation.core.CubicBezierEasing(.18f, .72f, .2f, 1f))
-            }
-        }
+    return remember(motion, lite) {
+        androidx.compose.animation.BoundsTransform { _, _ -> motion.sharedCover(lite) }
     }
 }
 
@@ -104,24 +94,8 @@ fun PlayerHost(
     val player = state.player
     if (player.current == null) return
 
-    if (expanded) {
-        val view = LocalView.current
-        val window = view.context.findActivity()?.window
-        DisposableEffect(window, view) {
-            val bars = WindowInsetsCompat.Type.systemBars()
-            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-            val previousBehavior = controller?.systemBarsBehavior
-            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller?.hide(bars)
-            onDispose {
-                controller?.show(bars)
-                if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
-            }
-        }
-    }
-
     val motion = OndaraTheme.motion
-    val settleMs = if (OndaraTheme.lite) 480 else 760
+    val settle = motion.playerSettle<Float>(OndaraTheme.lite)
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val seekable = remember { SeekableTransitionState(expanded) }
@@ -132,13 +106,13 @@ fun PlayerHost(
 
     LaunchedEffect(expanded) {
         if (seekable.currentState != expanded || seekable.targetState != expanded) {
-            seekable.animateTo(expanded, if (motion.reduced) tween(150) else tween(settleMs))
+            seekable.animateTo(expanded, settle)
         }
     }
     BackHandler(enabled = expanded) { onExpandedChange(false) }
 
     // Gesto compartido por ambos estados: arrastrar hacia arriba expande, hacia abajo colapsa.
-    val dragModifier = Modifier.pointerInput(screenHeight, motion, settleMs) {
+    val dragModifier = Modifier.pointerInput(screenHeight, motion, settle) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             dragFraction = 0f
@@ -165,7 +139,7 @@ fun PlayerHost(
                     onExpandedChange(target)
                 } else {
                     scope.launch {
-                        seekable.animateTo(target, if (motion.reduced) tween(150) else tween(settleMs))
+                        seekable.animateTo(target, settle)
                     }
                 }
             }
@@ -200,6 +174,7 @@ fun PlayerHost(
                 )
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    val width = if (OndaraTheme.mochyChrome) Modifier.widthIn(max = 600.dp) else Modifier
                     AnimatedMiniPlayer(
                         player = player,
                         positionMs = viewModel::positionMs,
@@ -208,7 +183,7 @@ fun PlayerHost(
                         onExpand = { onExpandedChange(true) },
                         sharedScope = this@SharedTransitionLayout,
                         visibilityScope = this@AnimatedContent,
-                        modifier = Modifier.padding(miniPadding).then(dragModifier),
+                        modifier = width.padding(miniPadding).then(dragModifier),
                     )
                 }
             }

@@ -8,6 +8,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -16,6 +20,7 @@ import app.ondara.core.designsystem.component.NavItem
 import app.ondara.core.designsystem.component.OndaraNavigation
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.NavStyle
 import app.ondara.core.designsystem.theme.ThemeJson
 import java.io.File
 import java.nio.ByteBuffer
@@ -63,6 +68,22 @@ class NavigationLabelTest(private val themeId: String) {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
             assertTrue(results.isNotEmpty())
             results.forEach { assertFalse(it.hasVisualOverflow) }
+        }
+    }
+
+    @Test
+    fun barraEstrechaConservaLosCincoDestinosTactiles() {
+        val spec = ThemeJson.decode(File("src/main/assets/themes/$themeId.json").readText())
+        val labels = listOf("Inicio", "Novedades", "Radio", "Biblioteca", "Buscar")
+        compose.setContent {
+            OndaraTheme(spec, reduceMotion = true, animateColors = false) {
+                OndaraNavigation(labels.map { NavItem(OndaraIcons.Wave, it) }, 0, {},
+                    Modifier.width(300.dp), style = NavStyle.BOTTOM_BAR)
+            }
+        }
+        labels.forEach { label ->
+            compose.onNodeWithContentDescription(label).assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         }
     }
 
