@@ -194,12 +194,13 @@ class DownloadRepositoryImpl @Inject constructor(
     override suspend fun pause(songId: String): Unit = commands.withKey(songId) {
         val row = dao.get(songId) ?: return@withKey
         if (row.status !in activeStates) return@withKey
+        // Primero se marca la pausa para que la interfaz responda al instante; el worker cancelado
+        // escribe QUEUED al salir, así que la pausa se vuelve a fijar cuando ya no corre.
         dao.update(songId, DownloadStatus.PAUSED.name, row.progress, row.bytes, System.currentTimeMillis())
         WorkManager.getInstance(context).cancelUniqueWork(workName(songId)).result.await()
         caches.files.edit(songId) {
-            dao.get(songId)?.takeIf { it.status == DownloadStatus.PAUSED.name }?.let { paused ->
-                dao.put(paused.copy(bytes = caches.downloads.getCachedBytes(songId, 0, Long.MAX_VALUE)))
-            }
+            val bytes = caches.downloads.getCachedBytes(songId, 0, Long.MAX_VALUE)
+            dao.update(songId, DownloadStatus.PAUSED.name, row.progress, bytes, System.currentTimeMillis())
         }
     }
 
@@ -279,7 +280,7 @@ class DownloadWorker @AssistedInject constructor(
         return DownloadSource(candidate.url, "${candidate.cacheKey}:${candidate.tier}:${candidate.quality}", headers = candidate.headers)
     }
 
-    @Suppress("InstanceOfCheckForException") // sin espacio y los demás fallos comparten la misma actualización de estado
+    @Suppress("InstanceOfCheckForException", "CyclomaticComplexMethod") // sin espacio y los demás fallos comparten la misma actualización de estado
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
         val quality = runCatching { AudioQuality.valueOf(inputData.getString(KEY_QUALITY).orEmpty()) }.getOrDefault(AudioQuality.HIGH)
@@ -307,8 +308,11 @@ class DownloadWorker @AssistedInject constructor(
                     if (next != percent) {
                         percent = next
                         runBlocking {
-                            dao.update(id, DownloadStatus.DOWNLOADING.name, next / 100f, bytes, System.currentTimeMillis())
-                            setForeground(foregroundInfo(next))
+                            // Una pausa o un borrado mandan: no se pisa su estado con el progreso.
+                            if (dao.get(id)?.status == DownloadStatus.DOWNLOADING.name) {
+                                dao.update(id, DownloadStatus.DOWNLOADING.name, next / 100f, bytes, System.currentTimeMillis())
+                                setForeground(foregroundInfo(next))
+                            }
                         }
                     }
                 }
@@ -319,7 +323,10 @@ class DownloadWorker @AssistedInject constructor(
                 Result.success()
             } catch (e: CancellationException) {
                 withContext(kotlinx.coroutines.NonCancellable) {
-                    dao.update(id, DownloadStatus.QUEUED.name, percent / 100f, caches.downloads.getCachedBytes(id, 0, Long.MAX_VALUE), System.currentTimeMillis())
+                    // Si la cancelación viene de una pausa, se conserva PAUSED; si no, vuelve a la cola.
+                    val status = dao.get(id)?.status?.takeIf { it == DownloadStatus.PAUSED.name }
+                        ?: DownloadStatus.QUEUED.name
+                    dao.update(id, status, percent / 100f, caches.downloads.getCachedBytes(id, 0, Long.MAX_VALUE), System.currentTimeMillis())
                 }
                 throw e
             } catch (e: Exception) {

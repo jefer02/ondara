@@ -139,7 +139,7 @@ fun SpotifyDownloadBubble(
     ) {
         when {
             downloaded -> Icon(OndaraIcons.Download, null, tint = colors.onAccent, size = size * 0.52f)
-            progress != null -> DownloadRing(progress, size, paused)
+            progress != null || paused -> DownloadRing(progress ?: 0f, size, paused)
             else -> Icon(OndaraIcons.Download, null, tint = colors.onBackground, size = size * 0.48f)
         }
     }
