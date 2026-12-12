@@ -58,7 +58,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -191,9 +192,10 @@ fun PlayerTutorial(onDone: () -> Unit, modifier: Modifier = Modifier, autoMix: B
 @Composable
 private fun TutorialStage(page: Int, task: TutorialTask?, modifier: Modifier, onSignal: (TutorialTask?) -> Unit) {
     val songs = rememberDemoSongs()
-    val configuration = LocalConfiguration.current
-    val screenW = configuration.screenWidthDp.dp
-    val screenH = configuration.screenHeightDp.dp
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val screenW = with(density) { window.width.toDp() }.coerceAtLeast(280.dp)
+    val screenH = with(density) { window.height.toDp() }.coerceAtLeast(560.dp)
     val reduced = OndaraTheme.motion.reduced
     var mounted by remember { mutableStateOf(false) }
     val rise = remember { Animatable(0f) }

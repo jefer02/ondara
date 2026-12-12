@@ -179,7 +179,7 @@ fun PlaylistPickerSheet(songs: List<Song>, onDismiss: () -> Unit, viewModel: Son
         }
         return
     }
-    OndaraSheet(onDismiss, title = "Añadir a playlist") {
+    OndaraSheet(onDismiss, title = "Añadir a playlist", scrollContent = false) {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = true }, active = true)
             playlists.forEach { playlist: Playlist ->

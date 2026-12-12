@@ -238,7 +238,7 @@ private fun <T> ChoiceSetting(label: String, value: T, options: List<EngineOptio
     val current = options.firstOrNull { it.value == value }
     val subtitle = current?.let { listOfNotNull(it.label, it.unavailable).joinToString(" · ") } ?: "Opción no disponible"
     EngineAction(label, subtitle) { open = true }
-    if (open) OndaraSheet({ open = false }, title = label) {
+    if (open) OndaraSheet({ open = false }, title = label, scrollContent = false) {
         Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
             options.forEach { option ->
                 val selected = option.value == value

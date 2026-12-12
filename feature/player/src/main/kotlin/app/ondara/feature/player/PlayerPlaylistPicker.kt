@@ -71,7 +71,7 @@ internal fun PlayerPlaylistPicker(
     CollectEffects(viewModel.effects) { if (it == currentSong) currentOnAdded() }
     if (creating) NameDialog("Nueva playlist", "Crear", { creating = false }, text = state.error) { name ->
         viewModel.onEvent(PlayerPlaylistEvent.Create(name, song))
-    } else OndaraSheet(onDismiss, title = "Agregar a playlist") {
+    } else OndaraSheet(onDismiss, title = "Agregar a playlist", scrollContent = false) {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             state.error?.let { Label(it, color = OndaraTheme.colors.error) }
             if (state.saving) Label("Guardando…")
