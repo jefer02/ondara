@@ -1,14 +1,19 @@
 package app.ondara.playback.audio
 
-import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.DeviceInfo
-import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.common.util.UnstableApi
-import java.util.concurrent.CopyOnWriteArraySet
+import app.ondara.playback.PlayerControllerImpl
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -35,96 +40,120 @@ internal data class DacSessionVolume(val remote: Boolean, val step: Int, val max
  * **remoto** (`DeviceInfo.PLAYBACK_TYPE_REMOTE`, 0..pasos de la curva) con `COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS` y
  * `COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS`. Media3 1.11 (`MediaSessionLegacyStub.createVolumeProviderCompat`, revisado
  * en el bytecode) crea entonces un `VolumeProviderCompat` `VOLUME_CONTROL_ABSOLUTE`: las teclas llegan a
- * [setDeviceVolume]/[increaseDeviceVolume] también con la pantalla apagada o la app en segundo plano, y la barra
+ * [handleSetDeviceVolume]/[handleIncreaseDeviceVolume] también con la pantalla apagada o la app en segundo plano, y la barra
  * del sistema muestra el volumen del DAC. Sin driver propio el reproductor es el local de siempre.
  */
 @OptIn(UnstableApi::class)
 internal class DacVolumePlayer(
     player: Player,
+    private val controller: PlayerControllerImpl,
     private val volume: DacVolumeController,
     states: Flow<DacSessionVolume>,
     scope: CoroutineScope,
-) : ForwardingPlayer(player) {
-    private val listeners = CopyOnWriteArraySet<Player.Listener>()
-    private val handler = Handler(player.applicationLooper)
-
-    @Volatile
+) : ForwardingSimpleBasePlayer(player) {
     private var current = DacSessionVolume(remote = false, step = 0, maxStep = 0, muted = false)
+    private var shuffle = false
+    private var canExtendQueue = false
+    private var underlyingTimeline: Timeline? = null
+    private var orderedTimeline = Timeline.EMPTY
 
     init {
-        states.distinctUntilChanged().onEach { next -> handler.post { publish(next) } }.launchIn(scope)
+        val transport = controller.state
+        combine(states, transport) { dac, playback -> Triple(dac, playback.shuffle, playback.canExtendQueue) }
+            .distinctUntilChanged().onEach { (dac, shuffled, endless) ->
+                current = dac
+                shuffle = shuffled
+                canExtendQueue = endless
+                invalidateState()
+            }.launchIn(scope)
     }
 
-    private fun publish(next: DacSessionVolume) {
-        val previous = current
-        if (next == previous) return
-        current = next
-        val modeChanged = previous.remote != next.remote || previous.maxStep != next.maxStep
-        listeners.forEach { listener ->
-            if (modeChanged) {
-                listener.onDeviceInfoChanged(deviceInfo)
-                listener.onAvailableCommandsChanged(availableCommands)
-            }
-            listener.onDeviceVolumeChanged(deviceVolume, isDeviceMuted)
+    override fun getState(): State {
+        val base = super.getState()
+        val commands = base.availableCommands.buildUpon()
+        val delegate = getPlayer()
+        if (!base.timeline.isEmpty && (canExtendQueue || delegate.hasNextMediaItem())) {
+            commands.addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         }
+        if (delegate.hasPreviousMediaItem() || base.availableCommands.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+            // «Anterior» también vuelve al comienzo de la canción, como en la pantalla.
+            commands.addAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        }
+        val state = base.buildUpon().setShuffleModeEnabled(shuffle).setMaxSeekToPreviousPositionMs(4_000)
+        if (shuffle && !base.timeline.isEmpty) {
+            // La cola ya fue barajada físicamente por el controlador.
+            if (underlyingTimeline !== base.timeline) {
+                underlyingTimeline = base.timeline
+                orderedTimeline = object : ForwardingTimeline(base.timeline) {
+                    override fun getFirstWindowIndex(shuffleModeEnabled: Boolean) = timeline.getFirstWindowIndex(false)
+                    override fun getLastWindowIndex(shuffleModeEnabled: Boolean) = timeline.getLastWindowIndex(false)
+                    override fun getNextWindowIndex(windowIndex: Int, repeatMode: Int, shuffleModeEnabled: Boolean) =
+                        timeline.getNextWindowIndex(windowIndex, repeatMode, false)
+                    override fun getPreviousWindowIndex(windowIndex: Int, repeatMode: Int, shuffleModeEnabled: Boolean) =
+                        timeline.getPreviousWindowIndex(windowIndex, repeatMode, false)
+                }
+            }
+            state.setPlaylist(orderedTimeline, base.currentTracks, base.currentMetadata)
+        }
+        if (current.remote) {
+            REMOTE_COMMANDS.forEach { commands.add(it) }
+            state.setDeviceInfo(
+                DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(current.maxStep).build(),
+            ).setDeviceVolume(current.step).setIsDeviceMuted(current.muted)
+        }
+        return state.setAvailableCommands(commands.build()).build()
     }
 
-    override fun addListener(listener: Player.Listener) {
-        super.addListener(listener)
-        listeners += listener
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        controller.setPlaying(playWhenReady)
+        return Futures.immediateVoidFuture()
     }
 
-    override fun removeListener(listener: Player.Listener) {
-        super.removeListener(listener)
-        listeners -= listener
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        if (controller.state.value.shuffle != shuffleModeEnabled) controller.toggleShuffle()
+        return Futures.immediateVoidFuture()
     }
 
-    override fun getDeviceInfo(): DeviceInfo {
-        val state = current
-        if (!state.remote) return super.getDeviceInfo()
-        return DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(state.maxStep).build()
+    override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+        controller.setRepeatMode(repeatMode)
+        return Futures.immediateVoidFuture()
     }
 
-    override fun getAvailableCommands(): Player.Commands {
-        val commands = super.getAvailableCommands()
-        if (!current.remote) return commands
-        return commands.buildUpon().apply { REMOTE_COMMANDS.forEach(::add) }.build()
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        when (seekCommand) {
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> controller.next()
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> controller.previous()
+            Player.COMMAND_SEEK_BACK -> controller.seekBy(-seekBackIncrement)
+            Player.COMMAND_SEEK_FORWARD -> controller.seekBy(seekForwardIncrement)
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> controller.seekTo(positionMs)
+            else -> if (mediaItemIndex != C.INDEX_UNSET) controller.seekTo(mediaItemIndex, positionMs)
+        }
+        return Futures.immediateVoidFuture()
     }
 
-    override fun isCommandAvailable(command: Int): Boolean =
-        (current.remote && command in REMOTE_COMMANDS) || super.isCommandAvailable(command)
-
-    override fun getDeviceVolume(): Int = if (current.remote) current.step else super.getDeviceVolume()
-
-    override fun isDeviceMuted(): Boolean = if (current.remote) current.muted else super.isDeviceMuted()
-
-    override fun setDeviceVolume(volume: Int, flags: Int) {
-        if (current.remote) this.volume.setStep(volume) else super.setDeviceVolume(volume, flags)
+    override fun handleSetDeviceVolume(volume: Int, flags: Int): ListenableFuture<*> {
+        if (!current.remote) return super.handleSetDeviceVolume(volume, flags)
+        this.volume.setStep(volume)
+        return Futures.immediateVoidFuture()
     }
 
-    @Deprecated("Media3 recomienda la variante con flags")
-    override fun setDeviceVolume(volume: Int) = setDeviceVolume(volume, 0)
-
-    override fun increaseDeviceVolume(flags: Int) {
-        if (current.remote) volume.adjust(1) else super.increaseDeviceVolume(flags)
+    override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> {
+        if (!current.remote) return super.handleIncreaseDeviceVolume(flags)
+        volume.adjust(1)
+        return Futures.immediateVoidFuture()
     }
 
-    @Deprecated("Media3 recomienda la variante con flags")
-    override fun increaseDeviceVolume() = increaseDeviceVolume(0)
-
-    override fun decreaseDeviceVolume(flags: Int) {
-        if (current.remote) volume.adjust(-1) else super.decreaseDeviceVolume(flags)
+    override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> {
+        if (!current.remote) return super.handleDecreaseDeviceVolume(flags)
+        volume.adjust(-1)
+        return Futures.immediateVoidFuture()
     }
 
-    @Deprecated("Media3 recomienda la variante con flags")
-    override fun decreaseDeviceVolume() = decreaseDeviceVolume(0)
-
-    override fun setDeviceMuted(muted: Boolean, flags: Int) {
-        if (current.remote) volume.setMuted(muted) else super.setDeviceMuted(muted, flags)
+    override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> {
+        if (!current.remote) return super.handleSetDeviceMuted(muted, flags)
+        volume.setMuted(muted)
+        return Futures.immediateVoidFuture()
     }
-
-    @Deprecated("Media3 recomienda la variante con flags")
-    override fun setDeviceMuted(muted: Boolean) = setDeviceMuted(muted, 0)
 
     private companion object {
         val REMOTE_COMMANDS = intArrayOf(

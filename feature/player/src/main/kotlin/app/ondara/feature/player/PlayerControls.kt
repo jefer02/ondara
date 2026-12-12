@@ -73,14 +73,14 @@ internal fun PlayerTransport(
                 playModifier, tint = foreground, size = tokens.playGlyph, haptic = true,
             )
             OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) },
-                tint = if (player.hasNext) foreground else tokens.muted, size = tokens.skipGlyph,
-                enabled = player.hasNext, disabledAlpha = tokens.foreground.alpha)
+                tint = if (player.canSkipNext) foreground else tokens.muted, size = tokens.skipGlyph,
+                enabled = player.canSkipNext, disabledAlpha = tokens.foreground.alpha)
         } else {
             OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) }, tint = foreground)
             PlayPauseButton(player.isPlaying, { onEvent(PlayerEvent.TogglePlay) }, playModifier,
                 size = OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
                 container = colors.accent, content = colors.onAccent)
-            OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.hasNext)
+            OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.canSkipNext)
         }
         OndaraIconButton(if (player.repeatMode == RepeatMode.ONE) OndaraIcons.RepeatOne else OndaraIcons.Repeat,
             "Repetir", { onEvent(PlayerEvent.CycleRepeat) },

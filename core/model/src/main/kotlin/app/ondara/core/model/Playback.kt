@@ -91,9 +91,11 @@ data class PlayerState(
     val error: String? = null,
     /** Desde dónde se lanzó la cola ("Reproduciendo desde Playlist · Radio de blue"). */
     val context: PlaybackContext? = null,
+    val canExtendQueue: Boolean = false,
 ) {
     val current: Song? get() = queue.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex in 0 until queue.lastIndex
+    val canSkipNext: Boolean get() = hasNext || canExtendQueue || (current != null && repeatMode == RepeatMode.ALL)
 }
 
 enum class DownloadStatus { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED, NO_SPACE }

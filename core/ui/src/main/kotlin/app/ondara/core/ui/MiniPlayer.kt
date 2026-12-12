@@ -85,7 +85,7 @@ fun MiniPlayer(
                     if (player.isPlaying) "Pausar" else "Reproducir",
                     onToggle, playModifier, tint = if (cupertino) colors.accent else LocalContentColor.current, haptic = true,
                 )
-                if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
+                if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.canSkipNext, haptic = true)
             }
             // Lee el progreso en la fase de dibujo para evitar recomponer la superficie.
             if (!cupertino) {

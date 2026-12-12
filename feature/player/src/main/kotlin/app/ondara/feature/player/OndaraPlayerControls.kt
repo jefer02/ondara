@@ -100,7 +100,7 @@ internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit
                     { onEvent(PlayerEvent.TogglePlay) }, playModifier.size(button), tint = Color.White, size = button * .73f, haptic = true,
                     glyphModifier = Modifier.graphicsLayer { scaleX = squash.value; scaleY = squash.value })
                 OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, Modifier.size(button),
-                    tint = Color.White, size = button * .73f, enabled = player.hasNext)
+                    tint = Color.White, size = button * .73f, enabled = player.canSkipNext)
             }
         }
     }
