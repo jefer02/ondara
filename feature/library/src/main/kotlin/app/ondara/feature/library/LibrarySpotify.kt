@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.component.EmptyState
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.OndaraSheet
+import app.ondara.core.designsystem.component.OndaraSwitch
+import app.ondara.core.designsystem.component.SectionTitle
 import app.ondara.core.designsystem.component.SpotifyChip
 import app.ondara.core.designsystem.component.SpotifyIconButton
 import app.ondara.core.designsystem.component.Text
@@ -40,6 +43,8 @@ import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.Album
+import app.ondara.core.model.DownloadInfo
+import app.ondara.core.model.DownloadStatus
 import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Playlist
@@ -59,6 +64,7 @@ private enum class SpotifyShelf(val label: String) {
     PLAYLISTS("Playlists"),
     ALBUMS("Álbumes"),
     ARTISTS("Artistas"),
+    DOWNLOADS("Descargas"),
 }
 
 @Composable
@@ -114,7 +120,9 @@ internal fun SpotifyLibraryContent(
                 style = OndaraTheme.type.caption, color = OndaraTheme.colors.accent,
             )
         }
-        if (rows.isEmpty()) item(key = "empty", contentType = "empty") {
+        if (shelf == SpotifyShelf.DOWNLOADS) {
+            spotifyDownloads(state, onEvent)
+        } else if (rows.isEmpty()) item(key = "empty", contentType = "empty") {
             EmptyState(
                 OndaraIcons.Library,
                 "Tu biblioteca está vacía",
@@ -192,7 +200,7 @@ private fun SpotifyLibrarySheet(
                 MenuAction(OndaraIcons.Check, "Eliminar de Tu biblioteca", {
                     onEvent(LibraryEvent.RemoveFromLibrary(item))
                     onDismiss()
-                }, active = true)
+                }, active = true, emoji = "🗑️")
             }
             MenuAction(OndaraIcons.Pin, if (pinned) "Desfijar de Tu biblioteca" else "Fijar en Tu biblioteca", {
                 onEvent(LibraryEvent.TogglePin(item))
@@ -240,7 +248,86 @@ private fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<Music
         SpotifyShelf.PLAYLISTS -> (saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) }).distinctBy { it.key }
         SpotifyShelf.ALBUMS -> saved.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
         SpotifyShelf.ARTISTS -> saved.filterIsInstance<MusicItem.ArtistItem>().distinctBy { it.key }
+        SpotifyShelf.DOWNLOADS -> emptyList()
     }
+}
+
+/** Descargas en curso y completadas, con pausa, reanudación y elección de red. */
+private fun LazyListScope.spotifyDownloads(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit) {
+    item(key = "dl-network", contentType = "setting") {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Solo con Wi-Fi", style = OndaraTheme.type.bodyStrong)
+                Text(
+                    if (state.downloadsWifiOnly) "Las descargas nuevas esperan a una red Wi-Fi" else "Las descargas nuevas usan también datos móviles",
+                    style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted,
+                )
+            }
+            OndaraSwitch(state.downloadsWifiOnly, { value -> onEvent(LibraryEvent.SetDownloadsWifiOnly(value)) })
+        }
+    }
+    if (state.downloads.isEmpty()) {
+        item(key = "dl-empty", contentType = "empty") {
+            EmptyState(OndaraIcons.Download, "Sin descargas", message = "Descarga canciones o playlists para escucharlas sin conexión.")
+        }
+        return
+    }
+    val pending = state.downloads.filter { it.status != DownloadStatus.COMPLETED }
+    if (pending.isNotEmpty()) {
+        item(key = "dl-pending-title", contentType = "title") { SectionTitle("En curso") }
+        items(pending, key = { "dl-" + it.song.id }, contentType = { "download" }) { info ->
+            SpotifyDownloadTaskRow(info, onEvent)
+        }
+    }
+    val done = state.downloads.filter { it.status == DownloadStatus.COMPLETED }
+    if (done.isNotEmpty()) {
+        item(key = "dl-done-title", contentType = "title") { SectionTitle("Descargadas") }
+        items(done, key = { "dld-" + it.song.id }, contentType = { "download" }) { info ->
+            SpotifyDownloadTaskRow(info, onEvent)
+        }
+    }
+}
+
+@Composable
+private fun SpotifyDownloadTaskRow(info: DownloadInfo, onEvent: (LibraryEvent) -> Unit) {
+    val active = info.status == DownloadStatus.QUEUED || info.status == DownloadStatus.DOWNLOADING
+    val retry = info.status == DownloadStatus.NO_SPACE || info.status == DownloadStatus.AT_LIMIT || info.status == DownloadStatus.FAILED
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(info.song.thumbnailUrl, Modifier.size(48.dp), shape = OndaraTheme.shapes.small, sizePx = 120)
+        Spacer(Modifier.width(OndaraTheme.spacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(info.song.title, style = OndaraTheme.type.bodyStrong.copy(fontSize = 16.sp), maxLines = 1)
+            Text(downloadSubtitle(info), style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
+        }
+        when {
+            active -> SpotifyIconButton(OndaraIcons.Pause, "Pausar descarga", { onEvent(LibraryEvent.PauseDownload(info.song.id)) }, size = 20.dp)
+            retry -> SpotifyIconButton(OndaraIcons.Play, "Reintentar descarga", { onEvent(LibraryEvent.ResumeDownload(info)) }, size = 20.dp)
+            info.status == DownloadStatus.PAUSED -> SpotifyIconButton(OndaraIcons.Play, "Reanudar descarga", { onEvent(LibraryEvent.ResumeDownload(info)) }, size = 20.dp)
+            else -> Icon(OndaraIcons.Downloaded, "Descargada", tint = OndaraTheme.colors.accent, size = 20.dp)
+        }
+        SpotifyIconButton(
+            if (info.status == DownloadStatus.COMPLETED) OndaraIcons.Delete else OndaraIcons.Close,
+            if (info.status == DownloadStatus.COMPLETED) "Eliminar descarga" else "Cancelar descarga",
+            { onEvent(LibraryEvent.RemoveDownload(info.song.id)) },
+            size = 20.dp,
+        )
+    }
+}
+
+private fun downloadSubtitle(info: DownloadInfo): String = when (info.status) {
+    DownloadStatus.QUEUED -> "En cola"
+    DownloadStatus.DOWNLOADING -> "${(info.progress * 100).toInt()} %"
+    DownloadStatus.COMPLETED -> "Descargada"
+    DownloadStatus.PAUSED -> "Pausada"
+    DownloadStatus.NO_SPACE -> "Sin espacio"
+    DownloadStatus.AT_LIMIT -> "Tope alcanzado"
+    DownloadStatus.FAILED -> "Error"
 }
 
 @Composable

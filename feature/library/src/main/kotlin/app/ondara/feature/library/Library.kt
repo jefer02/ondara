@@ -104,6 +104,7 @@ data class LibraryUiState(
     val downloads: List<DownloadInfo> = emptyList(),
     val usage: DownloadUsage = DownloadUsage(),
     val offlineMode: Boolean = false,
+    val downloadsWifiOnly: Boolean = false,
 ) {
     val isEmpty: Boolean get() = listOf(playlists, saved, pins, favorites, downloads).all { it.isEmpty() }
 
@@ -124,6 +125,7 @@ sealed interface LibraryEvent {
     data object ClearDownloads : LibraryEvent
     data class PauseDownload(val id: String) : LibraryEvent
     data class ResumeDownload(val info: DownloadInfo) : LibraryEvent
+    data class SetDownloadsWifiOnly(val value: Boolean) : LibraryEvent
     data class RemoveDownload(val songId: String) : LibraryEvent
     data class TogglePin(val item: MusicItem) : LibraryEvent
     data class RemoveFromLibrary(val item: MusicItem) : LibraryEvent
@@ -158,7 +160,7 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { library.history().collect { setState { copy(history = it) } } }
         viewModelScope.launch { downloads.downloads().collect { setState { copy(downloads = it) } } }
         viewModelScope.launch { downloads.usage().collect { setState { copy(usage = it) } } }
-        viewModelScope.launch { settings.settings.collect { setState { copy(offlineMode = it.offlineMode) } } }
+        viewModelScope.launch { settings.settings.collect { setState { copy(offlineMode = it.offlineMode, downloadsWifiOnly = it.downloadsWifiOnly) } } }
     }
 
     @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
@@ -190,6 +192,17 @@ class LibraryViewModel @Inject constructor(
             is LibraryEvent.PauseDownload -> viewModelScope.launch { downloads.pause(event.id) }
             is LibraryEvent.ResumeDownload -> viewModelScope.launch {
                 downloads.enqueue(listOf(event.info.song), event.info.quality).notice()?.let { text -> setState { copy(notice = text) } }
+            }
+            is LibraryEvent.SetDownloadsWifiOnly -> viewModelScope.launch {
+                settings.update { it.copy(downloadsWifiOnly = event.value) }
+                // Reaplica la restricción a lo que está en cola o descargando; lo pausado sigue pausado.
+                val active = state.value.downloads.filter {
+                    it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING
+                }
+                if (active.isNotEmpty()) {
+                    downloads.enqueue(active.map { it.song }, active.first().quality)
+                        .notice()?.let { text -> setState { copy(notice = text) } }
+                }
             }
             LibraryEvent.ClearHistory -> viewModelScope.launch { library.clearHistory() }
         }
