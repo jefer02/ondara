@@ -221,7 +221,9 @@ class DownloadWorker @AssistedInject constructor(
         if (!id.startsWith(SERVER_PREFIX)) {
             val wanted = quality.forYouTube()
             val stream = resolver.resolveFresh(id, wanted)
-            return DownloadSource(stream.url, "${stream.itag}:${stream.mimeType}:${stream.bitrate}", stream.contentLength?.takeIf { it > 0 })
+            return DownloadSource(
+                stream.url, "${stream.itag}:${stream.mimeType}:${stream.bitrate}", stream.contentLength?.takeIf { it > 0 }, stream.headers,
+            )
         }
         val provider = servers.providers.value.firstOrNull { id.startsWith(it.id + ":") } ?: error("El servidor de esta canción ya no está configurado")
         check(provider.capabilities.cacheAllowed) { "${provider.displayName} no permite descargas" }

@@ -2,6 +2,8 @@ package app.ondara.playback
 
 import androidx.media3.common.PlaybackException
 import app.ondara.playback.PlaybackErrors.Action
+import app.ondara.source.resolver.StreamUnavailableException
+import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -54,10 +56,22 @@ class PlaybackErrorsTest {
     }
 
     @Test
-    fun `reintenta un fallo de resolución una vez en la misma canción`() {
-        val code = PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-        assertEquals(Action.RETRY_RESOLUTION, PlaybackErrors.action(code, null, false, false, resolutionFailed = true))
-        assertEquals(Action.KEEP, PlaybackErrors.action(code, null, false, true, resolutionFailed = true))
+    fun `recupera la fuente de un vídeo oficial una vez ante 403 410 o formato incompatible`() {
+        val unsupported = PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+        for (status in listOf(null, 403, 410)) {
+            assertEquals(Action.REFRESH_URL, PlaybackErrors.action(unsupported, status, false, false, musicVideo = true))
+        }
+        assertEquals(Action.KEEP, PlaybackErrors.action(unsupported, null, false, true, musicVideo = true))
+    }
+
+    @Test
+    fun `la carga entrega un fallo de resolución envuelto al controlador`() {
+        val failure = StreamUnavailableException("id", listOf(IOException("detalle interno")))
+        assertTrue(PlaybackErrors.needsNewSource(IOException(failure)))
+        assertFalse(PlaybackErrors.needsNewSource(IOException("sin conexión")))
+        val code = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+        assertEquals("La reproducción falló temporalmente. Toca reproducir para reintentar.", PlaybackErrors.message(code, 403, null))
+        assertEquals("El contenido no está disponible. Toca reproducir para reintentar.", PlaybackErrors.message(code, 410, null))
     }
 
     private fun httpAction(status: Int?, retried: Boolean = false) =

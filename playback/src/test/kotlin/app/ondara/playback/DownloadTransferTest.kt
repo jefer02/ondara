@@ -12,6 +12,7 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.Song
+import app.ondara.core.model.ResolvedStream
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -122,6 +123,34 @@ class DownloadTransferTest {
                 }
             }
         assertArrayEquals(bytes, DataSourceInputStream(factory.createDataSource(), spec).use { it.readBytes() })
+    }
+
+    @Test fun cambiarDeFuenteNoMezclaElPrefijoPrecargadoConElNuevoFormato() {
+        val source = ResolvedStream("vídeo", "https://test.invalid/opus", "audio/webm", 160_000,
+            Long.MAX_VALUE, null, bytes.size.toLong(), "primera")
+        val alternate = source.copy(url = "https://test.invalid/aac", mimeType = "audio/mp4", source = "segunda")
+        val replacement = byteArrayOf(1, 2, 3, 4)
+        val spec = DataSpec.Builder().setUri("ondara://song/video").setKey("vídeo").build()
+        fun resolved(stream: ResolvedStream) = spec.forCatalogStream(PlayerFactory.StreamSelection(AudioQuality.HIGH, stream))
+        var opens = 0
+        val factory = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory {
+            val upstream = object : DataSource by ByteArrayDataSource(bytes) {
+                private lateinit var active: ByteArrayDataSource
+                override fun open(dataSpec: DataSpec): Long {
+                    opens++
+                    active = ByteArrayDataSource(if (dataSpec.uri.path == "/opus") bytes else replacement)
+                    return active.open(dataSpec)
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active.read(buffer, offset, length)
+                override fun close() = active.close()
+            }
+            upstream
+        }
+        fun read(data: DataSpec) = DataSourceInputStream(factory.createDataSource(), data).use { it.readBytes() }
+        assertArrayEquals(bytes.copyOf(2), read(resolved(source).subrange(0, 2)))
+        assertArrayEquals(replacement, read(resolved(alternate)))
+        assertArrayEquals(replacement, read(resolved(alternate)))
+        assertEquals(2, opens)
     }
 
     private fun readOffline(): ByteArray {

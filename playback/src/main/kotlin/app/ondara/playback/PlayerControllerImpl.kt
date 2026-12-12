@@ -30,6 +30,7 @@ import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.BuildFlowQueueUseCase
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PerfLog
+import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.QueueShuffler
 import app.ondara.core.model.BitPerfectState
@@ -337,7 +338,10 @@ class PlayerControllerImpl @Inject constructor(
     override fun equalizerBands(): List<EqualizerBand> = emptyList()
 
     /** La usan el servicio (Android Auto) y el widget para resolver ids a canciones conocidas. */
-    fun register(list: List<Song>) = list.forEach { songs[it.id] = it }
+    fun register(list: List<Song>) = list.forEach {
+        songs[it.id] = it
+        factory.rememberCatalogVideo(it)
+    }
 
     fun knownSong(id: String): Song? = songs[id]
 
@@ -415,23 +419,13 @@ class PlayerControllerImpl @Inject constructor(
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
         val causes = generateSequence<Throwable>(error) { it.cause }
-        val resolutionFailed = causes.any { it is StreamUnavailableException }
-        val http = causes
-            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        val resolutionFailure = causes.filterIsInstance<StreamUnavailableException>().firstOrNull()
+        val http = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
         if (player.currentPosition - lastRecoveryPosition >= 30_000L) retriedUrl = false
-        val action = PlaybackErrors.action(error.errorCode, http?.responseCode, (songs[id] ?: item.toSong()).isLocal,
-            retriedUrl, resolutionFailed)
-        if (action == PlaybackErrors.Action.RETRY_RESOLUTION) {
-            retriedUrl = true
-            lastRecoveryPosition = player.currentPosition
-            recoveryJob = scope.launch {
-                delay(1000)
-                if (player.playerError === error && player.currentMediaItem?.mediaId == id) player.prepare()
-            }
-            return
-        }
-        if (action != PlaybackErrors.Action.REFRESH_URL) {
-            fail(if (resolutionFailed) "No se pudo cargar el audio. Toca reproducir para reintentar." else error.cause?.message ?: error.message, action)
+        val song = songs[id] ?: item.toSong()
+        val action = PlaybackErrors.action(error.errorCode, http?.responseCode, song.isLocal, retriedUrl, song.isMusicVideo())
+        if (action != PlaybackErrors.Action.REFRESH_URL || resolutionFailure != null) {
+            fail(PlaybackErrors.message(error.errorCode, http?.responseCode, resolutionFailure), action)
             return
         }
 
@@ -441,12 +435,11 @@ class PlayerControllerImpl @Inject constructor(
         recoveryJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) { factory.recover(id, quality) }
-                // prepare conserva la posición vigente y respeta playWhenReady (también desde la notificación).
-                if (player.playerError === error) player.prepare()
+                PlaybackErrors.resumeAfterRefresh(player, error, id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (player.playerError === error) fail(if (e is StreamUnavailableException) "No se pudo renovar el audio. Toca reproducir para reintentar." else e.message, PlaybackErrors.Action.KEEP)
+                if (player.playerError === error) fail(PlaybackErrors.message(error.errorCode, http?.responseCode, e as? StreamUnavailableException), PlaybackErrors.Action.KEEP)
             }
         }
     }

@@ -39,6 +39,7 @@ data class ResolvedStream(
     /** Nombre de la estrategia que la produjo (diagnóstico y reintentos tras 403). */
     val source: String,
     val itag: Int? = null,
+    val headers: Map<String, String> = emptyMap(),
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
 }

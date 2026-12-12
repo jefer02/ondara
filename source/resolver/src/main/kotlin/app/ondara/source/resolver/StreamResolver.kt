@@ -4,12 +4,15 @@ import app.ondara.core.domain.KeyedMutex
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.ResolvedStream
+import app.ondara.core.model.Song
 import java.util.BitSet
 import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -18,10 +21,17 @@ interface StreamStrategy {
     val name: String
     val enabled: Boolean get() = true
     suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream>
+    suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> =
+        resolve(videoId, quality).map(::listOf)
+}
+
+class StreamFormatException : IllegalStateException("Sin formato de audio compatible")
+class StreamAccessException(val kind: Kind) : IllegalStateException(kind.name) {
+    enum class Kind { AGE, REGION, UNAVAILABLE, TEMPORARY }
 }
 
 class StreamUnavailableException(val videoId: String, val errors: List<Throwable>) :
-    Exception("No se pudo resolver $videoId: " + errors.joinToString("; ") { it.message ?: it.javaClass.simpleName })
+    Exception("No se encontró un enlace de audio reproducible")
 
 /**
  * Núcleo de la reproducción: caché + cadena de estrategias (Chain of Responsibility).
@@ -49,6 +59,9 @@ class StreamResolver(
     /** El vídeo no bloquea el audio: NewPipe (JS + Rhino) puede tardar varios segundos en un móvil. */
     private val videoTimeoutMs: Long = 20_000,
     private val youtubeFirst: () -> Boolean = { false },
+    private val validate: suspend (ResolvedStream) -> Unit = {},
+    private val supportsDecoder: (String) -> Boolean = { true },
+    private val findCounterpart: suspend (Song) -> String? = { null },
 ) {
     private val locks = KeyedMutex()
 
@@ -56,12 +69,12 @@ class StreamResolver(
     private val videoStrategies = videoStrategies ?: strategies.filterIsInstance<VideoStreamStrategy>()
     private val searchStrategies = strategies.filterIsInstance<VideoSearchStrategy>()
 
-    suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
+    suspend fun resolve(videoId: String, quality: AudioQuality, song: Song? = null): ResolvedStream {
         val preferYoutube = youtubeFirst()
         val key = cacheKey(videoId, quality, preferYoutube)
         cache.get(key)?.let { return it }
         return locks.withKey(key) {
-            cache.get(key) ?: runChain(videoId, quality, preferYoutube, skip = null).also { cache.put(key, it) }
+            cache.get(key) ?: runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = null, song = song).also { cache.put(key, it) }
         }
     }
 
@@ -71,7 +84,7 @@ class StreamResolver(
         val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
             cache.invalidate(key)
-            runChain(videoId, quality, preferYoutube, skip = null).also { cache.put(key, it) }
+            runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = null).also { cache.put(key, it) }
         }
     }
 
@@ -79,24 +92,24 @@ class StreamResolver(
      * Recuperación tras un HTTP 403 de [failed]: invalida su entrada y reintenta **con la siguiente
      * estrategia** de la cadena (la que falló se salta). Quien llama decide hacerlo una sola vez.
      */
-    suspend fun resolveAfterFailure(videoId: String, quality: AudioQuality, failed: ResolvedStream?): ResolvedStream {
+    suspend fun resolveAfterFailure(
+        videoId: String, quality: AudioQuality, failed: ResolvedStream?, song: Song? = null,
+    ): ResolvedStream {
         val preferYoutube = youtubeFirst()
         val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
             cache.get(key)?.takeIf { failed != null && it.url != failed.url } ?: run {
                 cache.invalidate(key)
+                val deadline = clockMs() + timeoutMs * 2
                 val fresh = try {
-                    runChain(videoId, quality, preferYoutube, skip = failed?.source)
+                    runChain(videoId, quality, preferYoutube, skip = failed?.source, rejectedUrl = failed?.url, song = song, deadline = deadline)
                 } catch (alternatives: StreamUnavailableException) {
                     // Un enlace firmado puede caducar aunque su proveedor siga disponible.
                     val original = strategies.firstOrNull { it.enabled && it.name == failed?.source } ?: throw alternatives
-                    attempt(videoId, "audio/${original.name}", PerfLog.event(videoId), timeoutMs) {
-                        original.resolve(videoId, quality).getOrThrow().also {
-                            check(it.url.isNotBlank() && it.url != failed?.url && cache.usable(it)) { "El enlace de audio sigue caducado" }
-                        }
-                    }.getOrElse { error ->
-                        if (error is CancellationException) throw error
-                        throw StreamUnavailableException(videoId, alternatives.errors + error)
+                    try {
+                        runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = failed?.url, only = original, deadline = deadline)
+                    } catch (renewal: StreamUnavailableException) {
+                        throw StreamUnavailableException(videoId, alternatives.errors + renewal.errors)
                     }
                 }
                 fresh.also { cache.put(key, it) }
@@ -166,14 +179,96 @@ class StreamResolver(
         return result.getOrNull()
     }
 
-    private suspend fun runChain(videoId: String, quality: AudioQuality, preferYoutube: Boolean, skip: String?): ResolvedStream {
-        val eligible = strategies.filter { it.enabled && it.name != skip }
+    private suspend fun runChain(
+        videoId: String, quality: AudioQuality, preferYoutube: Boolean, skip: String?, rejectedUrl: String?,
+        song: Song? = null, only: StreamStrategy? = null, deadline: Long = clockMs() + timeoutMs * 2,
+    ): ResolvedStream {
+        fun remaining(maxMs: Long) = (deadline - clockMs()).coerceIn(0, maxMs)
+
+        val eligible = (only?.let(::listOf) ?: strategies).filter { it.enabled && it.name != skip }
         val ordered = if (preferYoutube) eligible.sortedBy { it.name == "extension" } else eligible
-        return race(videoId, "audio", ordered.map { it.name }, timeoutMs) { index ->
-            ordered[index].resolve(videoId, quality).getOrThrow().also {
-                check(it.url.isNotBlank() && cache.usable(it)) { "URL de audio vacía o caducada" }
+        val names = ordered.map { it.name }
+        val unconfirmed = arrayOfNulls<ResolvedStream>(ordered.size)
+        val progressive = Array(ordered.size) { emptyList<ResolvedStream>() }
+        val errors = mutableListOf<Throwable>()
+
+        suspend fun audio(id: String, collectMuxed: Boolean): ResolvedStream? {
+            val phaseTimeout = if (collectMuxed) timeoutMs else timeoutMs / 2
+            val result = race(id, "audio", names, remaining(phaseTimeout)) { index ->
+                val candidates = ordered[index].candidates(id, quality).getOrThrow()
+                    .filter { isPlayable(it, rejectedUrl) }
+                if (collectMuxed) progressive[index] = candidates.filter { it.mimeType.startsWith("video/") }
+                val audio = candidates.filter { it.mimeType.startsWith("audio/") }
+                validated(audio, rejected = { errors += it }, ambiguous = {
+                    if (unconfirmed[index] == null) unconfirmed[index] = it
+                })
             }
-        }.getOrThrow()
+            (result.exceptionOrNull() as? StreamUnavailableException)?.let { errors += it.errors }
+            return result.getOrNull()
+        }
+
+        val selected = audio(videoId, collectMuxed = true) ?: run {
+            matchingSongId(videoId, song, remaining(minOf(2_000, timeoutMs / 4)))?.let { audio(it, collectMuxed = false) }
+                ?: unconfirmed.firstNotNullOfOrNull { it }
+                ?: resolveMuxed(videoId, names, remaining(timeoutMs / 4), progressive, unconfirmed, errors)
+        }
+        if (selected == null) throw StreamUnavailableException(videoId, errors.distinct())
+        PerfLog.record(videoId, "audio/ganó/${selected.source}")
+        return selected
+    }
+
+    private suspend fun resolveMuxed(
+        videoId: String, names: List<String>, timeout: Long, progressive: Array<List<ResolvedStream>>,
+        unconfirmed: Array<ResolvedStream?>, errors: MutableList<Throwable>,
+    ): ResolvedStream? {
+        if (progressive.all { it.isEmpty() }) return null
+        val result = race(videoId, "audio/progresivo", names, timeout) { index ->
+            validated(progressive[index], rejected = { errors += it }, ambiguous = {
+                if (unconfirmed[index] == null) unconfirmed[index] = it
+            })
+        }
+        (result.exceptionOrNull() as? StreamUnavailableException)?.let { errors += it.errors }
+        return result.getOrNull() ?: unconfirmed.firstNotNullOfOrNull { it }
+    }
+
+    private fun isPlayable(stream: ResolvedStream, rejectedUrl: String?): Boolean {
+        val mime = audioDecoderMime(stream.mimeType) ?: return false
+        return supportsDecoder(mime) && stream.url.isNotBlank() && stream.url != rejectedUrl && cache.usable(stream)
+    }
+
+    private suspend fun matchingSongId(videoId: String, song: Song?, timeout: Long): String? {
+        if (song == null) return null
+        return attempt(videoId, "audio/equivalente", PerfLog.event(videoId), timeout) {
+            findCounterpart(song).orEmpty()
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != videoId }
+    }
+
+    private suspend fun validated(
+        candidates: List<ResolvedStream>, rejected: (Throwable) -> Unit, ambiguous: (ResolvedStream) -> Unit,
+    ): ResolvedStream {
+        if (candidates.isEmpty()) throw StreamFormatException()
+        var last: Exception = StreamFormatException()
+        for (stream in candidates) {
+            try {
+                validate(stream)
+                return stream
+            } catch (error: InconclusiveStreamProbe) {
+                ambiguous(stream.copy(contentLength = if (error.status == 416) null else stream.contentLength))
+                last = error
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                last = error
+            }
+            rejected(last)
+            val reason = when (val error = last) {
+                is InconclusiveStreamProbe -> "rango_indeterminado/${error.status ?: "red"}"
+                is RejectedStreamProbe -> "http/${error.status}"
+                else -> error.javaClass.simpleName
+            }
+            PerfLog.record(stream.videoId, "audio/${stream.source}/rechazado/$reason")
+        }
+        throw last
     }
 
     private data class Arrival<T>(val index: Int, val at: Long, val result: Result<T>) {
@@ -225,7 +320,6 @@ class StreamResolver(
             done.set(arrival.index)
             firstPending = done.nextClearBit(firstPending)
             val error = arrival.result.exceptionOrNull()
-            if (error is CancellationException) throw error
             if (error != null) errors += error
             else best = arrival.higherPriority(best)
             if (best != null && (graceEnded || best.index < firstPending)) break
@@ -240,6 +334,7 @@ class StreamResolver(
         val result = try {
             Result.success(withTimeoutOrNull(timeout) { load() } ?: throw TimeoutException("$stage excedió $timeout ms"))
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             Result.failure(error)
         }
         val status = when (result.exceptionOrNull()) {
@@ -253,7 +348,7 @@ class StreamResolver(
     }
 
     private fun cacheKey(videoId: String, quality: AudioQuality, preferYoutube: Boolean = youtubeFirst()) =
-        if (preferYoutube) "$videoId/${quality.name}/youtube" else "$videoId/${quality.name}"
+        if (preferYoutube) "audio/$videoId/${quality.name}/youtube" else "audio/$videoId/${quality.name}"
 }
 
 /**
@@ -349,4 +444,44 @@ internal fun List<AudioCandidate>.pick(quality: AudioQuality): AudioCandidate? {
         ?: asSequence().filter { it.rankingBitrate > 0 }
             .minWithOrNull(compareBy<AudioCandidate> { it.rankingBitrate }.thenByDescending { it.isOpus })
         ?: maxWithOrNull(ranking)
+}
+
+/** Orden de sondeo por calidad. O(f log f) para f formatos. */
+internal fun List<AudioCandidate>.ranked(quality: AudioQuality): List<AudioCandidate> =
+    sortedWith(
+        compareBy<AudioCandidate> {
+            when {
+                it.rankingBitrate in 1..quality.maxBitrate -> 0
+                it.rankingBitrate > 0 -> 1
+                else -> 2
+            }
+        }.thenBy { if (it.rankingBitrate > quality.maxBitrate) it.rankingBitrate else -it.rankingBitrate }
+            .thenByDescending { it.isOpus },
+    )
+
+/** Contenedores progresivos que extrae Media3 y MIME del decodificador de la pista de audio. */
+internal fun audioDecoderMime(mimeType: String): String? {
+    val container = mimeType.substringBefore(';').trim().lowercase()
+    val codecs = mimeType.substringAfter("codecs=", "").trim().trim('"').lowercase()
+    return when (container) {
+        "audio/mp4", "audio/m4a", "video/mp4" -> mp4AudioDecoderMime(container, codecs)
+        "audio/webm", "audio/ogg" -> when {
+            "opus" in codecs || codecs.isEmpty() -> "audio/opus"
+            "vorbis" in codecs -> "audio/vorbis"
+            "flac" in codecs && container == "audio/ogg" -> "audio/flac"
+            else -> null
+        }
+        "audio/mpeg", "audio/flac", "audio/opus", "audio/vorbis" -> container
+        "audio/aac", "audio/aacp" -> "audio/mp4a-latm"
+        "audio/wav", "audio/x-wav" -> "audio/raw"
+        else -> null
+    }
+}
+
+private fun mp4AudioDecoderMime(container: String, codecs: String): String? = when {
+    "mp4a" in codecs || (codecs.isEmpty() && container != "video/mp4") -> "audio/mp4a-latm"
+    "opus" in codecs -> "audio/opus"
+    "flac" in codecs -> "audio/flac"
+    "alac" in codecs -> "audio/alac"
+    else -> null
 }

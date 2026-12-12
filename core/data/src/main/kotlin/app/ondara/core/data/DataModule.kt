@@ -1,5 +1,9 @@
 package app.ondara.core.data
 
+import android.media.MediaCodecList
+import app.ondara.core.domain.SongEquivalenceIndex
+import app.ondara.core.domain.isMusicVideo
+import app.ondara.core.model.SearchFilter
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.CatalogRepository
@@ -14,6 +18,7 @@ import app.ondara.core.model.UserSettings
 import app.ondara.core.network.HttpClientFactory
 import app.ondara.source.innertube.InnerTubeClient
 import app.ondara.source.innertube.InnerTubeConfig
+import app.ondara.source.innertube.YouTubeClient
 import app.ondara.source.lyrics.KuGouProvider
 import app.ondara.source.lyrics.LrcLibProvider
 import app.ondara.source.lyrics.LyricsAggregator
@@ -22,6 +27,7 @@ import app.ondara.source.resolver.ExtensionStrategy
 import app.ondara.source.resolver.InnerTubeClientStrategy
 import app.ondara.source.resolver.NewPipeStrategy
 import app.ondara.source.resolver.ResolvedStreamCache
+import app.ondara.source.resolver.StreamProbe
 import app.ondara.source.resolver.StreamResolver
 import app.ondara.source.spotify.PkceAuthProvider
 import app.ondara.source.spotify.SpotifyClient
@@ -113,18 +119,36 @@ abstract class DataModule {
         /** Prioridad de las respuestas dentro de la ventana de gracia. */
         @Provides
         @Singleton
-        fun streamResolver(newPipe: NewPipeStrategy, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache): StreamResolver =
-            StreamResolver(
+        fun streamResolver(
+            newPipe: NewPipeStrategy, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache, okHttp: OkHttpClient,
+        ): StreamResolver {
+            val decoderMimes by lazy {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.asSequence()
+                    .filterNot { it.isEncoder }.flatMap { it.supportedTypes.asSequence() }
+                    .map { it.lowercase() }.toSet()
+            }
+            return StreamResolver(
                 strategies = listOf(
                     ExtensionStrategy(http) { settings.value.extensionEndpoint },
-                    InnerTubeClientStrategy(innerTube),
-                    newPipe,
-                ),
+                ) + YouTubeClient.PLAYER_ROTATION.map { identity ->
+                    InnerTubeClientStrategy(innerTube, listOf(identity), "innertube/${identity.name}")
+                } + newPipe,
                 cache = ResolvedStreamCache(capacity = 128),
+                graceMs = 350,
+                timeoutMs = 8_000,
                 // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
                 videoStrategies = listOf(newPipe),
                 youtubeFirst = { settings.value.orderedProviders(listOf("extension", "youtube")).first() == "youtube" },
+                validate = StreamProbe(okHttp)::validate,
+                supportsDecoder = { mime -> mime == "audio/raw" || mime in decoderMimes },
+                findCounterpart = { song ->
+                    if (!song.isMusicVideo()) null else {
+                        val page = innerTube.search("${song.title} ${song.artistLine}", SearchFilter.SONGS)
+                        SongEquivalenceIndex(page.items).equivalent(song)?.id
+                    }
+                },
             )
+        }
 
         @Provides
         @Singleton

@@ -53,14 +53,19 @@ private inline fun <T> resultOf(block: () -> T): Result<T> = try {
 class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
     override val name = "newpipe"
 
-    override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = resultOf {
+    override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> =
+        resultOf { candidates(videoId, quality).getOrThrow().first() }
+
+    override suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> = resultOf {
         extract {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
-            val candidates = extractor.audioStreams.filter { it.isUrl }.map { it.toCandidate() }
-            val best = candidates.pick(quality) ?: error("NewPipe no devolvió pistas de audio")
-            best.toResolved(videoId, name)
+            val audio = extractor.audioStreams.filter { it.isUrl }.map { it.toCandidate() }.ranked(quality)
+            val muxed = extractor.videoStreams.filter { it.isUrl && !it.isVideoOnly && it.format?.mimeType == "video/mp4" }
+                .sortedBy { it.bitrate }
+                .map { AudioCandidate(it.content, "video/mp4; codecs=\"mp4a.40.2\"", it.bitrate, null, null) }
+            (audio + muxed).map { it.toResolved(videoId, name) }
         }
     }
 
@@ -203,15 +208,15 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
 }
 
 /**
- * Endpoint `player` de InnerTube con rotación IOS → ANDROID.
+ * Endpoint `player` de InnerTube para una o más identidades móviles.
  * Estos clientes devuelven URLs directas (sin cifrado de firma) y además la loudness de la pista.
  * O(c) peticiones en el peor caso con c clientes.
  */
 class InnerTubeClientStrategy(
     private val client: InnerTubeClient,
     private val rotation: List<YouTubeClient> = YouTubeClient.PLAYER_ROTATION,
+    override val name: String = "innertube",
 ) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
-    override val name = "innertube"
 
     /** Una petición al filtro de vídeos musicales; O(r) sobre los resultados. */
     override suspend fun searchVideos(query: String): Result<List<VideoSearchHit>> = resultOf {
@@ -265,27 +270,57 @@ class InnerTubeClientStrategy(
         )
     }
 
-    override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> {
-        var last: Throwable = IllegalStateException("sin clientes")
+    override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> =
+        resultOf { candidates(videoId, quality).getOrThrow().first() }
+
+    override suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> {
+        var last: Throwable = StreamFormatException()
         for (identity in rotation) {
-            val attempt = resultOf { parse(videoId, client.player(videoId, identity), quality, identity.name) }
+            val attempt = resultOf {
+                parseCandidates(videoId, client.player(videoId, identity), quality, identity.name).map { stream ->
+                    stream.copy(headers = mapOf(
+                        "User-Agent" to identity.userAgent,
+                        "Origin" to identity.host,
+                        "Referer" to "${identity.host}/",
+                    ))
+                }
+            }
             attempt.onSuccess { return attempt }.onFailure { last = it }
         }
         return Result.failure(last)
     }
 
-    internal fun parse(videoId: String, json: JsonObject, quality: AudioQuality, clientName: String): ResolvedStream {
+    internal fun parse(videoId: String, json: JsonObject, quality: AudioQuality, clientName: String): ResolvedStream =
+        parseCandidates(videoId, json, quality, clientName).first()
+
+    internal fun parseCandidates(videoId: String, json: JsonObject, quality: AudioQuality, clientName: String): List<ResolvedStream> {
         val status = json.path("playabilityStatus", "status").string
-        check(status == "OK") { "$clientName: ${json.path("playabilityStatus", "reason").string ?: status}" }
+        if (status != "OK") {
+            val reason = json.path("playabilityStatus", "reason").string.orEmpty().lowercase()
+            val problem = when {
+                status == "AGE_CHECK_REQUIRED" || status == "AGE_VERIFICATION_REQUIRED" || listOf("age", "edad").any(reason::contains) ->
+                    StreamAccessException.Kind.AGE
+                listOf("country", "region", "país", "región").any(reason::contains) -> StreamAccessException.Kind.REGION
+                status in setOf("UNPLAYABLE", "LOGIN_REQUIRED", "ERROR") -> StreamAccessException.Kind.UNAVAILABLE
+                else -> StreamAccessException.Kind.TEMPORARY
+            }
+            throw StreamAccessException(problem)
+        }
         check(json.path("videoDetails", "videoId").string.let { it == null || it == videoId }) { "$clientName devolvió otro vídeo" }
         val loudness = json.path("playerConfig", "audioConfig", "loudnessDb").double?.toFloat()
-        val candidates = json.path("streamingData", "adaptiveFormats").array.mapNotNull { it.toAudioCandidate(loudness) }
-        val best = candidates.pick(quality) ?: error("$clientName: sin formatos de audio con URL directa")
-        return best.toResolved(videoId, name)
+        val audio = json.path("streamingData", "adaptiveFormats").array.mapNotNull { it.toAudioCandidate(loudness) }.ranked(quality)
+        val muxed = json.path("streamingData", "formats").array.mapNotNull {
+            it.toAudioCandidate(loudness, muxed = true)
+        }.sortedBy { it.bitrate }
+        if (audio.isEmpty() && muxed.isEmpty()) throw StreamFormatException()
+        return (audio + muxed).map { it.toResolved(videoId, name) }
     }
 
-    private fun JsonElement.toAudioCandidate(loudness: Float? = null): AudioCandidate? {
-        val mime = this["mimeType"].string?.takeIf { it.startsWith("audio/") } ?: return null
+    private fun JsonElement.toAudioCandidate(loudness: Float? = null, muxed: Boolean = false): AudioCandidate? {
+        val mime = this["mimeType"].string ?: return null
+        if (muxed) {
+            if (!mime.startsWith("video/mp4") || audioDecoderMime(mime) == null) return null
+        } else if (!mime.startsWith("audio/")) return null
         return AudioCandidate(
             url = this["url"].string ?: return null,
             mimeType = mime,
@@ -303,7 +338,7 @@ class InnerTubeClientStrategy(
  *
  * Contrato: `GET {endpoint}/stream?videoId=…&quality=LOW|HIGH|NORMAL|ALTA` →
  * `{"url": "...", "mimeType": "audio/flac", "bitrate": 900000, "expiresAt": 1730000000000, "loudnessDb": -1.2}`.
- * Sin endpoint configurado falla de inmediato y la cadena sigue con YouTube.
+ * Sin endpoint configurado la estrategia queda deshabilitada.
  */
 class ExtensionStrategy(private val http: HttpClient, private val endpoint: () -> String) : StreamStrategy {
     override val name = "extension"
@@ -311,7 +346,7 @@ class ExtensionStrategy(private val http: HttpClient, private val endpoint: () -
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = resultOf {
         val base = endpoint().trim().trimEnd('/')
-        check(base.startsWith("http")) { "extensión no configurada" }
+        check(base.startsWith("https://") || base.startsWith("http://")) { "extensión no configurada" }
         val json: JsonObject = http.get("$base/stream") {
             parameter("videoId", videoId)
             parameter("quality", quality.name)

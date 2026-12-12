@@ -63,6 +63,18 @@ data class YouTubeClient(
                 "osName" to "iPhone", "osVersion" to "18.3.2.22D82",
             ),
         )
+        val VISIONOS = YouTubeClient(
+            name = "VISIONOS", version = "1.04", id = "101",
+            userAgent = "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)",
+            extra = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "RealityDevice17,1",
+                "osName" to "visionOS",
+                "osVersion" to "26.6.0.23O770",
+                "clientScreen" to "WATCH",
+                "platform" to "MOBILE",
+            ),
+        )
         val ANDROID_VR = YouTubeClient(
             name = "ANDROID_VR", version = "1.61.48", id = "28",
             userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; " +
@@ -72,7 +84,7 @@ data class YouTubeClient(
         )
 
         /** Orden de rotación para el endpoint `player` (verificado: ANDROID e IOS devuelven URLs directas). */
-        val PLAYER_ROTATION = listOf(IOS, ANDROID)
+        val PLAYER_ROTATION = listOf(VISIONOS, IOS, ANDROID)
     }
 }
 
