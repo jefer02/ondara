@@ -47,7 +47,7 @@ internal fun OndaraCover(
         onLongClick("Ajustes del reproductor") { edit(); true }
     }.pointerInput(Unit) { detectTapGestures(onLongPress = { edit() }) }
         .draggable(drag, Orientation.Horizontal, onDragStopped = { velocity ->
-            val event = coverSkip(offset, width, player.hasNext, velocity, fling)
+            val event = coverSkip(offset, width, player.canSkipNext, velocity, fling)
             val target = when (event) {
                 PlayerEvent.Next -> -width.toFloat()
                 PlayerEvent.Previous -> if (player.currentIndex > 0) width.toFloat() else 0f
