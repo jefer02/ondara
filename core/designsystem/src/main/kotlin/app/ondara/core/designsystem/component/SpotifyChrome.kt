@@ -27,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,6 +60,29 @@ fun SpotifyChip(label: String, selected: Boolean, onClick: () -> Unit, modifier:
         color = if (selected) colors.onAccent else colors.onBackground,
         maxLines = 1,
     )
+}
+
+/**
+ * Portada del acceso a Ondara Flow: el hueco que Spotify reserva a su DJ, con el verde y la onda
+ * de Ondara. Sin la etiqueta BETA ni el arte de Spotify.
+ */
+@Composable
+fun OndaraFlowCover(modifier: Modifier = Modifier, shape: Shape = OndaraTheme.shapes.small) {
+    val colors = OndaraTheme.colors
+    Box(
+        modifier.clip(shape)
+            .background(colors.accent)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+            .semantics { contentDescription = "Ondara Flow" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.fillMaxSize(0.58f).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(OndaraIcons.Wave, null, tint = colors.accent, size = 22.dp)
+        }
+    }
 }
 
 /** Título de sección grande y en negrita, como las estanterías de Spotify. */

@@ -21,6 +21,7 @@ import app.ondara.core.domain.*
 import app.ondara.core.model.*
 import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
@@ -63,6 +64,9 @@ sealed interface HomeEvent {
 
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
     data object HeroPlay : HomeEvent
+
+    /** Tarjeta "Ondara" del tema Spotify: arranca Ondara Flow. */
+    data object StartFlow : HomeEvent
 }
 
 sealed interface HomeEffect {
@@ -77,8 +81,10 @@ class HomeViewModel @Inject constructor(
     private val personal: PersonalRepository,
     private val accounts: AccountRepository,
     private val settings: SettingsRepository,
+    private val startOndaraFlow: StartOndaraFlowUseCase,
 ) : MviViewModel<HomeUiState, HomeEvent, HomeEffect>(HomeUiState()) {
     private var loadJob: Job? = null
+    private var flowJob: Job? = null
     private val moodRequests = mutableSetOf<MoodCategory>()
     private val moodSemaphore = kotlinx.coroutines.sync.Semaphore(3)
 
@@ -111,6 +117,20 @@ class HomeViewModel @Inject constructor(
                 else current.heroSong?.let { player.play(listOf(it), context = PlaybackContext("Inicio", "Continuar")) }
             }
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
+            HomeEvent.StartFlow -> {
+                if (flowJob?.isActive == true) return
+                flowJob = viewModelScope.launch {
+                    val started = try {
+                        startOndaraFlow("Inicio")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                    // Sin historial ni red, Radio es quien puede explicar qué falta.
+                    if (!started) emit(HomeEffect.Navigate(Nav.Radio))
+                }
+            }
         }
     }
 

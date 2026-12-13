@@ -12,3 +12,14 @@ fun mixSubtitle(songs: List<Song>): String {
 /** Evita repetir el título como motivo; O(n) tiempo y espacio sobre las etiquetas. */
 fun distinctPickLabel(label: String, title: String): String =
     label.trim().takeUnless { it.isEmpty() || it.equals(title.trim(), ignoreCase = true) } ?: "Elegido para ti"
+
+/**
+ * Acceso virtual a Ondara Flow que el tema Spotify muestra en Inicio y Tu biblioteca,
+ * en el lugar que Spotify reserva a su DJ. No vive en Room ni en YouTube: solo es una entrada.
+ */
+fun ondaraFlowItem(): MusicItem.PlaylistItem =
+    MusicItem.PlaylistItem(Playlist(id = MixIds.FLOW, title = "Ondara", source = PlaylistSource.ONDARA))
+
+/** `true` cuando el elemento es el acceso a Ondara Flow. */
+val MusicItem.isOndaraFlow: Boolean
+    get() = this is MusicItem.PlaylistItem && playlist.id == MixIds.FLOW

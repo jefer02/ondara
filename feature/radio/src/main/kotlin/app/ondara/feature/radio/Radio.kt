@@ -23,9 +23,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.firstOrNull
 
 data class RadioUiState(
     val loading: Boolean = true,
@@ -53,7 +50,7 @@ class RadioViewModel @Inject constructor(
     private val library: LibraryRepository,
     private val personal: PersonalRepository,
     private val player: PlayerController,
-    private val buildFlowQueue: BuildFlowQueueUseCase,
+    private val startFlow: StartOndaraFlowUseCase,
 ) : MviViewModel<RadioUiState, RadioEvent, RadioEffect>(RadioUiState()) {
     private var loadJob: Job? = null
 
@@ -104,13 +101,7 @@ class RadioViewModel @Inject constructor(
         setState { copy(starting = true, error = null) }
         viewModelScope.launch {
             try {
-                val seed = player.state.value.current?.takeUnless(Song::isLocal) ?: library.mostPlayed(1).firstOrNull() ?: catalogSeed()
-                if (seed == null) {
-                    setState { copy(error = "Conéctate para encontrar la primera canción de tu Flow.") }
-                } else {
-                    val queue = buildFlowQueue(seed, emptyList()).ifEmpty { listOf(seed) }
-                    player.play(queue, 0, context = PlaybackContext("Radio", "Ondara Flow"))
-                }
+                if (!startFlow("Radio")) setState { copy(error = "Conéctate para encontrar la primera canción de tu Flow.") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -120,17 +111,6 @@ class RadioViewModel @Inject constructor(
             }
         }
     }
-
-    /** Busca la primera canción del catálogo, incluyendo la caché sin conexión. O(n) sobre sus elementos. */
-    private suspend fun catalogSeed(): Song? = catalog.home().map { res ->
-        val feed = when (res) {
-            is Resource.Success -> res.data
-            is Resource.Error -> res.cached
-            Resource.Loading -> null
-        }
-        feed?.shelves?.asSequence()?.flatMap { it.items.asSequence() }
-            ?.filterIsInstance<MusicItem.SongItem>()?.firstOrNull()?.song
-    }.filterNotNull().firstOrNull()
 }
 
 @Composable

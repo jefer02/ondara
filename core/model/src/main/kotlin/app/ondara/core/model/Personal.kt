@@ -29,6 +29,9 @@ object MixIds {
     const val DISCOVER = "mix_descubrir"
     const val REPLAY = "mix_replay"
 
+    /** Acceso a Ondara Flow en el tema Spotify (ocupa el lugar del DJ de Spotify). */
+    const val FLOW = "mix_ondara"
+
     /** "Tus me gusta": la lista de favoritos expuesta como playlist. */
     const val FAVORITES = "favorites"
 

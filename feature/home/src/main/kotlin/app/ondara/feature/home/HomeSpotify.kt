@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.component.EmptyState
 import app.ondara.core.designsystem.component.LocalBottomInset
+import app.ondara.core.designsystem.component.OndaraFlowCover
 import app.ondara.core.designsystem.component.SpotifyChip
 import app.ondara.core.designsystem.component.SpotifySectionTitle
 import app.ondara.core.designsystem.component.Text
@@ -40,6 +41,8 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.isOndaraFlow
+import app.ondara.core.model.ondaraFlowItem
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.AvatarButton
 import app.ondara.core.ui.MusicCard
@@ -69,7 +72,10 @@ internal fun SpotifyHomeContent(
             HomeFeed.REPLAY -> state.personal.replay.map { MusicItem.SongItem(it) }
             HomeFeed.NEWS -> releaseItems(state)
         }
-        chosen.distinctBy { it.key }.ifEmpty { shelfItems }.take(8)
+        val base = chosen.distinctBy { it.key }.ifEmpty { shelfItems }
+        // Ondara ocupa el segundo hueco del tema Spotify, donde Spotify pone su DJ.
+        val showFlow = feed == HomeFeed.ALL || feed == HomeFeed.MUSIC
+        (if (showFlow) base.withOndaraFlow() else base).take(8)
     }
     val open: (MusicItem, String) -> Unit = { item, title ->
         send(HomeEvent.Open(item, HomeShelf(title, items = listOf(item))))
@@ -120,7 +126,11 @@ internal fun SpotifyHomeContent(
                 Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
             ) {
-                row.forEach { item -> SpotifyHomeTile(item, Modifier.weight(1f)) { open(item, "Para ti") } }
+                row.forEach { item ->
+                    SpotifyHomeTile(item, Modifier.weight(1f)) {
+                        if (item.isOndaraFlow) send(HomeEvent.StartFlow) else open(item, "Para ti")
+                    }
+                }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
@@ -138,6 +148,12 @@ internal fun SpotifyHomeContent(
 
 private fun releaseItems(state: HomeUiState): List<MusicItem> =
     state.personal.releases.ifEmpty { state.catalogReleases }
+
+/** Mete a Ondara justo después del primer acceso, como Spotify hace con su DJ. */
+private fun List<MusicItem>.withOndaraFlow(): List<MusicItem> {
+    val clean = filterNot { it.isOndaraFlow }
+    return if (clean.isEmpty()) listOf(ondaraFlowItem()) else listOf(clean.first(), ondaraFlowItem()) + clean.drop(1)
+}
 
 private fun LazyListScope.spotifyShelf(
     key: String,
@@ -170,8 +186,9 @@ private fun SpotifyHomeTile(item: MusicItem, modifier: Modifier = Modifier, onCl
             .height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (item) {
-            is MusicItem.PlaylistItem -> PlaylistCover(
+        when {
+            item.isOndaraFlow -> OndaraFlowCover(Modifier.size(56.dp))
+            item is MusicItem.PlaylistItem -> PlaylistCover(
                 item.playlist, Modifier.size(56.dp), shape = OndaraTheme.shapes.small, showTitle = false,
             )
             else -> Artwork(item.thumbnail(), Modifier.size(56.dp), shape = OndaraTheme.shapes.small, sizePx = 160)

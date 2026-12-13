@@ -58,6 +58,7 @@ import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.StartOndaraFlowUseCase
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
@@ -84,7 +85,9 @@ import app.ondara.core.ui.toNav
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -132,6 +135,9 @@ sealed interface LibraryEvent {
     data class DownloadItem(val item: MusicItem) : LibraryEvent
     data class SourceChanged(val source: PlaylistSource?) : LibraryEvent
     data class Open(val item: MusicItem) : LibraryEvent
+
+    /** Fila "Ondara" del tema Spotify: arranca Ondara Flow. */
+    data object StartFlow : LibraryEvent
     data object OpenAudioPicker : LibraryEvent
     data class PlayAudioDocument(val uri: Uri) : LibraryEvent
     data object DismissNotice : LibraryEvent
@@ -151,7 +157,9 @@ class LibraryViewModel @Inject constructor(
     private val player: PlayerController,
     private val settings: SettingsRepository,
     private val catalog: CatalogRepository,
+    private val startOndaraFlow: StartOndaraFlowUseCase,
 ) : MviViewModel<LibraryUiState, LibraryEvent, LibraryEffect>(LibraryUiState()) {
+    private var flowJob: Job? = null
     init {
         viewModelScope.launch { library.pins().collect { setState { copy(pins = it) } } }
         viewModelScope.launch { library.saved().collect { setState { copy(saved = it) } } }
@@ -182,6 +190,19 @@ class LibraryViewModel @Inject constructor(
             is LibraryEvent.DownloadItem -> downloadItem(event.item)
             is LibraryEvent.SourceChanged -> setState { copy(source = event.source) }
             is LibraryEvent.Open -> event.item.toNav()?.let { emit(LibraryEffect.Navigate(it)) }
+            LibraryEvent.StartFlow -> {
+                if (flowJob?.isActive == true) return
+                flowJob = viewModelScope.launch {
+                    val started = try {
+                        startOndaraFlow("Tu biblioteca")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!started) setState { copy(notice = "Conéctate para encontrar la primera canción de tu Flow.") }
+                }
+            }
             LibraryEvent.OpenAudioPicker -> emit(LibraryEffect.OpenAudioPicker)
             is LibraryEvent.PlayAudioDocument -> playAudioDocument(event.uri)
             LibraryEvent.DismissNotice -> setState { copy(notice = null) }

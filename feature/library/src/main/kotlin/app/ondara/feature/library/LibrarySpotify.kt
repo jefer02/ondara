@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.component.EmptyState
 import app.ondara.core.designsystem.component.LocalBottomInset
+import app.ondara.core.designsystem.component.OndaraFlowCover
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSwitch
 import app.ondara.core.designsystem.component.SectionTitle
@@ -49,6 +50,8 @@ import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistSource
+import app.ondara.core.model.isOndaraFlow
+import app.ondara.core.model.ondaraFlowItem
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.AvatarButton
 import app.ondara.core.ui.MenuAction
@@ -130,11 +133,12 @@ internal fun SpotifyLibraryContent(
             )
         } else {
             items(rows, key = { it.key }, contentType = { it::class }) { item ->
+                val flow = item.isOndaraFlow
                 SpotifyLibraryItem(
                     item,
                     pinned = item.key in pinned,
-                    onClick = { onEvent(LibraryEvent.Open(item)) },
-                    onLongClick = { menu = item },
+                    onClick = { if (flow) onEvent(LibraryEvent.StartFlow) else onEvent(LibraryEvent.Open(item)) },
+                    onLongClick = { if (!flow) menu = item },
                 )
             }
         }
@@ -244,8 +248,10 @@ private fun MusicItem.shareText(): String = when (this) {
 private fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<MusicItem> {
     val saved = state.saved.map { it.item } + state.pins
     return when (shelf) {
-        SpotifyShelf.RECENT -> recentLibraryItems(state)
-        SpotifyShelf.PLAYLISTS -> (saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) }).distinctBy { it.key }
+        SpotifyShelf.RECENT -> listOf(ondaraFlowItem()) + recentLibraryItems(state)
+        SpotifyShelf.PLAYLISTS ->
+            listOf(ondaraFlowItem()) + (saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) })
+                .distinctBy { it.key }
         SpotifyShelf.ALBUMS -> saved.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
         SpotifyShelf.ARTISTS -> saved.filterIsInstance<MusicItem.ArtistItem>().distinctBy { it.key }
         SpotifyShelf.DOWNLOADS -> emptyList()
@@ -348,10 +354,13 @@ private fun SpotifyLibraryItem(
     when (item) {
         is MusicItem.PlaylistItem -> SpotifyMediaRow(
             title = item.playlist.title,
-            subtitle = playlistSubtitle(item.playlist),
+            subtitle = if (item.isOndaraFlow) "Presionar para empezar" else playlistSubtitle(item.playlist),
             onClick = onClick,
             onLongClick = onLongClick,
-            leading = { m -> PlaylistCover(item.playlist, m, shape = OndaraTheme.shapes.small, showTitle = false) },
+            leading = { m ->
+                if (item.isOndaraFlow) OndaraFlowCover(m)
+                else PlaylistCover(item.playlist, m, shape = OndaraTheme.shapes.small, showTitle = false)
+            },
             trailing = trail,
         )
         is MusicItem.AlbumItem -> SpotifyMediaRow(

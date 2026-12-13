@@ -31,6 +31,7 @@ import app.ondara.source.innertube.LikeStatus
 import app.ondara.source.spotify.SpotifyClient
 import app.ondara.source.spotify.SpotifyTrack
 import app.ondara.source.spotify.TrackMatcher
+import app.ondara.source.spotify.isSpotifyDj
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -193,7 +194,8 @@ class SyncRepositoryImpl @Inject constructor(
 
     private suspend fun syncSpotify(): String {
         _progress.value = SyncProgress(true, "Leyendo tu biblioteca de Spotify…")
-        val playlists = spotify.playlists()
+        // El DJ de Spotify no se importa: Ondara lo sustituye por su propio Flow.
+        val playlists = spotify.playlists().filterNot { it.isSpotifyDj }
         val sources = ArrayList<Triple<String, PlaylistEntity, List<SpotifyTrack>>>()
         val now = System.currentTimeMillis()
         val existing = library.playlistsBySource(PlaylistSource.SPOTIFY.name).associateBy { it.id }
