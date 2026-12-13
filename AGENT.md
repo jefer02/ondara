@@ -62,6 +62,18 @@ letra de `:feature:lyrics` en `:feature:player` como *slot*. `:playback` impleme
 - Commits: Conventional Commits. Comentarios y textos de UI en español.
 - Tests: JUnit 5 en todos los módulos; el motor *vintage* ejecuta los JUnit 4 de Robolectric/Roborazzi.
 
+## Tema Spotify (visual congelado)
+
+- **Paridad funcional**: toda función, arreglo o pantalla nueva debe funcionar con el tema Spotify
+  activo. No vale dejarlo "solo para los otros temas".
+- **Aspecto congelado**: no se rediseña. Colores, tipografía, formas, espaciados, cabeceras, filas,
+  botones y mini-reproductor se quedan como están; los rediseños de otros temas no se portan.
+- Al fusionar ramas: se acepta la lógica nueva (`core/domain`, `core/data`, `source/*`) y se conserva
+  la rama `OndaraTheme.spotifyChrome` de Inicio y Biblioteca tal cual, añadiendo dentro solo los
+  enganches nuevos.
+- Detalle, archivos y checklist: [docs/TEMA-SPOTIFY.md](docs/TEMA-SPOTIFY.md).
+  `SpotifyThemeFrozenTest` y `.github/CODEOWNERS` protegen el tema.
+
 ## Algoritmos y su complejidad
 
 | Algoritmo | Dónde | Complejidad |
