@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,9 +20,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.core.designsystem.component.SpotifyDownloadBubble
 import app.ondara.core.designsystem.component.SpotifyDownloadedBadge
 import app.ondara.core.designsystem.component.SpotifyIconButton
+import app.ondara.core.designsystem.component.SpotifyLikeBubble
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.OndaraIcons
@@ -65,10 +70,29 @@ fun SpotifySongRow(
                 )
             }
         }
-        if (onMore != null) {
-            SpotifyIconButton(OndaraIcons.More, "Más opciones de ${song.title}", onMore, tint = colors.onMuted, size = 20.dp)
+        when {
+            !song.isLocal -> SpotifySongLike(song, onMore)
+            onMore != null -> SpotifyIconButton(OndaraIcons.More, "Más opciones de ${song.title}", onMore, tint = colors.onMuted, size = 20.dp)
         }
     }
+}
+
+/**
+ * Bolita «+» de una fila de canción: un toque añade o quita de Tus me gusta y una pulsación larga
+ * abre el menú completo (cola, radio, descarga, añadir a playlist…).
+ */
+@Composable
+private fun SpotifySongLike(
+    song: Song,
+    onMore: (() -> Unit)?,
+    viewModel: SongActionsViewModel = hiltViewModel(),
+) {
+    val liked by remember(song.id) { viewModel.isFavorite(song.id) }.collectAsStateWithLifecycle(false)
+    SpotifyLikeBubble(
+        liked = liked,
+        onClick = { viewModel.toggleFavorite(song) },
+        onLongClick = onMore,
+    )
 }
 
 /** Fila de biblioteca tipo Spotify: portada a la izquierda, título/subtítulo y acción opcional. */

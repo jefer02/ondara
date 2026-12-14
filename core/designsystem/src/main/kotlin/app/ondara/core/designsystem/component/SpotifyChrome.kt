@@ -130,6 +130,43 @@ fun SpotifyIconButton(
 }
 
 /**
+ * Bolita «me gusta» de Spotify: `+` en un círculo gris cuando la canción no está en Tus me gusta
+ * y ✓ sobre verde cuando sí. Un toque añade o quita; una pulsación larga abre el menú completo.
+ *
+ * El área táctil es de 48 dp ([OndaraTheme.spacing.touch]) aunque el círculo visible sea pequeño,
+ * para que quepa junto al título sin romper el aspecto de las filas.
+ */
+@Composable
+fun SpotifyLikeBubble(
+    liked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    bubbleSize: Dp = 30.dp,
+) {
+    val colors = OndaraTheme.colors
+    Box(
+        modifier.size(OndaraTheme.spacing.touch)
+            .pressable(haptic = true, onLongClickLabel = "Más opciones", onLongClick = onLongClick, onClick = onClick)
+            .semantics { contentDescription = if (liked) "Quitar de Tus me gusta" else "Añadir a Tus me gusta" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(bubbleSize).clip(CircleShape)
+                .then(if (liked) Modifier.background(colors.accent) else Modifier.border(1.5.dp, colors.onMuted, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (liked) OndaraIcons.Check else OndaraIcons.Add,
+                null,
+                tint = if (liked) colors.onAccent else colors.onMuted,
+                size = bubbleSize * 0.52f,
+            )
+        }
+    }
+}
+
+/**
  * Bolita de descarga de Spotify.
  *
  * @param progress 0..1 mientras descarga; `null` si no hay descarga en curso.

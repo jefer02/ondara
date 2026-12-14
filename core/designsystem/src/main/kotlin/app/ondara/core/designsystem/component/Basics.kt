@@ -112,6 +112,7 @@ fun Modifier.pressable(
     haptic: Boolean = false,
     role: Role? = Role.Button,
     onClickLabel: String? = null,
+    onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
@@ -131,6 +132,7 @@ fun Modifier.pressable(
             enabled = enabled,
             role = role,
             onClickLabel = onClickLabel,
+            onLongClickLabel = onLongClickLabel,
             onLongClick = onLongClick?.let { long ->
                 {
                     haptics.confirm()
