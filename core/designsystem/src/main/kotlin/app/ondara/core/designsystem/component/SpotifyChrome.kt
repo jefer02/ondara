@@ -96,13 +96,19 @@ fun SpotifySectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Botón circular verde de reproducir. */
+/** Botón circular verde de reproducir. [enabled] lo atenúa mientras la lista no tiene canciones. */
 @Composable
-fun SpotifyPlayButton(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp) {
+fun SpotifyPlayButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    enabled: Boolean = true,
+) {
     val colors = OndaraTheme.colors
     Box(
-        modifier.size(size).clip(CircleShape).background(colors.accent)
-            .pressable(haptic = true, onClick = onClick)
+        modifier.size(size).clip(CircleShape)
+            .background(if (enabled) colors.accent else colors.accent.copy(alpha = 0.38f))
+            .pressable(enabled = enabled, haptic = true, onClick = onClick)
             .semantics { contentDescription = "Reproducir" },
         contentAlignment = Alignment.Center,
     ) {
@@ -119,13 +125,14 @@ fun SpotifyIconButton(
     modifier: Modifier = Modifier,
     tint: Color = OndaraTheme.colors.onBackground,
     size: Dp = 26.dp,
+    enabled: Boolean = true,
 ) {
     Box(
-        modifier.pressable(haptic = true, onClick = onClick).semantics { this.contentDescription = contentDescription }
+        modifier.pressable(enabled = enabled, haptic = true, onClick = onClick).semantics { this.contentDescription = contentDescription }
             .size(OndaraTheme.spacing.touch),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = tint, size = size)
+        Icon(icon, null, tint = if (enabled) tint else tint.copy(alpha = 0.35f), size = size)
     }
 }
 
