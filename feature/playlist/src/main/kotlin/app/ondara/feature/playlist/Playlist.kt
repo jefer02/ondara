@@ -372,8 +372,15 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     val likes = playlistId == MixIds.FAVORITES
     val local = playlist?.isLocal == true && !MixIds.isVirtual(playlistId)
     val starred = if (local || likes) state.pinned else state.saved
-    val count = if (MixIds.isVirtual(playlistId) && !likes) null else "${state.songs.size} canciones"
-    val meta = listOfNotNull(playlist?.author, count,
+    val count = when {
+        MixIds.isVirtual(playlistId) && !likes -> null
+        state.songs.size == 1 -> "1 canción"
+        else -> "${state.songs.size} canciones"
+    }
+
+    // En «Tus me gusta» el subtítulo ya cuenta las canciones: no se repite en la meta.
+    val author = playlist?.author.takeUnless { likes }
+    val meta = listOfNotNull(author, count,
         formatDuration(state.songs.sumOf { it.durationSec }).ifEmpty { null }).joinToString(" · ")
     val spotify = OndaraTheme.spotifyChrome
     val generated: (@Composable (Modifier) -> Unit)? = if (MixIds.isVirtual(playlistId) && playlist?.thumbnailUrl == null) {
