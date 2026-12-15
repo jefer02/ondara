@@ -51,6 +51,7 @@ import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistSource
 import app.ondara.core.model.isOndaraFlow
+import app.ondara.core.model.likesPlaylist
 import app.ondara.core.model.ondaraFlowItem
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.AvatarButton
@@ -62,7 +63,7 @@ import app.ondara.core.ui.SpotifyMediaRow
 import app.ondara.core.ui.titleText
 
 /** Filtros de la biblioteca de Spotify. */
-private enum class SpotifyShelf(val label: String) {
+internal enum class SpotifyShelf(val label: String) {
     RECENT("Recientes"),
     PLAYLISTS("Playlists"),
     ALBUMS("Álbumes"),
@@ -136,7 +137,7 @@ internal fun SpotifyLibraryContent(
                 val flow = item.isOndaraFlow
                 SpotifyLibraryItem(
                     item,
-                    pinned = item.key in pinned,
+                    pinned = item.key == MixIds.FAVORITES_KEY || item.key in pinned,
                     onClick = { if (flow) onEvent(LibraryEvent.StartFlow) else onEvent(LibraryEvent.Open(item)) },
                     onLongClick = { if (!flow) menu = item },
                 )
@@ -170,8 +171,10 @@ private fun SpotifyLibrarySheet(
     onEvent: (LibraryEvent) -> Unit,
 ) {
     val context = LocalContext.current
+    val likes = item.key == MixIds.FAVORITES_KEY
     // Una copia local se elimina de verdad; álbumes y artistas solo se quitan de guardados.
-    val removable = saved || (item is MusicItem.PlaylistItem && item.playlist.isLocal)
+    // «Tus me gusta» no se elimina ni se desfija: siempre está en la biblioteca.
+    val removable = !likes && (saved || (item is MusicItem.PlaylistItem && item.playlist.isLocal))
     OndaraSheet(onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.md),
@@ -206,7 +209,7 @@ private fun SpotifyLibrarySheet(
                     onDismiss()
                 }, active = true, emoji = "🗑️")
             }
-            MenuAction(OndaraIcons.Pin, if (pinned) "Desfijar de Tu biblioteca" else "Fijar en Tu biblioteca", {
+            if (!likes) MenuAction(OndaraIcons.Pin, if (pinned) "Desfijar de Tu biblioteca" else "Fijar en Tu biblioteca", {
                 onEvent(LibraryEvent.TogglePin(item))
                 onDismiss()
             }, active = pinned)
@@ -245,12 +248,13 @@ private fun MusicItem.shareText(): String = when (this) {
     is MusicItem.SongItem -> "${song.title} · ${song.artistLine}"
 }
 
-private fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<MusicItem> {
+internal fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<MusicItem> {
     val saved = state.saved.map { it.item } + state.pins
+    val likes = MusicItem.PlaylistItem(likesPlaylist(state.favorites))
     return when (shelf) {
-        SpotifyShelf.RECENT -> listOf(ondaraFlowItem()) + recentLibraryItems(state)
+        SpotifyShelf.RECENT -> (listOf(ondaraFlowItem(), likes) + recentLibraryItems(state)).distinctBy { it.key }
         SpotifyShelf.PLAYLISTS ->
-            listOf(ondaraFlowItem()) + (saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) })
+            (listOf(ondaraFlowItem(), likes) + saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) })
                 .distinctBy { it.key }
         SpotifyShelf.ALBUMS -> saved.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
         SpotifyShelf.ARTISTS -> saved.filterIsInstance<MusicItem.ArtistItem>().distinctBy { it.key }
@@ -391,7 +395,11 @@ private fun SpotifyLibraryItem(
     }
 }
 
-private fun playlistSubtitle(playlist: Playlist): String {
+internal fun playlistSubtitle(playlist: Playlist): String {
+    if (playlist.id == MixIds.FAVORITES) {
+        val count = playlist.songCount?.let { if (it == 1) "1 canción" else "$it canciones" }
+        return listOfNotNull("Playlist", count).joinToString(" · ")
+    }
     val kind = if (playlist.isLocal) "Playlist" else "Playlist guardada"
     return listOfNotNull(kind, playlist.author).joinToString(" · ")
 }

@@ -59,6 +59,7 @@ class SongActionsViewModel @Inject constructor(
     private val settings: SettingsRepository,
 ) : ViewModel() {
     val playlists = library.playlists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val favorites = library.favorites().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun isFavorite(songId: String): Flow<Boolean> = library.isFavorite(songId)
 
@@ -84,6 +85,9 @@ class SongActionsViewModel @Inject constructor(
     fun downloadAll(songs: List<Song>) = viewModelScope.launch { downloads.enqueue(songs, settings.settings.first().downloadQuality) }
 
     fun addToPlaylist(playlistId: String, song: Song) = viewModelScope.launch { library.addToPlaylist(playlistId, listOf(song)) }
+
+    /** «Tus me gusta» no alterna: si una canción ya estaba marcada, se queda marcada. */
+    fun addToLikes(songs: List<Song>) = viewModelScope.launch { songs.filterNot { it.isLocal }.forEach { library.addFavorite(it) } }
 
     fun createPlaylist(name: String, songs: List<Song>) = viewModelScope.launch { library.createPlaylist(name, songs) }
 }
@@ -187,6 +191,7 @@ private fun DownloadAction(download: DownloadInfo?, onClick: () -> Unit) {
 @Composable
 fun PlaylistPickerSheet(songs: List<Song>, onDismiss: () -> Unit, viewModel: SongActionsViewModel = hiltViewModel()) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     if (creating) {
         NameDialog("Nueva playlist", "Crear", onDismiss = onDismiss) { name ->
@@ -197,6 +202,14 @@ fun PlaylistPickerSheet(songs: List<Song>, onDismiss: () -> Unit, viewModel: Son
     }
     OndaraSheet(onDismiss, title = "Añadir a playlist") {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            if (songs.any { !it.isLocal }) MenuAction(
+                OndaraIcons.HeartFilled,
+                if (favorites.isEmpty()) "Tus me gusta" else "Tus me gusta · ${favorites.size}",
+                {
+                    viewModel.addToLikes(songs)
+                    onDismiss()
+                },
+            )
             MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = true }, active = true)
             playlists.forEach { playlist: Playlist ->
                 MenuAction(OndaraIcons.Playlist, "${playlist.title} · ${playlist.songCount ?: 0}", {

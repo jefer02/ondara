@@ -91,8 +91,8 @@ fun MiniPlayer(
                     if (!cupertino) Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
                 }
                 OndaraIconButton(
-                    if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play,
-                    if (player.isPlaying) "Pausar" else "Reproducir",
+                    if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
+                    if (player.isPlayingOrBuffering) "Pausar" else "Reproducir",
                     onToggle, playModifier, tint = if (cupertino) colors.accent else LocalContentColor.current, haptic = true,
                 )
                 if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
@@ -149,8 +149,8 @@ private fun SpotifyMiniPlayer(
                 Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
             }
             OndaraIconButton(
-                if (player.isPlaying) OndaraIcons.Pause else OndaraIcons.Play,
-                if (player.isPlaying) "Pausar" else "Reproducir",
+                if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
+                if (player.isPlayingOrBuffering) "Pausar" else "Reproducir",
                 onToggle, playModifier, tint = colors.onBackground, haptic = true,
             )
             if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)

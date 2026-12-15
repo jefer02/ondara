@@ -96,17 +96,27 @@ fun SpotifySectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Botón circular verde de reproducir. */
+/**
+ * Botón circular verde de reproducir. [enabled] lo atenúa mientras la lista no tiene canciones;
+ * con [playing] en true muestra pausa y suena como el transporte de Spotify.
+ */
 @Composable
-fun SpotifyPlayButton(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp) {
+fun SpotifyPlayButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    enabled: Boolean = true,
+    playing: Boolean = false,
+) {
     val colors = OndaraTheme.colors
     Box(
-        modifier.size(size).clip(CircleShape).background(colors.accent)
-            .pressable(haptic = true, onClick = onClick)
-            .semantics { contentDescription = "Reproducir" },
+        modifier.size(size).clip(CircleShape)
+            .background(if (enabled) colors.accent else colors.accent.copy(alpha = 0.38f))
+            .pressable(enabled = enabled, haptic = true, onClick = onClick)
+            .semantics { contentDescription = if (playing) "Pausar" else "Reproducir" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(OndaraIcons.Play, null, tint = colors.onAccent, size = size * 0.42f)
+        Icon(if (playing) OndaraIcons.Pause else OndaraIcons.Play, null, tint = colors.onAccent, size = size * 0.42f)
     }
 }
 
@@ -119,19 +129,21 @@ fun SpotifyIconButton(
     modifier: Modifier = Modifier,
     tint: Color = OndaraTheme.colors.onBackground,
     size: Dp = 26.dp,
+    enabled: Boolean = true,
 ) {
     Box(
-        modifier.pressable(haptic = true, onClick = onClick).semantics { this.contentDescription = contentDescription }
+        modifier.pressable(enabled = enabled, haptic = true, onClick = onClick).semantics { this.contentDescription = contentDescription }
             .size(OndaraTheme.spacing.touch),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = tint, size = size)
+        Icon(icon, null, tint = if (enabled) tint else tint.copy(alpha = 0.35f), size = size)
     }
 }
 
 /**
  * Bolita «me gusta» de Spotify: `+` en un círculo gris cuando la canción no está en Tus me gusta
- * y ✓ sobre verde cuando sí. Un toque añade o quita; en el reproductor sustituye al corazón.
+ * y ✓ sobre verde cuando sí. Un toque añade o quita; en el reproductor sustituye al corazón y
+ * una pulsación larga puede abrir el selector de playlist ([longClickLabel]).
  *
  * El área táctil es de 48 dp ([OndaraTheme.spacing.touch]) aunque el círculo visible sea pequeño,
  * para que quepa junto al título sin romper el aspecto.
@@ -142,12 +154,13 @@ fun SpotifyLikeBubble(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    longClickLabel: String = "Más opciones",
     bubbleSize: Dp = 30.dp,
 ) {
     val colors = OndaraTheme.colors
     Box(
         modifier.size(OndaraTheme.spacing.touch)
-            .pressable(haptic = true, onLongClickLabel = "Más opciones", onLongClick = onLongClick, onClick = onClick)
+            .pressable(haptic = true, onLongClickLabel = longClickLabel, onLongClick = onLongClick, onClick = onClick)
             .semantics { contentDescription = if (liked) "Quitar de Tus me gusta" else "Añadir a Tus me gusta" },
         contentAlignment = Alignment.Center,
     ) {

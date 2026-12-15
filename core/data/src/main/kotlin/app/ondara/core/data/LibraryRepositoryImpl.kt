@@ -26,6 +26,7 @@ import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistSource
 import app.ondara.core.model.SavedItem
 import app.ondara.core.model.Song
+import app.ondara.core.model.likesPlaylist
 import app.ondara.source.lyrics.LyricsAggregator
 import java.util.UUID
 import javax.inject.Inject
@@ -183,14 +184,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     /** «Tus me gusta» siempre encabeza Fijados por defecto, sin ocupar uno de los seis pines. */
-    private fun likesPin(favorites: List<Song>) = MusicItem.PlaylistItem(
-        Playlist(
-            id = MixIds.FAVORITES,
-            title = "Tus me gusta",
-            songCount = favorites.size,
-            artworkUrls = favorites.asSequence().mapNotNull { it.thumbnailUrl }.filter { it.isNotBlank() }.distinct().take(4).toList(),
-        ),
-    )
+    private fun likesPin(favorites: List<Song>) = MusicItem.PlaylistItem(likesPlaylist(favorites))
 
     override fun saved(): Flow<List<SavedItem>> =
         dao.saved().map { list -> list.mapNotNull { row -> decodeItem(row.json)?.let { SavedItem(it, row.addedAt) } } }
@@ -227,7 +221,7 @@ class LibraryRepositoryImpl @Inject constructor(
         const val LOCAL_PREFIX = "local_"
 
         /** Clave del pin especial de «Tus me gusta» (`MusicItem.PlaylistItem.key`). */
-        const val LikesPinKey = "p:" + MixIds.FAVORITES
+        const val LikesPinKey = MixIds.FAVORITES_KEY
 
         private val itemJson = Json { ignoreUnknownKeys = true }
     }
