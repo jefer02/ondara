@@ -60,6 +60,7 @@ import app.ondara.core.designsystem.component.OndaraIconButton
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSlider
 import app.ondara.core.designsystem.component.QualityPill
+import app.ondara.core.designsystem.component.SpotifyLikeBubble
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.grain
 import app.ondara.core.designsystem.icon.OndaraIcons
@@ -180,13 +181,24 @@ internal fun FullPlayer(
                             foreground, secondary = if (cupertino) muted else foreground,
                         )
                     }
-                    if (!song.isLocal) OndaraIconButton(
-                        if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
-                        if (state.favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta",
-                        { onEvent(PlayerEvent.ToggleFavorite) },
-                        tint = if (state.favorite) activeTint else foreground,
-                        haptic = true,
-                    )
+                    if (!song.isLocal) {
+                        // En el tema Spotify la bolita «+» sustituye al corazón, como en su reproductor.
+                        if (OndaraTheme.spotifyChrome) {
+                            SpotifyLikeBubble(
+                                liked = state.favorite,
+                                onClick = { onEvent(PlayerEvent.ToggleFavorite) },
+                                bubbleSize = 34.dp,
+                            )
+                        } else {
+                            OndaraIconButton(
+                                if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
+                                if (state.favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta",
+                                { onEvent(PlayerEvent.ToggleFavorite) },
+                                tint = if (state.favorite) activeTint else foreground,
+                                haptic = true,
+                            )
+                        }
+                    }
                 }
 
                 Progress(

@@ -131,10 +131,10 @@ fun SpotifyIconButton(
 
 /**
  * Bolita «me gusta» de Spotify: `+` en un círculo gris cuando la canción no está en Tus me gusta
- * y ✓ sobre verde cuando sí. Un toque añade o quita; una pulsación larga abre el menú completo.
+ * y ✓ sobre verde cuando sí. Un toque añade o quita; en el reproductor sustituye al corazón.
  *
  * El área táctil es de 48 dp ([OndaraTheme.spacing.touch]) aunque el círculo visible sea pequeño,
- * para que quepa junto al título sin romper el aspecto de las filas.
+ * para que quepa junto al título sin romper el aspecto.
  */
 @Composable
 fun SpotifyLikeBubble(

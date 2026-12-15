@@ -20,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** La bolita «+» de las filas de Spotify: un toque da me gusta y una pulsación larga abre el menú. */
+/** La bolita «+» del reproductor de Spotify: un toque da me gusta y el estado cambia a ✓. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-xhdpi")
