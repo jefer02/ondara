@@ -248,7 +248,8 @@ private fun MusicItem.shareText(): String = when (this) {
     is MusicItem.SongItem -> "${song.title} · ${song.artistLine}"
 }
 
-internal fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<MusicItem> {    val saved = state.saved.map { it.item } + state.pins
+internal fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<MusicItem> {
+    val saved = state.saved.map { it.item } + state.pins
     val likes = MusicItem.PlaylistItem(likesPlaylist(state.favorites))
     return when (shelf) {
         SpotifyShelf.RECENT -> (listOf(ondaraFlowItem(), likes) + recentLibraryItems(state)).distinctBy { it.key }
@@ -394,9 +395,10 @@ private fun SpotifyLibraryItem(
     }
 }
 
-private fun playlistSubtitle(playlist: Playlist): String {
+internal fun playlistSubtitle(playlist: Playlist): String {
     if (playlist.id == MixIds.FAVORITES) {
-        return listOfNotNull("Playlist", playlist.songCount?.let { "$it canciones" }).joinToString(" · ")
+        val count = playlist.songCount?.let { if (it == 1) "1 canción" else "$it canciones" }
+        return listOfNotNull("Playlist", count).joinToString(" · ")
     }
     val kind = if (playlist.isLocal) "Playlist" else "Playlist guardada"
     return listOfNotNull(kind, playlist.author).joinToString(" · ")
