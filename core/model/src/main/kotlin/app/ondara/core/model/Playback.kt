@@ -45,8 +45,12 @@ data class ResolvedStream(
 
 enum class RepeatMode { OFF, ALL, ONE }
 
-/** Origen de la cola en curso: [type] es "Playlist", "Álbum", "Radio", "Artista"… y [title] su nombre. */
-data class PlaybackContext(val type: String, val title: String)
+/**
+ * Origen de la cola en curso: [type] es "Playlist", "Álbum", "Radio", "Artista"…, [title] su
+ * nombre e [id] el identificador cuando la pantalla lo conoce (p. ej. la playlist abierta). Así la
+ * cabecera sabe si esta lista ya es la que suena aunque Ondara Flow alargue la cola.
+ */
+data class PlaybackContext(val type: String, val title: String, val id: String? = null)
 
 @Serializable
 enum class CanvasSource { APPLE_MUSIC, SPOTIFY, TIDAL, YOUTUBE_CLIP }
@@ -93,6 +97,12 @@ data class PlayerState(
 ) {
     val current: Song? get() = queue.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex in 0 until queue.lastIndex
+
+    /**
+     * El botón de play/pausa muestra «Pausar» apenas se pidió reproducir, también mientras la
+     * canción carga: si no, parece que el toque no hizo nada y el siguiente toque lo pausa.
+     */
+    val isPlayingOrBuffering: Boolean get() = isPlaying || isBuffering
 }
 
 enum class DownloadStatus { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED, NO_SPACE, AT_LIMIT }

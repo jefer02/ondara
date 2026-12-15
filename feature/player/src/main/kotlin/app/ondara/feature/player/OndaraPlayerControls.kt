@@ -80,14 +80,15 @@ internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit
         val gap = (maxWidth * .09f).coerceIn(22.dp, 40.dp)
         val motion = OndaraTheme.motion
         val squash = remember { androidx.compose.animation.core.Animatable(1f) }
-        var showsPause by remember { mutableStateOf(player.isPlaying) }
-        LaunchedEffect(player.isPlaying, motion.reduced) {
+        val playing = player.isPlayingOrBuffering
+        var showsPause by remember { mutableStateOf(playing) }
+        LaunchedEffect(playing, motion.reduced) {
             if (motion.reduced) {
-                showsPause = player.isPlaying
+                showsPause = playing
                 squash.snapTo(1f)
-            } else if (showsPause != player.isPlaying || squash.value != 1f) {
+            } else if (showsPause != playing || squash.value != 1f) {
                 squash.animateTo(.5f, androidx.compose.animation.core.tween(110, easing = androidx.compose.animation.core.FastOutLinearInEasing))
-                showsPause = player.isPlaying
+                showsPause = playing
                 squash.animateTo(1f, spring(.34f, 420f))
             }
         }
@@ -96,7 +97,7 @@ internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit
                 verticalAlignment = Alignment.CenterVertically) {
                 OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },
                     Modifier.size(button), tint = Color.White, size = button * .73f)
-                OndaraIconButton(if (showsPause) OndaraIcons.Pause else OndaraIcons.Play, if (player.isPlaying) "Pausar" else "Reproducir",
+                OndaraIconButton(if (showsPause) OndaraIcons.Pause else OndaraIcons.Play, if (playing) "Pausar" else "Reproducir",
                     { onEvent(PlayerEvent.TogglePlay) }, playModifier.size(button), tint = Color.White, size = button * .73f, haptic = true,
                     glyphModifier = Modifier.graphicsLayer { scaleX = squash.value; scaleY = squash.value })
                 OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, Modifier.size(button),

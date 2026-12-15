@@ -49,6 +49,9 @@ sealed interface PlaylistEvent {
     data class Load(val id: String, val retry: Boolean = false) : PlaylistEvent
     data class Play(val index: Int, val shuffle: Boolean = false) : PlaylistEvent
 
+    /** El botón verde de la cabecera alterna pausa/reanudar la lista o empieza a reproducirla. */
+    data object TogglePlay : PlaylistEvent
+
     /** Enciende o apaga el aleatorio sin reiniciar la lista. */
     data object ToggleShuffle : PlaylistEvent
     data object Share : PlaylistEvent
@@ -94,13 +97,25 @@ class PlaylistViewModel @Inject constructor(
      * así refleja el estado real del reproductor y no reinicia la reproducción.
      */
     val shuffleOn: StateFlow<Boolean> = combine(player.state, state) { playing, ui ->
-        ui.songs.isNotEmpty() && playing.shuffle && PlaybackQueue.matches(playing.queue, ui.songs)
+        ui.songs.isNotEmpty() && playing.shuffle && playing.context?.id == id
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Esta lista es la cola que tiene cargada el reproductor, aunque esté en pausa. */
+    val isCurrentQueue: StateFlow<Boolean> = combine(player.state, state) { playing, ui ->
+        ui.songs.isNotEmpty() && playing.context?.id == id
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** El botón verde muestra pausa en cuanto la lista está sonando (o cargando para sonar). */
+    val playing: StateFlow<Boolean> = combine(player.state, isCurrentQueue) { current, same ->
+        same && current.isPlayingOrBuffering
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    @Suppress("CyclomaticComplexMethod")
     override fun onEvent(event: PlaylistEvent) {
         when (event) {
             is PlaylistEvent.Load -> load(event.id, event.retry)
             is PlaylistEvent.Play -> play(event)
+            PlaylistEvent.TogglePlay -> togglePlay()
             PlaylistEvent.ToggleShuffle -> toggleShuffle()
             PlaylistEvent.Share -> share()
             PlaylistEvent.Download -> downloadAll(state.value)
@@ -128,8 +143,28 @@ class PlaylistViewModel @Inject constructor(
         }
         player.play(
             songs, event.index, event.shuffle || shuffleOn.value,
-            PlaybackContext("Playlist", state.value.playlist?.title.orEmpty()),
+            PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id),
         )
+    }
+
+    /**
+     * El botón verde reanuda o pausa la lista si ya es la cola actual; si no, empieza a sonar
+     * respetando el aleatorio activo. Sin canciones avisa igual que play y aleatorio.
+     */
+    private fun togglePlay() {
+        val songs = state.value.songs
+        if (songs.isEmpty()) {
+            notifyEmpty()
+            return
+        }
+        if (isCurrentQueue.value) {
+            player.togglePlayPause()
+        } else {
+            player.play(
+                songs, 0, shuffleOn.value,
+                PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id),
+            )
+        }
     }
 
     /**
@@ -142,8 +177,8 @@ class PlaylistViewModel @Inject constructor(
             notifyEmpty()
             return
         }
-        if (PlaybackQueue.matches(player.state.value.queue, songs)) player.toggleShuffle()
-        else player.play(songs, 0, shuffle = true, context = PlaybackContext("Playlist", state.value.playlist?.title.orEmpty()))
+        if (isCurrentQueue.value) player.toggleShuffle()
+        else player.play(songs, 0, shuffle = true, context = PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id))
     }
 
     private fun notifyEmpty() = viewModelScope.launch {
@@ -350,6 +385,7 @@ internal fun emptyPlaylistNotice(likes: Boolean, loading: Boolean): String = whe
 fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: PlaylistViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val shuffling by viewModel.shuffleOn.collectAsStateWithLifecycle()
+    val playing by viewModel.playing.collectAsStateWithLifecycle()
     var menu by remember(playlistId) { mutableStateOf<Pair<Int, Song>?>(null) }
     var renaming by remember(playlistId) { mutableStateOf(false) }
     var deleting by remember(playlistId) { mutableStateOf(false) }
@@ -483,7 +519,11 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
                         enabled = canPlay,
                     )
                     Spacer(Modifier.width(OndaraTheme.spacing.lg))
-                    SpotifyPlayButton({ viewModel.onEvent(PlaylistEvent.Play(0)) }, enabled = canPlay)
+                    SpotifyPlayButton(
+                        { viewModel.onEvent(PlaylistEvent.TogglePlay) },
+                        enabled = canPlay,
+                        playing = playing,
+                    )
                 }
             },
         ) { detailBody() }
