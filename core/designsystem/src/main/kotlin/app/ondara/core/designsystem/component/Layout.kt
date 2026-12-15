@@ -31,6 +31,9 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlin.math.sign
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -411,8 +414,13 @@ private fun GlassPillNav(
     var lastTab by rememberSaveable { mutableIntStateOf(0) }
     if (selected in items.indices) lastTab = selected
     val t by animateFloatAsState(if (collapsed) 1f else 0f, navSpring, label = "navCollapse")
-    val indicator by animateFloatAsState(lastTab.toFloat(), navSpring, label = "navIndicator")
-    val indicatorAlpha by animateFloatAsState(if (selected in items.indices) 1f else 0f, motion.fade(motion.fastMs), label = "navIndicatorAlpha")
+    val lite = OndaraTheme.lite
+    val indicator = updateTransition(lastTab, label = "Resaltado de pestaña")
+    val lead by indicator.animateFloat(transitionSpec = { motion.tabSelection() }, label = "Borde delantero") { it.toFloat() }
+    val trail by indicator.animateFloat(transitionSpec = { motion.tabSelection(leading = lite) }, label = "Borde trasero") { it.toFloat() }
+    val indicatorAlpha by animateFloatAsState(
+        if (selected in items.indices) 1f else 0f, motion.navigationFade(), label = "Opacidad del resaltado",
+    )
     BoxWithConstraints(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = NavPillMargin).padding(bottom = NavPillMargin),
     ) {
@@ -466,14 +474,15 @@ private fun GlassPillNav(
                     Modifier
                         .padding(vertical = inner)
                         .graphicsLayer {
-                            val from = indicator.toInt().coerceIn(items.indices)
-                            val to = (from + 1).coerceAtMost(items.lastIndex)
-                            translationX = (inner + lerp(starts[from], starts[to], indicator - from)).toPx()
-                            val progress = (indicator - from).coerceIn(0f, 1f)
-                            val stretch = if (motion.reduced) 0f else progress * (1f - progress) * .40f
+                            val left = minOf(lead, trail).coerceIn(0f, items.lastIndex.toFloat())
+                            val right = maxOf(lead, trail).coerceIn(0f, items.lastIndex.toFloat())
+                            val l = left.toInt()
+                            val r = right.toInt()
+                            val start = lerp(starts[l], starts[l + 1], left - l)
+                            val end = lerp(starts[r + 1], starts[(r + 2).coerceAtMost(items.size)], right - r)
+                            translationX = (inner + start).toPx()
                             transformOrigin = TransformOrigin(0f, .5f)
-                            scaleX = lerp(slots[from], slots[to], progress) / slot + stretch
-                            scaleY = 1f - stretch * .45f
+                            scaleX = ((end - start) / slot).coerceAtLeast(0f)
                             alpha = indicatorAlpha * (1f - t).coerceIn(0f, 1f)
                         }
                         .width(slot)
@@ -663,21 +672,22 @@ fun OndaraSheet(
 ) {
     if (LocalPictureInPicture.current) return
     val motion = OndaraTheme.motion
+    val lite = OndaraTheme.lite
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(1f) }
     val drag = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { offset.animateTo(0f, motion.spring()) }
+    LaunchedEffect(motion, lite) { offset.animateTo(0f, motion.sheet(lite)) }
     fun close() {
         scope.launch {
-            offset.animateTo(1f, motion.fade(motion.fastMs))
+            offset.animateTo(1f, motion.sheet(lite))
             onDismiss()
         }
     }
     Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BoxWithConstraints(
             Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f * (1f - offset.value.coerceIn(0f, 1f))))
+                .drawBehind { drawRect(Color.Black, alpha = 0.5f * (1f - offset.value.coerceIn(0f, 1f))) }
                 .pointerInput(Unit) { detectTapGestures { close() } }
                 .safeDrawingPadding().imePadding(),
             contentAlignment = Alignment.BottomCenter,
@@ -685,7 +695,8 @@ fun OndaraSheet(
             val viewport = maxHeight
             Surface(
                 modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = viewport)
-                    .offset { IntOffset(0, (offset.value * viewport.toPx() + drag.value).roundToInt()) }
+                    .graphicsLayer { alpha = if (lite && !motion.reduced) 1f - offset.value.coerceIn(0f, 1f) else 1f }
+                    .offset { IntOffset(0, ((if (lite || motion.reduced) 0f else offset.value * viewport.toPx()) + drag.value).roundToInt()) }
                     .pointerInput(Unit) { detectTapGestures { } },
                 shape = RoundedCornerShape(topStart = OndaraTheme.shapes.mediumRadius + 8.dp, topEnd = OndaraTheme.shapes.mediumRadius + 8.dp),
                 color = OndaraTheme.colors.surface,
@@ -694,12 +705,12 @@ fun OndaraSheet(
                     Box(
                         Modifier.fillMaxWidth().height(OndaraTheme.spacing.touch).pointerInput(viewport) {
                             detectVerticalDragGestures(
-                                onDragCancel = { scope.launch { drag.animateTo(0f, motion.spring()) } },
+                                onDragCancel = { scope.launch { drag.animateTo(0f, motion.sheet(lite)) } },
                                 onDragEnd = {
                                     if (drag.value > minOf(140.dp, viewport / 3).toPx()) {
                                         haptics.edge()
                                         close()
-                                    } else scope.launch { drag.animateTo(0f, motion.spring()) }
+                                    } else scope.launch { drag.animateTo(0f, motion.sheet(lite)) }
                                 },
                             ) { change, amount ->
                                 change.consume()
@@ -742,18 +753,19 @@ fun GlassOverlaySheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val motion = OndaraTheme.motion
+    val lite = OndaraTheme.lite
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     val drag = remember { Animatable(0f) }
     var rendered by remember { mutableStateOf(false) }
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, motion, lite) {
         if (visible) {
             rendered = true
             drag.snapTo(0f)
-            progress.animateTo(1f, motion.spring())
+            progress.animateTo(1f, motion.sheet(lite))
         } else {
-            progress.animateTo(0f, motion.fade(motion.fastMs))
+            progress.animateTo(0f, motion.sheet(lite))
             rendered = false
         }
     }
@@ -761,7 +773,7 @@ fun GlassOverlaySheet(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f * progress.value.coerceIn(0f, 1f)))
+            .drawBehind { drawRect(Color.Black, alpha = 0.42f * progress.value.coerceIn(0f, 1f)) }
             .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -774,7 +786,7 @@ fun GlassOverlaySheet(
                 .fillMaxWidth()
                 .graphicsLayer {
                     val p = progress.value
-                    val s = 0.72f + 0.28f * p
+                    val s = if (lite || motion.reduced) 1f else 0.72f + 0.28f * p
                     scaleX = s
                     scaleY = s
                     alpha = p.coerceIn(0f, 1f)
@@ -789,7 +801,7 @@ fun GlassOverlaySheet(
                                 haptics.edge()
                                 onDismiss()
                             } else {
-                                scope.launch { drag.animateTo(0f, motion.spring()) }
+                                scope.launch { drag.animateTo(0f, motion.sheet(lite)) }
                             }
                         },
                     ) { change, amount ->
@@ -826,13 +838,17 @@ fun OndaraDialog(
 ) {
     val motion = OndaraTheme.motion
     if (LocalPictureInPicture.current) return
-    val scale = remember { Animatable(0.9f) }
-    LaunchedEffect(Unit) { scale.animateTo(1f, motion.bouncy()) }
+    val lite = OndaraTheme.lite
+    val progress = remember { Animatable(if (motion.reduced) 1f else 0f) }
+    LaunchedEffect(motion, lite) { progress.animateTo(1f, motion.sheet(lite)) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier.padding(OndaraTheme.spacing.md).widthIn(max = 420.dp).graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
+                val p = if (motion.reduced) 1f else progress.value.coerceIn(0f, 1f)
+                val scale = if (lite) 1f else .9f + .1f * p
+                scaleX = scale
+                scaleY = scale
+                alpha = p
             },
             shape = OndaraTheme.shapes.large,
         ) {

@@ -3,7 +3,6 @@ package app.ondara.core.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import app.ondara.core.designsystem.component.twoToneDither
@@ -16,6 +15,7 @@ import app.ondara.core.designsystem.component.Skeleton
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -27,6 +27,7 @@ import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.ArtworkPalette
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.ArtworkFadeMs
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -74,10 +75,11 @@ fun Artwork(
     sizePx: Int = 240,
     contentDescription: String? = null,
     playing: Boolean = false,
+    colorFilter: ColorFilter? = null,
 ) {
     val colors = OndaraTheme.colors
     val dither = OndaraTheme.spec.ditherArtwork && LocalDitherArtwork.current
-    val lite = OndaraTheme.lite
+    val crossfade = !OndaraTheme.lite && !OndaraTheme.motion.reduced
     val sizePx = sizePx.coerceAtMost(OndaraTheme.tier.maxArtworkPx)
     Box(modifier.clip(shape).background(colors.surfaceHigh), contentAlignment = Alignment.Center) {
         if (url == null) {
@@ -88,16 +90,18 @@ fun Artwork(
             var attempt by remember(url, sizePx) { mutableStateOf(0) }
             if (!loaded) Skeleton(Modifier.fillMaxSize(), shape)
             val context = LocalContext.current
-            val amount by animateFloatAsState(if (playing) 0f else 1f, tween(300), label = "dither")
+            val motion = OndaraTheme.motion
+            val amount by animateFloatAsState(if (playing) 0f else 1f, motion.artworkDither(), label = "Tramado")
             AsyncImage(
-                model = remember(candidates, attempt, lite, sizePx) {
-                    ImageRequest.Builder(context).data(candidates[attempt]).size(sizePx).crossfade(!lite).build()
+                model = remember(candidates, attempt, crossfade, sizePx) {
+                    ImageRequest.Builder(context).data(candidates[attempt]).size(sizePx).crossfade(if (crossfade) ArtworkFadeMs else 0).build()
                 },
                 contentDescription = contentDescription,
                 modifier = Modifier.matchParentSize().then(
                     if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight, amount = { amount }) else Modifier,
                 ),
                 contentScale = ContentScale.Crop,
+                colorFilter = colorFilter,
                 onSuccess = { loaded = true },
                 // Si falla, se quita el shimmer: queda el fondo del tema en vez de una carga eterna.
                 onError = { if (attempt < candidates.lastIndex) attempt++ else loaded = true },

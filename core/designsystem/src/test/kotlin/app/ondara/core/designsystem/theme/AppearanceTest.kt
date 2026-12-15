@@ -1,5 +1,8 @@
 package app.ondara.core.designsystem.theme
 
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
@@ -17,6 +20,27 @@ import java.io.File
 
 class AppearanceTest {
     private fun theme(id: String) = ThemeJson.decode(File("src/main/assets/themes/$id.json").readText())
+
+    @Test
+    fun `los tokens limitan el movimiento segun el nivel visual`() {
+        val motion = theme("ondara").motion.resolve(reduced = false)
+        val reduced = motion.copy(reduced = true)
+        assertEquals(950, (motion.lyricRecenter<Float>() as TweenSpec).durationMillis)
+        assertEquals(1150, (motion.heroSlide<Float>() as TweenSpec).durationMillis)
+        assertEquals(.82f, (motion.lyricsPage(open = true) as SpringSpec).dampingRatio)
+        assertEquals(280f, (motion.lyricsPage(open = false) as SpringSpec).stiffness)
+        assertEquals(700f, (motion.tabSelection<Float>() as SpringSpec).stiffness)
+        assertEquals(320f, (motion.tabSelection<Float>(leading = false) as SpringSpec).stiffness)
+        assertEquals(80f, (motion.playerSettle<Float>(lite = false) as SpringSpec).stiffness)
+        assertEquals(480, (motion.playerSettle<Float>(lite = true) as TweenSpec).durationMillis)
+        assertEquals(360, motion.staggerDelay(20, lite = false))
+        assertEquals(0, motion.staggerDelay(20, lite = true))
+        assertEquals(0, reduced.staggerDelay(20, lite = false))
+        assertTrue(reduced.lyricsPage(open = true) is SnapSpec)
+        assertTrue(reduced.heroSlide<Float>() is SnapSpec)
+        assertTrue(reduced.sheet(lite = false) is SnapSpec)
+        assertTrue(reduced.tabPressOut<Float>() is SnapSpec)
+    }
 
     @Test
     fun `Ondara tiene version clara y la apariencia la elige`() {

@@ -70,5 +70,6 @@
   "largeTitles": false,
   "accentPulse": false,
   "grain": 0.0,
-  "mochyChrome": true
+  "mochyChrome": true,
+  "lyricsEffects": { "edge": 0.28, "flash": 0.32, "wave": 0.24, "flashMs": 160, "waveMs": 380 }
 }

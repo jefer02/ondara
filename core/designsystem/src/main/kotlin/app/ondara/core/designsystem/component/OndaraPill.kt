@@ -3,8 +3,6 @@
 package app.ondara.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
@@ -27,7 +25,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
@@ -35,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.OndaraMotion
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -46,14 +44,10 @@ private val NavHighlightGap = 4.dp
 
 internal val NavRowPadding = NavHighlightInset - NavHighlightGap / 2
 
-private val NavHighlightLead = spring<Float>(dampingRatio = 0.94f, stiffness = 1500f)
-private val NavHighlightTrail = spring<Float>(dampingRatio = 0.88f, stiffness = 900f)
-
-private val PillRise = spring<Float>(dampingRatio = 0.55f, stiffness = 420f)
-private val PillSettle = spring<Float>(dampingRatio = 0.7f, stiffness = 300f)
-
 @Stable
-internal class NavPillState(initial: Int, val reduced: Boolean) {
+internal class NavPillState(initial: Int, val motion: OndaraMotion, val lite: Boolean) {
+    val reduced get() = motion.reduced
+    val liftEnabled get() = !reduced && !lite
     val start = Animatable(initial.coerceAtLeast(0).toFloat())
     val end = Animatable(initial.coerceAtLeast(0).toFloat())
     val shown = Animatable(if (initial >= 0) 1f else 0f)
@@ -74,18 +68,19 @@ internal class NavPillState(initial: Int, val reduced: Boolean) {
             return@coroutineScope
         }
         val movingRight = target > (start.value + end.value) / 2f
-        launch { start.animateTo(target, if (movingRight) NavHighlightTrail else NavHighlightLead) }
-        end.animateTo(target, if (movingRight) NavHighlightLead else NavHighlightTrail)
+        launch { start.animateTo(target, motion.tabSelection(leading = lite || !movingRight)) }
+        end.animateTo(target, motion.tabSelection(leading = lite || movingRight))
     }
 }
 
 @Composable
 internal fun rememberNavPill(selectedIndex: Int): NavPillState {
-    val reduced = OndaraTheme.motion.reduced
-    val pill = remember(reduced) { NavPillState(selectedIndex, reduced) }
+    val motion = OndaraTheme.motion
+    val lite = OndaraTheme.lite
+    val pill = remember(motion, lite) { NavPillState(selectedIndex, motion, lite) }
     LaunchedEffect(selectedIndex, pill) {
         if (selectedIndex < 0) {
-            pill.shown.animateTo(0f, if (reduced) snap() else tween(200))
+            pill.shown.animateTo(0f, motion.navigationFade())
             return@LaunchedEffect
         }
         val target = selectedIndex.toFloat()
@@ -93,7 +88,7 @@ internal fun rememberNavPill(selectedIndex: Int): NavPillState {
             pill.start.snapTo(target)
             pill.end.snapTo(target)
         }
-        launch { pill.shown.animateTo(1f, if (reduced) snap() else tween(200)) }
+        launch { pill.shown.animateTo(1f, motion.navigationFade()) }
         pill.moveTo(target)
     }
     return pill
@@ -123,7 +118,7 @@ private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, rtl: Bool
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val slot = size.width.toFloat() / tabCount
                 fun tabAt(x: Float) = tabPosition(if (rtl) size.width - x else x, slot, tabCount)
-                if (!pill.reduced) launch { pill.lift.animateTo(1f, PillRise) }
+                if (pill.liftEnabled) launch { pill.lift.animateTo(1f, pill.motion.pillLift(pressed = true)) }
                 var dragging = false
                 var travel = 0f
                 var x = down.position.x
@@ -137,10 +132,10 @@ private fun Modifier.navPillGesture(pill: NavPillState, tabCount: Int, rtl: Bool
                     if (dragging) {
                         change.consume()
                         val finger = tabAt(x)
-                        launch { pill.start.snapTo(finger); pill.end.snapTo(finger) }
+                        if (!pill.reduced) launch { pill.start.snapTo(finger); pill.end.snapTo(finger) }
                     }
                 }
-                if (!pill.reduced) launch { pill.lift.animateTo(0f, PillSettle) }
+                if (pill.liftEnabled) launch { pill.lift.animateTo(0f, pill.motion.pillLift(pressed = false)) }
                 val target = tabAt(x).roundToInt()
                 if (dragging) {
                     launch { pill.moveTo(target.toFloat()) }
@@ -166,7 +161,7 @@ fun OndaraTabPill(items: List<NavItem>, selectedIndex: Int, onPick: (Int) -> Uni
     val ink = OndaraTheme.colors.chromeInk
     OndaraChromeSurface(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = OndaraPillSide)
-            .padding(bottom = OndaraPillGap).height(OndaraPillHeight).pillTilt(!pill.reduced),
+            .padding(bottom = OndaraPillGap).height(OndaraPillHeight).pillTilt(pill.liftEnabled),
         shape = CircleShape,
     ) {
         Row(Modifier.fillMaxSize().padding(horizontal = NavRowPadding)
@@ -174,12 +169,12 @@ fun OndaraTabPill(items: List<NavItem>, selectedIndex: Int, onPick: (Int) -> Uni
             items.forEachIndexed { index, item ->
                 val lit = index == selectedIndex
                 val opacity = animateFloatAsState(if (lit) 1f else 0.7f,
-                    if (pill.reduced) snap() else tween(200), label = "selección")
+                    pill.motion.navigationFade(), label = "selección")
                 OndaraIconButton(item.icon, item.label, { onPick(index) },
                     Modifier.weight(1f).fillMaxHeight().semantics { selected = lit }
                         .graphicsLayer {
                             alpha = opacity.value
-                            if (!pill.reduced) {
+                            if (pill.liftEnabled) {
                                 val center = (pill.start.value + pill.end.value) / 2f
                                 val focus = (1f - abs(center - index)).coerceIn(0f, 1f) * pill.shown.value
                                 translationY = -2.dp.toPx() * focus

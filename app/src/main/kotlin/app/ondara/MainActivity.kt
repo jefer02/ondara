@@ -243,8 +243,8 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { accounts.completeSpotifyAuthorization(uri) }
                 .onSuccess {
-                    _notices.send("Spotify conectado como ${it.name}. Importando tu biblioteca…")
-                    sync.syncNow()
+                    _notices.send("Spotify conectado como ${it.account.name}.")
+                    if (it.autoSync) sync.syncNow()
                 }
                 .onFailure { _notices.send(it.message ?: "No se pudo conectar con Spotify") }
         }
@@ -452,7 +452,7 @@ private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
     ThemesRoute::class, TutorialRoute::class, ThemeEditorRoute::class, PlayerSettingsRoute::class, AudioEffectsRoute::class, AudioLabSpeedRoute::class, AudioEqualizerRoute::class, ServersRoute::class, UsbOutputRoute::class,
     AudioPassRoute::class, SpatialDeviceRoute::class, AutoEqRoute::class, ProviderOrderRoute::class, StageRoute::class, MixerRoute::class, CrossmixSettingsRoute::class,
-    AudioEngineRoute::class, SignalPathRoute::class, AboutRoute::class,
+    AudioEngineRoute::class, SignalPathRoute::class, AboutRoute::class, LastCrashRoute::class,
 )
 
 @Composable
@@ -782,6 +782,7 @@ internal fun NavHostController.navigateTo(nav: Nav) {
         Nav.ThemeEditor -> navigate(ThemeEditorRoute)
         Nav.Showcase -> navigate(ShowcaseRoute)
         Nav.Downloads -> navigate(LibraryCategoryRoute("downloads"))
+        is Nav.ImportMusic -> navigate(ImportMusicRoute(nav.source)) { launchSingleTop = true }
         is Nav.LibraryCategory -> navigate(LibraryCategoryRoute(nav.category))
         // Los gestiona AppScaffold (pestañas); aquí no hay nada que hacer.
         Nav.Search, Nav.Radio -> Unit
@@ -795,12 +796,15 @@ private fun singleTopRoute(nav: Nav): Any? = when (nav) {
     Nav.News -> NewsRoute
     Nav.Settings -> SettingsRoute
     Nav.Themes -> ThemesRoute
-    Nav.Login -> LoginRoute
+    Nav.Login -> LoginRoute()
+    Nav.LoginForImport -> LoginRoute(autoSync = false)
     Nav.Account, Nav.Profile -> ProfileRoute
     Nav.Hub -> HubRoute
-    Nav.SpotifyConnect -> SpotifyConnectRoute
+    Nav.SpotifyConnect -> SpotifyConnectRoute()
+    Nav.SpotifyConnectForImport -> SpotifyConnectRoute(forImport = true)
     Nav.Unmatched -> UnmatchedRoute
     Nav.About -> AboutRoute
+    Nav.LastCrash -> LastCrashRoute
     Nav.PlayerSettings -> PlayerSettingsRoute
     Nav.AudioLabSpeed -> AudioLabSpeedRoute
     Nav.AudioEqualizer -> AudioEqualizerRoute

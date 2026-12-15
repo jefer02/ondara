@@ -138,7 +138,7 @@ class AppSmokeTest {
 
         compose.onNodeWithContentDescription("Biblioteca").performClick()
         settle()
-        compose.onNodeWithText("Tu biblioteca empieza aquí").assertIsDisplayed()
+        compose.onNodeWithText("Historial").assertIsDisplayed()
         shot("library_ondara")
 
         // Biblioteca conserva el acceso al perfil.
@@ -176,7 +176,7 @@ class AppSmokeTest {
         settle()
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
         settle()
-        compose.onNodeWithText("Tu biblioteca empieza aquí").assertIsDisplayed()
+        compose.onNodeWithText("Historial").assertIsDisplayed()
         compose.onAllNodesWithText("Biblioteca").onFirst().assertIsDisplayed()
     }
 
@@ -189,7 +189,7 @@ class AppSmokeTest {
         val tabs = listOf(
             "Inicio" to null,
             "Perfil" to "Tu perfil",
-            "Biblioteca" to "Tu biblioteca empieza aquí",
+            "Biblioteca" to "Historial",
             "Buscar" to "Artistas, canciones, letras y más",
         )
         tabs.forEach { (tab, marker) ->
