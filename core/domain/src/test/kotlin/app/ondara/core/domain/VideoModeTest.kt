@@ -1,7 +1,6 @@
 package app.ondara.core.domain
 
 import app.ondara.core.domain.VideoModeEffect.Load
-import app.ondara.core.domain.VideoModeEffect.Notify
 import app.ondara.core.domain.VideoModeEffect.Release
 import app.ondara.core.domain.VideoModeEvent.Failed
 import app.ondara.core.domain.VideoModeEvent.FirstFrame
@@ -13,6 +12,7 @@ import app.ondara.core.domain.VideoModeState.Off
 import app.ondara.core.domain.VideoModeState.Playing
 import app.ondara.core.domain.VideoModeState.Unavailable
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -43,7 +43,6 @@ class VideoModeTest {
     fun `desactivar libera`() {
         assertEquals(VideoModeTransition(Off, listOf(Release)), reduce(Playing("a"), Toggle("a", true)))
         assertEquals(VideoModeTransition(Off, listOf(Release)), reduce(Unavailable("a"), Toggle("a", false)))
-        assertEquals(VideoModeTransition(Off, listOf(Release)), reduce(Error("a", "x"), Toggle("a", true)))
     }
 
     @Test
@@ -72,8 +71,9 @@ class VideoModeTest {
         val failed = reduce(Playing("a"), Failed("a", "403"))
         assertEquals(Error("a", "403"), failed.state)
         assertTrue(Release in failed.effects)
-        // Y la siguiente canción con vídeo lo vuelve a intentar.
-        assertEquals(Loading("b"), reduce(failed.state, SongChanged("b", true)).state)
+        assertFalse(failed.state.requested)
+        assertEquals(failed.state, reduce(failed.state, SongChanged("b", true)).state)
+        assertEquals(Loading("a"), reduce(failed.state, Toggle("a", true)).state)
     }
 
     @Test

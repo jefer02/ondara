@@ -11,8 +11,10 @@ import androidx.media3.common.util.Clock
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioSink
+import app.ondara.core.domain.audio.MixerRoute
 import app.ondara.core.dsp.DspChainConfig
 import app.ondara.playback.audio.ChainedPort
 import app.ondara.playback.audio.CleanDspStage
@@ -21,6 +23,7 @@ import app.ondara.playback.audio.DsdPort
 import app.ondara.playback.audio.dopMarker
 import app.ondara.playback.audio.DspPort
 import app.ondara.playback.audio.FlacReference
+import app.ondara.playback.audio.AndroidAudioPlan
 import app.ondara.playback.audio.HqPlan
 import app.ondara.playback.audio.UsbDirectAudioSink
 import app.ondara.playback.audio.UsbPcm
@@ -41,14 +44,17 @@ internal class DeviceAudioSink(
     private val processed: AudioSink,
     private val direct: UsbDirectAudioSink? = null,
     private val directRequested: () -> Boolean = { false },
-    private val internal: ((Format, Int?, String?, Boolean) -> HqPlan?)? = null,
+    private val internal: ((Format, Int?, String?, Boolean) -> AndroidAudioPlan)? = null,
     private val dspChain: (DspChainConfig) -> DspPort? = DspPort::native,
     private val dsdConverter: (channels: Int, dsdRate: Int) -> DspPort? = DsdPort::create,
     private val mix: SinkMix? = null,
+    private val soundMixer: SoundMixerStage? = null,
+    private val cleanMixerRoute: () -> MixerRoute? = { null },
     private val needsProcessing: () -> Boolean,
 ) : AudioSink {
     /** Etapa HQ activa delante de [highResolution] (ruta PROCESSED de una salida interna), o `null`. */
     private var stage: CleanDspStage? = null
+    private var hqPlan: HqPlan? = null
     private val writeActive: (ByteBuffer, Long) -> Boolean = { out, timeUs -> active.handleBuffer(out, timeUs, 1) }
 
     private var active = processed
@@ -56,9 +62,19 @@ internal class DeviceAudioSink(
     private var pending: Configuration? = null
     private var bufferInFlight: ByteBuffer? = null
     private var mixedBuffer: ByteBuffer? = null
+    private var mixerActive = false
+    private var mixerPending = false
+    private var mixerRoute = MixerRoute.WAITING
+    private var pendingReport: (() -> Boolean)? = null
+    private var offload = false
+    private var tunneling = false
     private var initialPosition = 0
     private var androidPresentationTimeUs = C.TIME_UNSET
     private var listener: AudioSink.Listener? = null
+    internal val waitingForMixer: Boolean get() = mixerPending
+    internal fun setMixerWakeupListener(listener: Renderer.WakeupListener) {
+        soundMixer?.wakeupListener = listener
+    }
     var decodedSourceBits: Int? = null
 
     /** STREAMINFO de la pista FLAC que acaba de configurar el decodificador (para comprobar su MD5). */
@@ -71,35 +87,75 @@ internal class DeviceAudioSink(
     private data class Configuration(
         val sink: AudioSink.AudioSinkConfig, val sourceBits: Int?, val flac: FlacReference? = null, val resumed: Boolean = false,
         val codec: String? = null,
+        val androidPlan: AndroidAudioPlan? = null,
     )
 
     private fun sinkFor(format: Format): AudioSink =
         if (!needsProcessing() && format.pcmEncoding in HIGH_RESOLUTION) highResolution else processed
     private var playing = false
+    private var endOfStream = false
 
     /** Las dos rutas reciben la misma configuración; sin tipo función con receptor (lint no ve ahí el opt-in). */
     private val sinks = listOf(highResolution, processed)
 
     override fun configure(config: AudioSink.AudioSinkConfig) {
-        val next = Configuration(config, decodedSourceBits, decodedFlac, codec = decodedCodec)
+        val androidPlan = if (!directRequested() && config.format.dopMarker() == null) {
+            internal?.invoke(config.format, decodedSourceBits, decodedCodec, needsProcessing())
+        } else null
+        val next = Configuration(config, decodedSourceBits, decodedFlac, codec = decodedCodec, androidPlan = androidPlan)
         decodedSourceBits = null
         decodedFlac = null
         decodedCodec = null
-        if (active === direct || stage != null || directRequested()) {
+        if (bufferInFlight == null && continueAndroid(next)) return
+        val changingAndroidSink = configuration != null && androidSinkFor(next) !== active
+        val canSelectNow = bufferInFlight == null && stage == null
+        if (!canSelectNow || active === direct || directRequested() || changingAndroidSink) {
             pending = next
         } else {
             select(next)
         }
     }
 
+    /** La identidad de la pista no modifica el formato PCM continuo. O(1). */
+    private fun continueAndroid(next: Configuration): Boolean {
+        val old = configuration?.sink ?: return false
+        val format = next.sink.format
+        if (endOfStream || active === direct || directRequested() || pending != null) return false
+        if (!sameAndroidPcm(old, next.sink)) return false
+        val plan = next.androidPlan
+        val continuing = if (stage != null) {
+            stage?.canContinue == true && hqPlan == plan?.hq
+        } else {
+            plan?.hq == null && active === sinkFor(format) && canOverlap(old.format) && canOverlap(format)
+        }
+        if (!continuing) return false
+        stage?.continueWith(format.encoderDelay, format.encoderPadding)
+        configuration = next
+        configureMixer(format, mixerRouteFor(format, plan))
+        publishAndroidPlan(plan)
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sameAndroidPcm(old: AudioSink.AudioSinkConfig, next: AudioSink.AudioSinkConfig): Boolean {
+        val oldFormat = old.format
+        val format = next.format
+        if (!oldFormat.samePcmLayout(format) || oldFormat.dopMarker() != null || format.dopMarker() != null) return false
+        return oldFormat.channelMask == format.channelMask && old.outputChannelMapping == next.outputChannelMapping &&
+            old.preferredBufferSizeOverride == next.preferredBufferSizeOverride
+    }
+
     private fun select(next: Configuration) {
         val previous = active
+        endOfStream = false
         configuration = next
         if (direct != null && directRequested()) {
             previous.flush()
             if (playing) direct.play() else direct.pause()
             if (direct.start(next.sink, next.sourceBits, next.flac, trimStart = !next.resumed, codec = next.codec)) {
                 active = direct
+                pendingReport = null
+                configureMixer(next.sink.format, MixerRoute.USB)
                 return
             }
         }
@@ -111,16 +167,19 @@ internal class DeviceAudioSink(
         closeStage()
         next.sink.format.dopMarker()?.let { return configureDsd(next, it) }
         val format = next.sink.format
-        val processing = needsProcessing()
-        val plan = internal?.invoke(format, next.sourceBits, next.codec, processing)
+        val routePlan = next.androidPlan ?: internal?.invoke(format, next.sourceBits, next.codec, needsProcessing())
+        configureMixer(format, mixerRouteFor(format, routePlan))
+        publishAndroidPlan(routePlan)
+        val plan = routePlan?.hq
         val chain = plan?.let { dspChain(it.dsp) }
-        val target = if (chain != null) highResolution else sinkFor(format)
+        val target = if (plan != null) highResolution else sinkFor(format)
         if (target !== active) {
             active.pause()
             active.flush()
             active = target
         }
         if (plan != null && chain != null) {
+            hqPlan = plan
             stage = CleanDspStage(
                 chain, plan.dsp.input.frameBytes, plan.dsp.output.frameBytes, format.sampleRate, plan.outputRateHz,
                 encoderDelay = if (next.resumed) 0 else format.encoderDelay, encoderPadding = format.encoderPadding,
@@ -130,6 +189,32 @@ internal class DeviceAudioSink(
             active.configure(next.sink)
         }
         if (playing) active.play()
+    }
+
+    private fun androidSinkFor(next: Configuration): AudioSink =
+        if (next.androidPlan?.hq != null || next.sink.format.dopMarker() != null) highResolution else sinkFor(next.sink.format)
+
+    private fun mixerRouteFor(format: Format, plan: AndroidAudioPlan?): MixerRoute = when {
+        tunneling -> MixerRoute.TUNNELING
+        offload && format.sampleMimeType != MimeTypes.AUDIO_RAW -> MixerRoute.OFFLOAD
+        else -> cleanMixerRoute() ?: plan?.mixerRoute ?: MixerRoute.PCM
+    }
+
+    private fun publishAndroidPlan(plan: AndroidAudioPlan?) {
+        pendingReport = plan?.publish
+        retryReport()
+    }
+
+    /** Una salida preparada para el fundido publica sus datos al tomar la sesión. */
+    private fun retryReport() {
+        if (pendingReport?.invoke() == true) pendingReport = null
+    }
+
+    private fun configureMixer(format: Format, route: MixerRoute) {
+        val mixer = soundMixer ?: return
+        mixerActive = mixer.configure(format, allowed = route == MixerRoute.PCM)
+        mixerRoute = if (route == MixerRoute.PCM && !mixerActive) MixerRoute.UNSUPPORTED else route
+        mixer.publishRoute(mixerRoute)
     }
 
     /**
@@ -142,7 +227,10 @@ internal class DeviceAudioSink(
         val converter = dsdConverter(channels, dop.dsdRate)
             ?: throw AudioSink.ConfigurationException("Este dispositivo no puede convertir DSD a PCM", format)
         val pcm = floatFormat(channels, DSD_PCM_RATE).buildUpon().setMetadata(format.metadata).build()
-        val plan = internal?.invoke(pcm, Float.SIZE_BITS, next.codec, false)
+        configureMixer(format, MixerRoute.DSD)
+        val routePlan = internal?.invoke(pcm, Float.SIZE_BITS, next.codec, false)
+        publishAndroidPlan(routePlan)
+        val plan = routePlan?.hq
         val src = plan?.let { dspChain(it.dsp) }
         val port = if (src != null) ChainedPort(converter, src, DSD_MID_FRAMES, channels * Float.SIZE_BYTES) else converter
         val outRate = if (src != null) checkNotNull(plan).outputRateHz else DSD_PCM_RATE
@@ -159,6 +247,7 @@ internal class DeviceAudioSink(
     private fun closeStage() {
         stage?.close()
         stage = null
+        hqPlan = null
     }
 
     override fun configure(format: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
@@ -178,44 +267,80 @@ internal class DeviceAudioSink(
     override fun getCurrentPositionUs(sourceEnded: Boolean) = active.getCurrentPositionUs(sourceEnded)
     override fun handleDiscontinuity() = active.handleDiscontinuity()
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, count: Int): Boolean {
-        pending?.let { next ->
-            if (continueDirect(next)) return@let
-            val hq = stage
-            if (hq != null) {
-                // Pista siguiente por Android: las colas del SRC van al sink, que sigue sin hueco (gapless).
-                if (!hq.drain(writeActive)) return false
-                closeStage()
-            } else if (configuration != null && active.hasPendingData()) {
-                active.playToEndOfStream()
-                if (active.hasPendingData()) return false
-            }
-            pending = null
-            configureFromBuffer(next.sink.format) { select(next) }
-        }
-        if (bufferInFlight !== buffer) {
-            bufferInFlight = buffer
-            initialPosition = buffer.position()
-            androidPresentationTimeUs = presentationTimeUs
-            val format = configuration?.sink?.format
-            mixedBuffer = if (active !== direct && !directRequested() && format != null &&
-                format.dopMarker() == null && format.encoderDelay == 0 && format.encoderPadding == 0) {
-                mix?.buffer(buffer, presentationTimeUs, format)?.takeUnless { it === buffer }
-            } else null
-            if (buffer.position() != initialPosition && format != null) {
-                val frameBytes = checkNotNull(UsbPcm.from(format)).bytes * format.channelCount
-                androidPresentationTimeUs += (buffer.position() - initialPosition) / frameBytes * C.MICROS_PER_SECOND / format.sampleRate
-            }
-        }
+        if (bufferInFlight == null && !applyPending()) return false
+        if (bufferInFlight !== buffer) prepareBuffer(buffer, presentationTimeUs)
+        if (mixerPending && !takeMixerBuffer(buffer)) return false
         val audio = mixedBuffer ?: buffer
-        if (!audio.hasRemaining() && buffer.position() != initialPosition) return finishBuffer(true)
-        stage?.let { return finishBuffer(it.handle(audio, androidPresentationTimeUs, writeActive)) }
-        if (active === direct) {
-            val consumed = direct.failure == null && direct.handleBuffer(buffer, presentationTimeUs, count)
-            if (direct.failure == null || consumed) return finishBuffer(consumed)
-            fallBack(buffer, presentationTimeUs)
+        val hq = stage
+        val consumed = when {
+            !audio.hasRemaining() && buffer.position() != initialPosition -> true
+            hq != null -> hq.handle(audio, androidPresentationTimeUs, writeActive)
+            active === direct -> writeDirect(buffer, presentationTimeUs, count)
+            else -> active.handleBuffer(audio, androidPresentationTimeUs, count)
         }
-        return finishBuffer(active.handleBuffer(audio, androidPresentationTimeUs, count))
+        return finishBuffer(consumed)
     }
+
+    private fun writeDirect(buffer: ByteBuffer, presentationTimeUs: Long, count: Int): Boolean {
+        val usb = checkNotNull(direct)
+        val consumed = usb.failure == null && usb.handleBuffer(buffer, presentationTimeUs, count)
+        if (usb.failure == null || consumed) return consumed
+        fallBack(buffer, presentationTimeUs)
+        return active.handleBuffer(buffer, androidPresentationTimeUs, count)
+    }
+
+    private fun applyPending(): Boolean {
+        val next = pending ?: return true
+        if (continueDirect(next) || continuePendingAndroid(next)) return true
+        // La cola del SRC sale antes de entregar el siguiente formato al sink.
+        if (stage?.drain(writeActive) == false) return false
+        val switchingSink = active === direct || directRequested() || androidSinkFor(next) !== active
+        if (configuration != null && switchingSink && active.hasPendingData()) {
+            active.playToEndOfStream()
+            if (active.hasPendingData()) return false
+        }
+        pending = null
+        configureFromBuffer(next.sink.format) { select(next) }
+        return true
+    }
+
+    private fun continuePendingAndroid(next: Configuration): Boolean {
+        pending = null
+        if (continueAndroid(next)) return true
+        pending = next
+        return false
+    }
+
+    private fun prepareBuffer(buffer: ByteBuffer, timestamp: Long) {
+        bufferInFlight = buffer
+        initialPosition = buffer.position()
+        androidPresentationTimeUs = timestamp
+        val format = configuration?.sink?.format
+        mixedBuffer = null
+        mixerPending = false
+        if (active === direct || format == null) return
+        retryReport()
+        soundMixer?.publishRoute(mixerRoute)
+        val overlap = if (!directRequested() && canOverlap(format)) mix else null
+        mixedBuffer = overlap?.buffer(buffer, timestamp, format)?.takeUnless { it === buffer }
+        mixerPending = mixerActive && (mixedBuffer ?: buffer).hasRemaining()
+        if (buffer.position() != initialPosition) {
+            val frameBytes = checkNotNull(UsbPcm.from(format)).bytes * format.channelCount
+            androidPresentationTimeUs += (buffer.position() - initialPosition) / frameBytes * C.MICROS_PER_SECOND / format.sampleRate
+        }
+        if (overlap?.resumed == true) stage?.reanchor(androidPresentationTimeUs)
+    }
+
+    private fun takeMixerBuffer(buffer: ByteBuffer): Boolean {
+        val pcm = mixedBuffer ?: buffer
+        val output = soundMixer?.buffer(pcm) ?: return false
+        if (output !== pcm) mixedBuffer = output
+        mixerPending = false
+        return true
+    }
+
+    private fun canOverlap(format: Format) =
+        format.dopMarker() == null && format.encoderDelay == 0 && format.encoderPadding == 0
 
     /** Pista siguiente con el mismo formato en el DAC: sin vaciar ni reabrir (gapless real). O(1). */
     private fun continueDirect(next: Configuration): Boolean {
@@ -249,12 +374,14 @@ internal class DeviceAudioSink(
         if (consumed) {
             if (mixedBuffer != null) bufferInFlight?.let { it.position(it.limit()) }
             mixedBuffer = null
+            if (mixerActive) soundMixer?.consumed()
             bufferInFlight = null
         }
         return consumed
     }
 
     override fun playToEndOfStream() {
+        endOfStream = true
         if (stage?.drain(writeActive) == false) return
         active.playToEndOfStream()
     }
@@ -274,6 +401,9 @@ internal class DeviceAudioSink(
 
     override fun flush() {
         mix?.flush()
+        soundMixer?.flush()
+        endOfStream = false
+        mixerPending = false
         mixedBuffer = null
         val reselect = active === direct || pending != null || directRequested()
         active.flush()
@@ -290,11 +420,17 @@ internal class DeviceAudioSink(
         sinks.forEach { with(it) { reset() } }
         direct?.reset()
         closeStage()
+        configuration = null
         pending = null
+        pendingReport = null
         active = processed
+        mixerActive = false
+        mixerRoute = MixerRoute.WAITING
+        soundMixer?.publishRoute(mixerRoute)
     }
 
     override fun release() {
+        soundMixer?.close()
         closeStage()
         sinks.forEach { with(it) { release() } }
         direct?.release()
@@ -325,11 +461,21 @@ internal class DeviceAudioSink(
         sinks.forEach { with(it) { setOutputStreamOffsetUs(offset) } }
     }
     override fun getAudioTrackBufferSizeUs() = active.audioTrackBufferSizeUs
-    override fun enableTunnelingV21() = sinks.forEach { with(it) { enableTunnelingV21() } }
-    override fun disableTunneling() = sinks.forEach { with(it) { disableTunneling() } }
+    override fun enableTunnelingV21() {
+        tunneling = true
+        sinks.forEach { with(it) { enableTunnelingV21() } }
+    }
+
+    override fun disableTunneling() {
+        tunneling = false
+        sinks.forEach { with(it) { disableTunneling() } }
+    }
 
     @RequiresApi(29)
-    override fun setOffloadMode(mode: Int) = sinks.forEach { with(it) { setOffloadMode(mode) } }
+    override fun setOffloadMode(mode: Int) {
+        offload = mode != AudioSink.OFFLOAD_MODE_DISABLED
+        sinks.forEach { with(it) { setOffloadMode(mode) } }
+    }
 
     @RequiresApi(29)
     override fun setOffloadDelayPadding(delay: Int, padding: Int) = sinks.forEach { with(it) { setOffloadDelayPadding(delay, padding) } }

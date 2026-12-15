@@ -234,13 +234,15 @@ fun PictureInPictureVideo(modifier: Modifier = Modifier, viewModel: PlayerViewMo
 @Composable
 internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, foreground: Color, modifier: Modifier = Modifier) {
     if (!state.offersMusicVideo) return
-    // En error el cuadro muestra el motivo y «Vídeo» sigue marcado: tocar «Canción» sale del modo.
-    val active = state.videoMode.requested && state.videoMode !is VideoModeState.Unavailable
+    // Si falla el vídeo, el selector vuelve a «Canción» mientras el audio sigue sonando.
+    val active = state.videoMode is VideoModeState.Loading || state.videoMode is VideoModeState.Playing
     val backdrop = if (foreground.luminance() > .45f) Color.Black else Color.White
     Row(modifier.clip(OndaraTheme.shapes.control).background(backdrop.copy(alpha = .66f))
         .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Segment("Canción", !active, foreground) { if (active) onEvent(PlayerEvent.ToggleVideoMode) }
-        Segment("Vídeo", active, foreground, loading = state.videoMode is VideoModeState.Loading) { if (!active) onEvent(PlayerEvent.ToggleVideoMode) }
+        Segment("Vídeo", active, foreground, loading = state.videoMode is VideoModeState.Loading) {
+            if (!active) onEvent(PlayerEvent.ToggleVideoMode)
+        }
     }
     val notice = state.videoNotice
     LaunchedEffect(notice) {
@@ -250,7 +252,7 @@ internal fun VideoModeToggle(state: PlayerUiState, onEvent: (PlayerEvent) -> Uni
         }
     }
     AnimatedVisibility(notice != null, enter = fadeIn(), exit = fadeOut()) {
-        Text(notice.orEmpty(), Modifier.padding(top = OndaraTheme.spacing.xs), style = OndaraTheme.type.caption, color = foreground, maxLines = 1)
+        Text(notice.orEmpty(), Modifier.padding(top = OndaraTheme.spacing.xs), style = OndaraTheme.type.caption, color = foreground, maxLines = 2)
     }
 }
 

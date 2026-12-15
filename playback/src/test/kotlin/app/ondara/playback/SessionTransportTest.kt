@@ -76,7 +76,6 @@ class SessionTransportTest {
                 engine.update(listOf("Uno", "Dos"), 1)
                 looper.idle()
                 assertEquals("Dos", remote.mediaMetadata.title)
-
             } finally {
                 MediaController.releaseFuture(connection)
                 session.release()

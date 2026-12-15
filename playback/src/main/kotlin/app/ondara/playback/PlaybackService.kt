@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -49,6 +50,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: MediaLibrarySession? = null
+    private var wrapperScope: CoroutineScope? = null
     private val mediaButtons = HeadsetMediaButtons(
         playPause = { controller.togglePlayPause() },
         next = { controller.next() },
@@ -59,16 +61,23 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        controller.onPlaybackServiceCreated()
         // Teclas de volumen y barra del sistema → DAC mientras el driver propio lo tiene (DacVolumePlayer).
         val volumeStates = combine(routes.dacVolume.state, routes.usbDirect) { volume, direct ->
             DacSessionVolume.from(volume, direct.claimed)
         }
-        val player = DacVolumePlayer(controller.player, controller, routes.dacVolume, volumeStates, scope)
-        val builder = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        fun withDac(player: Player): DacVolumePlayer {
+            wrapperScope?.cancel()
+            val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+            wrapperScope = child
+            return DacVolumePlayer(player, controller, routes.dacVolume, volumeStates, child)
+        }
+        val builder = MediaLibrarySession.Builder(this, withDac(controller.player), LibraryCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
         session = builder.build()
+        controller.onPlayerReplaced = { replacement -> session?.setPlayer(withDac(replacement)) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -81,6 +90,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         // El reproductor es del proceso (lo comparte la UI): solo se libera la sesión.
         mediaButtons.cancel()
+        controller.onPlayerReplaced = null
         session?.release()
         controller.onPlaybackServiceDestroyed()
         routes.release()

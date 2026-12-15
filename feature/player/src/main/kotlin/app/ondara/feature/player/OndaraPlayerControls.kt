@@ -94,7 +94,7 @@ internal fun OndaraTransport(player: PlayerState, onEvent: (PlayerEvent) -> Unit
                 squash.animateTo(1f, spring(.34f, 420f))
             }
         }
-        CompositionLocalProvider(LocalOndaraMotion provides motion.copy(pressScale = if (motion.reduced) 1f else .86f, pressDamping = .54f, pressStiffness = 720f)) {
+        CompositionLocalProvider(LocalOndaraMotion provides motion.transportPress()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },

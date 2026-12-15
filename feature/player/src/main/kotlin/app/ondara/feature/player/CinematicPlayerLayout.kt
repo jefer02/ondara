@@ -106,7 +106,7 @@ internal fun CinematicPlayerLayout(
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
                         PlayerMetadata(song, Modifier.weight(1f).padding(end = spacing.md)
-                            .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), foreground)
+                            .playerSharedBounds(this, KEY_TITLE, visibilityScope), foreground)
                     }
                     if (!song.isLocal) OndaraIconButton(
                         if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
@@ -121,20 +121,22 @@ internal fun CinematicPlayerLayout(
                 Progress(state.player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, foreground = foreground, quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
                 with(sharedScope) {
                     PlayerTransport(state.player, onEvent,
-                        Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope), foreground)
+                        Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope), foreground)
                 }
                 if (!compact) PlayerScrollHint(foreground)
-                PlayerBottomActions(song, { panel = it }, foreground) { onNavigate(Nav.AudioEffects) }
+                PlayerBottomActions(
+                    song, { panel = it }, foreground,
+                    onLyrics = if (song.canShowLyrics) ({ panel = "Letra" }) else null,
+                ) { onNavigate(Nav.AudioEffects) }
                 Spacer(Modifier.height(spacing.lg))
             }
         }
         if (videoFullscreen) VideoFullscreen(state, onEvent) { videoFullscreen = false }
-        if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
+        PlayerPanelOverlay(panel == "Cola") { QueuePanel(state.player, onEvent) { panel = "" } }
+        PlayerLyricsOverlay(panel == "Letra" && song.canShowLyrics, lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
-        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) },
         onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { added = true; haptics.confirm(); panel = "" })
 }

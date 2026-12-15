@@ -46,7 +46,7 @@ class LyricsScreenshotTest(private val themeId: String) {
             LyricLine(0, 4000, "A new morning begins", translation = "Comienza una nueva mañana"),
             LyricLine(
                 4000, 8000, "We follow the light",
-                words = if (themeId == "ondara") emptyList() else listOf(
+                words = if (themeId == "mono") emptyList() else listOf(
                     LyricWord(4000, 4600, "We"), LyricWord(4600, 5800, "follow"),
                     LyricWord(5800, 6300, "the"), LyricWord(6300, 8000, "light"),
                 ),
@@ -80,7 +80,7 @@ class LyricsScreenshotTest(private val themeId: String) {
             val early = brightPixelsInVerse()
             compose.runOnIdle { position = 7_400L }
             compose.mainClock.advanceTimeBy(64)
-            assertTrue("El barrido avanza dentro del mismo verso sin marcas por palabra", brightPixelsInVerse() > early + 100)
+            assertTrue("El barrido sigue los tiempos por palabra", brightPixelsInVerse() > early + 100)
         }
         compose.onNodeWithContentDescription("Cerrar letra").assertIsDisplayed().performClick()
         assertTrue(closed)

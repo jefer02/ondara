@@ -250,7 +250,14 @@ class StreamResolver(
         var last: Exception = StreamFormatException()
         for (stream in candidates) {
             try {
-                validate(stream)
+                val event = PerfLog.event(stream.videoId)
+                val start = clockMs()
+                event?.once("sondeo_inicio")
+                try {
+                    validate(stream)
+                } finally {
+                    if (event != null) PerfLog.record(stream.videoId, "sondeo_fin/${stream.source}", event, clockMs() - start)
+                }
                 return stream
             } catch (error: InconclusiveStreamProbe) {
                 ambiguous(stream.copy(contentLength = if (error.status == 416) null else stream.contentLength))

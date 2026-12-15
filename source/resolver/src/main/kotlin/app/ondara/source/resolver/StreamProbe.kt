@@ -5,6 +5,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -18,12 +20,7 @@ internal class RejectedStreamProbe(val status: Int) : IOException("El servidor r
 class StreamProbe(private val client: OkHttpClient) {
     suspend fun validate(stream: ResolvedStream) {
         val last = stream.contentLength?.takeIf { it > 1 }?.minus(1)
-        val first = probe(stream, 0, minOf(last ?: 4095, 4095), inspectBody = true)
-        if (first != 206) throw InconclusiveStreamProbe(first)
-        if (last != null) {
-            val tail = probe(stream, last, last, inspectBody = false)
-            if (tail != 206) throw InconclusiveStreamProbe(tail)
-        }
+        validateStreamRanges(last) { start, end, inspectBody -> probe(stream, start, end, inspectBody) }
     }
 
     private suspend fun probe(stream: ResolvedStream, start: Long, end: Long, inspectBody: Boolean): Int {
@@ -72,4 +69,23 @@ class StreamProbe(private val client: OkHttpClient) {
         }
         return status
     }
+}
+
+/** O(1) peticiones por candidato. Los dos rangos son independientes y comparten la latencia de red. */
+internal suspend fun validateStreamRanges(last: Long?, probe: suspend (Long, Long, Boolean) -> Int) = coroutineScope {
+    val tail = last?.let { end ->
+        async {
+            try {
+                Result.success(probe(end, end, false))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+    val first = probe(0, minOf(last ?: 4095, 4095), true)
+    if (first != 206) throw InconclusiveStreamProbe(first)
+    val status = tail?.await()?.getOrThrow()
+    if (status != null && status != 206) throw InconclusiveStreamProbe(status)
 }

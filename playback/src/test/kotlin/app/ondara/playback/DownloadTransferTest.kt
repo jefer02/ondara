@@ -153,6 +153,36 @@ class DownloadTransferTest {
         assertEquals(2, opens)
     }
 
+    @Test fun laPrecargaSirveElPrimerBloqueDeLaSiguientePistaSinAbrirLaRed() = runBlocking {
+        val content = ByteArray(384 * 1024) { it.toByte() }
+        val stream = ResolvedStream("siguiente", "https://test.invalid/siguiente", "audio/webm", 160_000,
+            Long.MAX_VALUE, null, content.size.toLong(), "simulada")
+        val spec = DataSpec.Builder().setUri("ondara://song/siguiente").setKey("siguiente").build()
+            .forCatalogStream(PlayerFactory.StreamSelection(AudioQuality.HIGH, stream))
+        var upstreamOpens = 0
+        val factory = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory {
+            val source = ByteArrayDataSource(content)
+            object : DataSource by source {
+                override fun open(dataSpec: DataSpec): Long {
+                    upstreamOpens++
+                    return source.open(dataSpec)
+                }
+            }
+        }
+        val prefixSize = 256 * 1024L
+        val firstRead = 64 * 1024L
+        fun readStart() = DataSourceInputStream(factory.createDataSource(), spec.subrange(0, firstRead)).use { it.readBytes() }
+        assertArrayEquals(content.copyOf(firstRead.toInt()), readStart())
+        assertEquals(1, upstreamOpens)
+        cache.removeResource(requireNotNull(spec.key))
+        factory.warm(spec.subrange(0, prefixSize))
+        assertEquals(prefixSize, cache.getCachedBytes(requireNotNull(spec.key), 0, prefixSize))
+        val opensBeforeTransition = upstreamOpens
+        assertArrayEquals(content.copyOf(firstRead.toInt()), readStart())
+        assertEquals(opensBeforeTransition, upstreamOpens)
+        println("Precarga simulada: $prefixSize bytes guardados, $firstRead bytes leídos al cambiar sin abrir la fuente")
+    }
+
     private fun readOffline(): ByteArray {
         val stream = object : DataSource by androidx.media3.datasource.ByteArrayDataSource(bytes) {
             override fun open(dataSpec: DataSpec): Long = error("Se intentó resolver la canción")

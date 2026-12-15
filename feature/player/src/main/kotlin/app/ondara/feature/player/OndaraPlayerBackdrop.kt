@@ -1,8 +1,6 @@
 package app.ondara.feature.player
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +18,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
-import app.ondara.core.model.PerformanceTier
 import app.ondara.core.ui.SoftBlurArtwork
 
 /**
@@ -37,7 +34,8 @@ import app.ondara.core.ui.SoftBlurArtwork
 internal fun OndaraPlayerBackdrop(
     url: String?, base: Color, blurDisabled: Boolean, coverHeightPx: () -> Int, modifier: Modifier = Modifier,
 ) {
-    val enabled = url != null && !blurDisabled && !OndaraTheme.blurDisabled && OndaraTheme.tier != PerformanceTier.MINIMAL
+    val motion = OndaraTheme.motion
+    val enabled = url != null && !blurDisabled && !OndaraTheme.blurDisabled && !motion.reduced
     Box(modifier.clipToBounds().background(base)) {
         if (!enabled) return@Box
         val artwork = OndaraTheme.artwork
@@ -45,8 +43,7 @@ internal fun OndaraPlayerBackdrop(
             ondaraBackdropScrim(base, listOf(artwork.dominant, artwork.vibrant, artwork.top))
         }
         val saturation = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(BACKDROP_SATURATION) }) }
-        val reduced = OndaraTheme.motion.reduced
-        Crossfade(url, Modifier.fillMaxSize(), if (reduced) snap() else tween(BACKDROP_FADE_MS), label = "Fondo de la portada") {
+        Crossfade(url, Modifier.fillMaxSize(), motion.backdropFade(), label = "Fondo de la portada") {
             SoftBlurArtwork(it, Modifier.fillMaxSize(), colorFilter = saturation)
         }
         Box(Modifier.fillMaxSize().drawWithCache {
@@ -88,4 +85,3 @@ private const val SCRIM_STEP = 0.01f
 private const val BACKDROP_REVEAL_FRACTION = 0.4f
 private const val BACKDROP_FOOT = 0.12f
 private const val BACKDROP_SATURATION = 1.2f
-private const val BACKDROP_FADE_MS = 450

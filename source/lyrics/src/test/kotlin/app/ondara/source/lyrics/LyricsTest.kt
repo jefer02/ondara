@@ -137,6 +137,14 @@ class LyricsTest {
     }
 
     @Test
+    fun `la letra por línea no cancela a la fuente de tiempos por palabra`() = runTest {
+        val line = FakeProvider("line", 100, listOf(LyricsCandidate(synced("line"), "Get Lucky", "Daft Punk", 369)))
+        val word = FakeProvider("word", 300, listOf(LyricsCandidate(synced("word", true), "Get Lucky", "Daft Punk", 369)))
+        val best = LyricsAggregator(listOf(line, word), goodEnough = .85).find(query)
+        assertEquals("word", best?.lyrics?.provider)
+    }
+
+    @Test
     fun `aggregator exits early on a good enough result and cancels the rest`() = runTest {
         val fastWord = FakeProvider("word", 300, listOf(LyricsCandidate(synced("word", true), "Get Lucky", "Daft Punk", 368)))
         val slow = FakeProvider("slow", 5000, listOf(LyricsCandidate(synced("slow"), "Get Lucky", "Daft Punk", 369)))

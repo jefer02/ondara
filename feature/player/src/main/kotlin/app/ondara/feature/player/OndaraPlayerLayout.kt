@@ -3,7 +3,7 @@
 package app.ondara.feature.player
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -52,7 +52,6 @@ internal fun OndaraPlayerLayout(
     val video = state.showMusicVideo
     val showLine = song.canShowLyrics && state.settings.playerLyrics && !video
     val line = if (showLine) lyrics.syncedLine() else ""
-    val reduced = OndaraTheme.motion.reduced
     var coverHeightPx by remember { mutableIntStateOf(0) }
     BackHandler(panel.isNotEmpty()) { panel = "" }
     Box(Modifier.fillMaxSize()) {
@@ -97,20 +96,11 @@ internal fun OndaraPlayerLayout(
                 OndaraNextSongFooter(state.player, { panel = "Cola" })
             }
         }
-        if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        AnimatedVisibility(panel == "Letra" && song.canShowLyrics,
-            enter = slideInVertically(if (reduced) snap() else spring(.90f, 680f)) { it },
-            exit = slideOutVertically(if (reduced) snap() else spring(1f, 740f)) { it }) {
-            Box(Modifier.fillMaxSize()) {
-                PlayerLyricsOverlay(lyrics) { panel = "" }
-                PlayerHandle("Minimizar letra", { panel = "" }, Modifier.align(Alignment.TopCenter).statusBarsPadding()
-                    .lyricsSwipe(true) { panel = "" })
-            }
-        }
+        PlayerPanelOverlay(panel == "Cola") { QueuePanel(state.player, onEvent) { panel = "" } }
+        PlayerLyricsOverlay(panel == "Letra" && song.canShowLyrics, lyrics) { panel = "" }
         if (fullscreen) VideoFullscreen(state, onEvent) { fullscreen = false }
     }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
-        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) },
         onNotInterested = { onEvent(PlayerEvent.NotInterested) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Playlist") PlayerPlaylistPicker(song, { panel = "" }, onAdded = { panel = "" })

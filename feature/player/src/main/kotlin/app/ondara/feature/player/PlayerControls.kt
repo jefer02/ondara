@@ -1,6 +1,8 @@
 package app.ondara.feature.player
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -110,10 +112,15 @@ internal fun PlayerBottomActions(
         OndaraIconButton(OndaraIcons.Timer, "Temporizador", { onPanel("Temporizador") }, tint = foreground)
         if (!song.isLocal) {
             OndaraIconButton(OndaraIcons.Share, "Compartir canción", {
-                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                val chooser = Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.id}")
-                }, "Compartir canción"))
+                }, "Compartir canción")
+                try {
+                    context.startActivity(chooser)
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No hay una aplicación para compartir la canción", Toast.LENGTH_SHORT).show()
+                }
             }, tint = foreground)
         }
         if (onLyrics != null) OndaraIconButton(OndaraIcons.Lyrics, "Abrir letra", onLyrics, tint = foreground)
@@ -129,8 +136,6 @@ internal fun PlayerSongMenu(
     onDismiss: () -> Unit,
     onNavigate: (Nav) -> Unit,
     lyricsShown: Boolean?,
-    autoMix: Boolean,
-    onToggleAutoMix: () -> Unit,
     onNotInterested: (() -> Unit)? = null,
     onToggleLyrics: () -> Unit = {},
 ) {
@@ -140,7 +145,6 @@ internal fun PlayerSongMenu(
         onAlbum = { onNavigate(Nav.Album(it)) },
         streamDetails = streamInfo?.label(),
         extra = {
-            MenuAction(OndaraIcons.Equalizer, if (autoMix) "Desactivar Automix" else "Activar Automix", { onToggleAutoMix(); onDismiss() }, active = autoMix)
             if (lyricsShown != null && song.canShowLyrics) {
                 MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
             }

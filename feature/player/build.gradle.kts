@@ -8,6 +8,7 @@ dependencies {
 }
 
 dependencies {
+    testImplementation(project(":feature:lyrics"))
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)

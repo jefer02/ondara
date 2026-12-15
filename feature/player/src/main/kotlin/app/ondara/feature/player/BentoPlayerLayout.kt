@@ -64,7 +64,7 @@ internal fun BentoPlayerLayout(
                     Row(Modifier.padding(spacing.lg), verticalAlignment = Alignment.CenterVertically) {
                         with(sharedScope) {
                             PlayerMetadata(song, Modifier.weight(1f)
-                                .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), colors.onBlock)
+                                .playerSharedBounds(this, KEY_TITLE, visibilityScope), colors.onBlock)
                         }
                         if (!song.isLocal) {
                             OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
@@ -80,20 +80,22 @@ internal fun BentoPlayerLayout(
                     shape = OndaraTheme.shapes.large, color = colors.blockMuted, contentColor = colors.onBlockMuted, hairline = false) {
                     with(sharedScope) {
                         PlayerTransport(state.player, onEvent,
-                            Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope), colors.onBlockMuted)
+                            Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope), colors.onBlockMuted)
                     }
                 }
                 PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, { panel = it }) { onNavigate(Nav.AudioEffects) }
+                PlayerBottomActions(
+                    song, { panel = it },
+                    onLyrics = if (song.canShowLyrics) ({ panel = "Letra" }) else null,
+                ) { onNavigate(Nav.AudioEffects) }
             }
         }
         if (fullscreen) VideoFullscreen(state, onEvent) { fullscreen = false }
-        if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
+        PlayerPanelOverlay(panel == "Cola") { QueuePanel(state.player, onEvent) { panel = "" } }
+        PlayerLyricsOverlay(panel == "Letra" && song.canShowLyrics, lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
-    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,
-        state.settings.autoMix, { onEvent(PlayerEvent.ToggleAutoMix) }) { onEvent(PlayerEvent.TogglePlayerLyrics) }
+    if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
 }
 
 /** Entrada escalonada de recorrido corto y amortiguación alta; coste O(1) por bloque. */

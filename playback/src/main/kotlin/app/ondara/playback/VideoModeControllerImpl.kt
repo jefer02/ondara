@@ -156,7 +156,7 @@ class VideoModeControllerImpl @Inject constructor(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
-        Log.w(TAG, "Sin vídeo para ${song.id}: ${e.message}")
+        Log.d(TAG, "No se encontró vídeo: ${e.javaClass.simpleName}")
         null
     }
 
@@ -220,7 +220,7 @@ class VideoModeControllerImpl @Inject constructor(
 
                 override fun onPlayerError(error: PlaybackException) {
                     val id = p.currentMediaItem?.mediaId ?: return
-                    Log.w(TAG, "Fallo de vídeo en $id", error)
+                    Log.d(TAG, "Fallo de vídeo: ${error.errorCodeName}")
                     resolver.invalidateVideo(p.currentMediaItem?.localConfiguration?.tag as? String ?: id)
                     dispatch(VideoModeEvent.Failed(id, error.errorCodeName))
                 }

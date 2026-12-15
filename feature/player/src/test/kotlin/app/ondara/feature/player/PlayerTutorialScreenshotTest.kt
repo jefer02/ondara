@@ -1,9 +1,5 @@
 package app.ondara.feature.player
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.performClick
 import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -44,15 +40,10 @@ class PlayerTutorialScreenshotTest {
     @Test
     fun mantenerLaPortadaCompletaLaPrimeraPagina() {
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())
-        val autoMix = mutableStateOf(false)
         var finished = false
         compose.setContent {
-            OndaraTheme(spec, reduceMotion = true, animateColors = false) { PlayerTutorial(onDone = { finished = true }, autoMix = autoMix.value, onAutoMix = { autoMix.value = it }) }
+            OndaraTheme(spec, reduceMotion = true, animateColors = false) { PlayerTutorial(onDone = { finished = true }) }
         }
-        val mix = compose.onNodeWithContentDescription("Auto Mix")
-        mix.assertIsOff().performClick()
-        mix.assertIsOn().performClick()
-        mix.assertIsOff()
         val longClickable = SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
         // Las canciones de demostración se generan en segundo plano; luego aparece la nota y se retira a los 2 s.
         compose.waitUntilAtLeastOneExists(hasText("Mantén pulsada la portada", substring = true), timeoutMillis = 10_000)

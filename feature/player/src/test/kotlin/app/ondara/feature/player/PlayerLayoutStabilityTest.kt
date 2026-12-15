@@ -103,6 +103,7 @@ class PlayerLayoutStabilityTest {
     }
 
     @Test
+    @Suppress("LongMethod") // compara geometría y visibilidad a través de la misma transición
     fun controlesEstablesYCanvasRespetaElLayoutYLaVisibilidad() {
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).copyPixelsToBuffer(ByteBuffer.allocate(16))
         val short = Song("cancion", "Título", listOf(ArtistRef("artista", "Artista")))

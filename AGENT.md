@@ -121,7 +121,7 @@ letra de `:feature:lyrics` en `:feature:player` como *slot*. `:playback` impleme
 9. **Iconos propios** (`OndaraIcons`): set de trazo dibujado a mano con `ImageVector.Builder`; no se depende de material-icons.
 10. **Resolución de streams**: orden `ExtensionStrategy` (solo si el usuario configura un servidor) → `NewPipeStrategy` → `InnerTubeClientStrategy` (rota ANDROID → IOS → ANDROID_VR). Verificado en vivo: NewPipe e InnerTube (ANDROID/IOS) devuelven URLs reproducibles; ANDROID_VR pide inicio de sesión desde esta red, por eso va al final. No se implementó generación propia de PoToken: NewPipeExtractor ya cubre el descifrado de firma.
 11. **403**: `onPlayerError` invalida la caché y llama a `resolveAfterFailure`, que salta la estrategia que falló; un solo reintento por canción conservando la posición.
-12. **Crossfade real con dos ExoPlayer**: la cola de la canción saliente pasa a un reproductor secundario (fade-out `cos`) mientras el principal entra en la siguiente (fade-in `sin`). Con crossfade = 0 se usa el gapless nativo de ExoPlayer.
+12. **Crossfade real con dos ExoPlayer**: «Automático» abre la próxima pista a volumen cero cinco segundos antes del final. El reproductor entrante toma la sesión y marca las rampas de igual potencia (seno y coseno). El fundido manual usa PCM solapado en un solo sink. Con el fundido desactivado se usa el gapless nativo de ExoPlayer.
 13. **Normalización**: `volume = 10^(−loudnessDb/20)` solo cuando `loudnessDb > 0` (atenuar, nunca amplificar). La loudness viene de InnerTube; NewPipe no la expone, así que con NewPipe no hay ajuste.
 14. **Amplitud para el tema Neón**: `TeeAudioProcessor` mide el RMS del PCM propio; no se pide permiso de micrófono (se descartó `Visualizer`).
 15. **Shuffle físico**: al activar se reordena la cola del reproductor (actual en 0) y se guarda el orden original para restaurarlo; la cola visible siempre es el orden real.
@@ -744,16 +744,16 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
 | Calidades (parte 2) | Elige streaming y descarga por red/proveedor | Calidad Wi-Fi, móvil y descarga | ya existía, se mejora |
 | Orden de proveedores (parte 2) | Prioriza fuentes disponibles | Orden de YouTube Music, archivos locales y servidores propios (`audioProviderOrder`); el resolvedor conserva el respaldo | nueva |
 | Apple Music, Monochrome y JioSaavn | Activación, cuenta y niveles de esos módulos | Sin proveedor equivalente | excluida · fuentes de pago o sin licencia autorizada |
-| Transiciones (parte 2) | Desactivado, automático, manual y Crossmix | Tarjetas animadas Sin fundido / Automático / Manual / CrossMix sobre el crossfade de Ondara (`transitionStyle`) | ya existía, se mejora |
+| Transiciones (parte 2) | Desactivado, automático, manual y Crossmix | Automático a cinco segundos, fundidos manuales y Sin fundido en Transiciones | ya existía, se mejora |
 | AudioPass (parte 2) | Identifica salida, DAC, firmware, potencia, codec, calidad y formato real | AudioPass sobre el motor v7: salida, DAC USB, bit a bit y códec Bluetooth negociado (Android 13+, permiso BLUETOOTH_CONNECT) | ya existía, se mejora |
 | AudioPass USB (parte 2) | Permiso, driver, volumen fijo o del DAC, remuestreo y passthrough | Controles USB y modo exclusivo v7 | ya existía, se mejora |
 | Modos y bloqueos (parte 2) | Frecuencia de canción, bit-perfect, directo y exclusivo; suspende/restaura procesadores incompatibles | Diagnóstico del motor y política de ruta limpia | ya existía, se mejora |
 | Escenario (parte 2) | Posiciona fuentes y oyente en tres ejes; orientación, mezcla, solo y mute | Escenario 3D: una fuente estéreo en tres ejes (retardo interaural y sombra de cabeza) | nueva |
 | Sala del escenario (parte 2) | Material, tamaño, cantidad, perfil, salida y nivel por dispositivo | La sala la da la tarjeta Reverberación del laboratorio | excluida · se evita duplicar la reverberación |
-| Mezclador (parte 2) | Buses, paneo, solo, mute, envíos y canales de entrada | Buses Centro, Laterales y Maestro sobre la señal estéreo | nueva |
-| Medición (parte 2) | Picos reales, LUFS momentáneo, corto, integrado y rango | Medidores de nivel por bus a partir del PCM procesado; sin LUFS | nueva (parcial) |
-| Cadena del bus (parte 2) | Añade, edita, mueve y elimina efectos; ajusta controles y decaimiento | Ranuras fijas del bus maestro que abren los efectos existentes | nueva (parcial) |
-| Scripts y mezclas (parte 2) | Editor, diagnóstico, importación y guardado de programas y presets | — | excluida · LiveprogEditor depende de un motor de scripts externo |
+| Mezclador (parte 2) | Buses, paneo, solo, mute, envíos y canales de entrada | Canales con fuente PCM, balance, solo, mute y envíos posfader al Maestro u otro canal | nueva |
+| Medición (parte 2) | Picos reales, LUFS momentáneo, corto, integrado y rango | Picos estéreo posfader y sonoridad BS.1770-4 / EBU R128 en el Maestro | nueva |
+| Cadena del bus (parte 2) | Añade, edita, mueve y elimina efectos; ajusta controles y decaimiento | Efectos de Ondara por canal y Maestro, reordenables y con bypass | nueva |
+| Scripts y mezclas (parte 2) | Editor, diagnóstico, importación y guardado de programas y presets | Preajustes con DataStore | parcial · scripts y módulos externos excluidos |
 109. El tema Ondara pasa a negro (petición del usuario, 2026-12-03): fondo `#000000`, superficies `#1C1C1E` y
     `#2C2C2E`, texto `#F5F5F7`, acento coral sin cambios y fondo sólido en vez del mesh gradient, para que la
     portada no tiña el negro. El modo claro no cambia.

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -22,7 +21,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.twoToneDither
@@ -95,17 +93,10 @@ internal fun canvasAllowed(): Boolean = !rememberReduceMotion()
  */
 @Composable
 internal fun ArtworkBackdrop(artworkUrl: String?, modifier: Modifier = Modifier, sharpContent: @Composable BoxScope.() -> Unit = {}) {
-    val blur = OndaraTheme.blurEffects
+    val reduced = OndaraTheme.motion.reduced
     Box(modifier.clipToBounds()) {
         MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize())
-        if (blur) {
-            Artwork(
-                artworkUrl,
-                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }.blur(48.dp),
-                shape = RectangleShape, playing = true, sizePx = 96,
-            )
-        } else {
-            // Sin blur en tiempo real (Android < 12 o modo ligero): desenfoque calculado una vez en CPU.
+        if (!reduced) {
             SoftBlurArtwork(artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f })
         }
         Box(

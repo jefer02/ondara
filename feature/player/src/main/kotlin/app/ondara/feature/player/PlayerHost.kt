@@ -5,11 +5,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideOutVertically
@@ -58,6 +58,21 @@ internal fun coverBoundsTransform(): androidx.compose.animation.BoundsTransform 
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun Modifier.playerSharedBounds(
+    sharedScope: SharedTransitionScope,
+    key: String,
+    visibilityScope: AnimatedVisibilityScope,
+): Modifier {
+    if (OndaraTheme.motion.reduced) return this
+    return with(sharedScope) {
+        this@playerSharedBounds.sharedBounds(
+            rememberSharedContentState(key), visibilityScope, boundsTransform = coverBoundsTransform(),
+        )
+    }
+}
+
 internal const val KEY_ARTWORK = "player-artwork"
 internal const val KEY_TITLE = "player-title"
 internal const val KEY_PLAY = "player-play"
@@ -95,7 +110,8 @@ fun PlayerHost(
     if (player.current == null) return
 
     val motion = OndaraTheme.motion
-    val settle = motion.playerSettle<Float>(OndaraTheme.lite)
+    val lite = OndaraTheme.lite
+    val settle = remember(motion, lite) { motion.playerSettle<Float>(lite) }
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val seekable = remember { SeekableTransitionState(expanded) }
@@ -104,7 +120,7 @@ fun PlayerHost(
     val currentExpanded by rememberUpdatedState(expanded)
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(expanded) {
+    LaunchedEffect(expanded, motion.reduced) {
         if (seekable.currentState != expanded || seekable.targetState != expanded) {
             seekable.animateTo(expanded, settle)
         }
@@ -119,7 +135,10 @@ fun PlayerHost(
             fun move(amount: Float) {
                 val delta = if (currentExpanded) amount else -amount
                 dragFraction = (dragFraction + delta / (screenHeight * 0.7f)).coerceIn(0f, 1f)
-                scope.launch { seekable.seekTo(dragFraction, targetState = !currentExpanded) }
+                if (!motion.reduced) {
+                    val fraction = dragFraction
+                    scope.launch { seekable.seekTo(fraction, targetState = !currentExpanded) }
+                }
             }
             val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
                 // El gesto opuesto queda disponible para el scroll del reproductor completo.
@@ -150,11 +169,12 @@ fun PlayerHost(
         transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                if (!targetState && !motion.reduced) {
-                    (EnterTransition.None togetherWith slideOutVertically(tween(motion.slowMs)) { it })
-                        .apply { targetContentZIndex = -1f }
-                } else {
-                    fadeIn(tween(motion.fastMs)) togetherWith fadeOut(tween(motion.fastMs))
+                when {
+                    motion.reduced -> EnterTransition.None togetherWith ExitTransition.None
+                    !targetState && !lite ->
+                        (EnterTransition.None togetherWith slideOutVertically(motion.playerSettle(lite)) { it })
+                            .apply { targetContentZIndex = -1f }
+                    else -> fadeIn(motion.navigationFade(entering = true)) togetherWith fadeOut(motion.navigationFade())
                 }
             },
             contentAlignment = Alignment.BottomCenter,
@@ -230,8 +250,8 @@ private fun AnimatedMiniPlayer(
             onExpand = onExpand,
             modifier = modifier,
             artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
-            titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
-            playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
+            titleModifier = Modifier.playerSharedBounds(this, KEY_TITLE, visibilityScope),
+            playModifier = Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope),
         )
     }
 }

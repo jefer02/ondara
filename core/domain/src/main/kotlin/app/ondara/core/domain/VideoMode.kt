@@ -15,8 +15,8 @@ sealed interface VideoModeState {
     data class Unavailable(val songId: String) : VideoModeState
     data class Error(val songId: String, val message: String) : VideoModeState
 
-    /** El usuario quiere vídeo (para seguir en modo vídeo al cambiar de canción). */
-    val requested: Boolean get() = this !is Off
+    /** El usuario sigue en modo vídeo al cambiar de canción, salvo si la carga falló. */
+    val requested: Boolean get() = this !is Off && this !is Error
 }
 
 sealed interface VideoModeEvent {
@@ -47,7 +47,7 @@ data class VideoModeTransition(val state: VideoModeState, val effects: List<Vide
  * - Loading(id) → FirstFrame(id) → Playing(id) (crossfade en la UI). Un FirstFrame de otra canción se ignora.
  * - Cualquier estado pedido → SongChanged con vídeo → Loading(nuevo) (+Release +Load); sin vídeo →
  *   Unavailable (+Release), que vuelve a Loading en cuanto otra canción tenga vídeo.
- * - Loading/Playing(id) → Failed(id) → Error (+Release); el audio nunca se toca.
+ * - Loading/Playing(id) → Failed(id) → Error (+Release); el audio sigue y el usuario puede volver a pedir vídeo.
  */
 object VideoModeMachine {
     fun reduce(state: VideoModeState, event: VideoModeEvent): VideoModeTransition = when (event) {
@@ -59,7 +59,7 @@ object VideoModeMachine {
         is VideoModeEvent.Failed -> when {
             state is VideoModeState.Loading && state.songId == event.songId ||
                 state is VideoModeState.Playing && state.songId == event.songId ->
-                VideoModeTransition(VideoModeState.Error(event.songId, event.message), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("No se pudo cargar el vídeo")))
+                VideoModeTransition(VideoModeState.Error(event.songId, event.message), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("No se pudo cargar el vídeo. El audio sigue disponible.")))
             else -> VideoModeTransition(state)
         }
     }
@@ -70,7 +70,7 @@ object VideoModeMachine {
         VideoModeState.Off, is VideoModeState.Unavailable, is VideoModeState.Error -> {
             val id = event.songId
             when {
-                state != VideoModeState.Off -> VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
+                state is VideoModeState.Unavailable -> VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
                 id == null || !event.hasVideo -> VideoModeTransition(state)
                 else -> VideoModeTransition(VideoModeState.Loading(id), listOf(VideoModeEffect.Load(id)))
             }

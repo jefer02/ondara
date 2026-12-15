@@ -51,3 +51,6 @@ interface PlayerController {
 
     fun equalizerBands(): List<EqualizerBand>
 }
+
+/** Una canción elegida individualmente inicia la misma cola extensible que un resultado de búsqueda. */
+fun PlayerController.playSelectedSong(song: Song) = play(listOf(song))
