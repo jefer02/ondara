@@ -493,8 +493,11 @@ class PlayerControllerImpl @Inject constructor(
         if (player.currentPosition - lastRecoveryPosition >= 30_000L) retriedUrl = false
         val song = songs[id] ?: item.toSong()
         val action = PlaybackErrors.action(error.errorCode, http?.responseCode, song.isLocal, retriedUrl, song.isMusicVideo())
-        if (action != PlaybackErrors.Action.REFRESH_URL || resolutionFailure != null) {
-            fail(PlaybackErrors.message(error.errorCode, http?.responseCode, resolutionFailure), action)
+        // Sin enlace de audio: se reintenta una vez la resolución completa y, si sigue sin haberlo, se pasa a la siguiente.
+        val retryResolution = resolutionFailure != null && !song.isLocal && !retriedUrl
+        if (!retryResolution && (action != PlaybackErrors.Action.REFRESH_URL || resolutionFailure != null)) {
+            val unresolved = resolutionFailure?.let(PlaybackErrors::unresolvedAction)
+            fail(PlaybackErrors.message(error.errorCode, http?.responseCode, resolutionFailure), unresolved ?: action)
             return
         }
 
@@ -508,7 +511,13 @@ class PlayerControllerImpl @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (player.playerError === error) fail(PlaybackErrors.message(error.errorCode, http?.responseCode, e as? StreamUnavailableException), PlaybackErrors.Action.KEEP)
+                val unresolved = e as? StreamUnavailableException
+                if (player.playerError === error) {
+                    fail(
+                        PlaybackErrors.message(error.errorCode, http?.responseCode, unresolved),
+                        unresolved?.let(PlaybackErrors::unresolvedAction) ?: PlaybackErrors.Action.KEEP,
+                    )
+                }
             }
         }
     }

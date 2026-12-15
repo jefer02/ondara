@@ -88,4 +88,12 @@ class PlaybackErrorsTest {
 
     private fun httpAction(status: Int?, retried: Boolean = false) =
         PlaybackErrors.action(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, status, local = false, alreadyRetried = retried)
+
+    @Test
+    fun `sin enlace de audio pasa a la siguiente salvo sin conexion`() {
+        assertEquals(Action.SKIP, PlaybackErrors.unresolvedAction(StreamUnavailableException("id", listOf(TimeoutException()))))
+        assertEquals(Action.SKIP, PlaybackErrors.unresolvedAction(StreamUnavailableException("id", emptyList())))
+        val offline = IOException("red", java.net.UnknownHostException("www.youtube.com"))
+        assertEquals(Action.KEEP, PlaybackErrors.unresolvedAction(StreamUnavailableException("id", listOf(offline))))
+    }
 }

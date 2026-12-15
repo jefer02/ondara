@@ -59,6 +59,15 @@ internal object PlaybackErrors {
         return "$message Toca reproducir para reintentar."
     }
 
+    /**
+     * Ninguna fuente dio audio ni tras reintentar: se pasa a la siguiente canción, salvo sin conexión, donde todas
+     * fallarían igual. O(d) sobre las causas.
+     */
+    fun unresolvedAction(failure: StreamUnavailableException): Action {
+        val causes = failure.errors.flatMap { generateSequence(it) { cause -> cause.cause }.toList() }
+        return if (causes.any { it is UnknownHostException || it is ConnectException }) Action.KEEP else Action.SKIP
+    }
+
     fun action(code: Int, httpStatus: Int?, local: Boolean, alreadyRetried: Boolean, musicVideo: Boolean = false): Action = when {
         !local && !alreadyRetried && (httpStatus in refreshableStatus || (musicVideo && incompatible(code))) -> Action.REFRESH_URL
         httpStatus == 404 || httpStatus == 410 -> Action.SKIP

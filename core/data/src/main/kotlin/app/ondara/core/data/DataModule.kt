@@ -18,13 +18,11 @@ import app.ondara.core.model.UserSettings
 import app.ondara.core.network.HttpClientFactory
 import app.ondara.source.innertube.InnerTubeClient
 import app.ondara.source.innertube.InnerTubeConfig
-import app.ondara.source.innertube.YouTubeClient
 import app.ondara.source.lyrics.KuGouProvider
 import app.ondara.source.lyrics.LrcLibProvider
 import app.ondara.source.lyrics.LyricsAggregator
 import app.ondara.source.lyrics.PlainTextProvider
 import app.ondara.source.resolver.ExtensionStrategy
-import app.ondara.source.resolver.InnerTubeClientStrategy
 import app.ondara.source.resolver.NewPipeStrategy
 import app.ondara.source.resolver.ResolvedStreamCache
 import app.ondara.source.resolver.StreamProbe
@@ -128,18 +126,18 @@ abstract class DataModule {
                     .map { it.lowercase() }.toSet()
             }
             return StreamResolver(
-                // NewPipe antes que los clientes directos: sin PO token, YouTube sirve de sus URLs solo el
-                // primer fragmento y responde 403 al resto (la canción se cortaba a los pocos segundos).
+                // Solo NewPipe para YouTube. Sin PO token, los clientes directos de InnerTube (IOS, ANDROID) sirven
+                // solo el primer fragmento y responden 403 al resto, y VISIONOS responde UNPLAYABLE: como respaldo
+                // hacían que la canción se cortara a los pocos segundos o saliera «no disponible».
                 strategies = listOf(
                     ExtensionStrategy(http) { settings.value.extensionEndpoint },
                     newPipe,
-                ) + YouTubeClient.PLAYER_ROTATION.map { identity ->
-                    InnerTubeClientStrategy(innerTube, listOf(identity), "innertube/${identity.name}")
-                },
+                ),
                 cache = ResolvedStreamCache(capacity = 128),
                 graceMs = 350,
-                // El primer descifrado de NewPipe (base.js + Rhino) puede pasar de 8 s con datos móviles.
-                timeoutMs = 15_000,
+                // El primer descifrado de NewPipe (base.js + Rhino) tarda más de 15 s en gama baja al abrir la app:
+                // con un plazo menor, la primera canción fallaba aunque el reintento tardara 2 s.
+                timeoutMs = 25_000,
                 // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
                 videoStrategies = listOf(newPipe),
                 youtubeFirst = { settings.value.orderedProviders(listOf("extension", "youtube")).first() == "youtube" },

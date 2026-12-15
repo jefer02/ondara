@@ -157,6 +157,27 @@ class StreamResolverTest {
     }
 
     @Test
+    fun `si rechazan todos sus enlaces la estrategia se renueva y los pide una vez más`() = runTest {
+        var fresh = false
+        var refreshes = 0
+        val strategy = object : StreamStrategy {
+            override val name = "newpipe"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(stream(videoId, if (fresh) "nueva" else "vieja"))
+            override suspend fun refresh(): Boolean {
+                refreshes++
+                fresh = true
+                return true
+            }
+        }
+        val resolver = StreamResolver(listOf(strategy), cache(), validate = {
+            if (it.url.endsWith("vieja")) throw RejectedStreamProbe(403)
+        })
+        assertTrue(resolver.resolve("v", AudioQuality.HIGH).url.endsWith("nueva"))
+        assertEquals(1, refreshes)
+    }
+
+    @Test
     fun `el progresivo queda detrás de la canción equivalente y se usa si es la única opción`() = runTest {
         val video = Song(id = "v", title = "Vídeo", artists = emptyList(), videoType = MusicVideoType.OFFICIAL_VIDEO)
         val muxed = stream("v", "yt").copy(mimeType = "video/mp4; codecs=avc1,mp4a.40.2")

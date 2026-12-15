@@ -34,6 +34,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
@@ -60,6 +61,37 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         resultOf { candidates(videoId, quality).getOrThrow().first() }
 
     override suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> = resultOf {
+        retryingFreshPlayer { extractAudio(videoId, quality) }
+    }
+
+    /**
+     * NewPipe memoriza en campos estáticos el JS del reproductor y sus funciones de firma, también cuando su
+     * análisis falla: hasta reiniciar la app, todas las canciones fallaban. Ante un error que no sea del propio
+     * contenido (privado, edad, región) se vacían esas cachés y se reintenta una vez.
+     */
+    private suspend fun <T> retryingFreshPlayer(load: suspend () -> T): T = try {
+        load()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ContentNotAvailableException) {
+        throw e
+    } catch (e: ReCaptchaException) {
+        throw e
+    } catch (_: Exception) {
+        refresh()
+        load()
+    }
+
+    /**
+     * YouTube rota la versión de su reproductor y NewPipe reutiliza las funciones de firma de la primera que
+     * descargó: con otra versión, los enlaces salen mal firmados y responden 403. Se vacían para descargar la actual.
+     */
+    override suspend fun refresh(): Boolean {
+        extract(urgent = true) { YoutubeJavaScriptPlayerManager.clearAllCaches() }
+        return true
+    }
+
+    private suspend fun extractAudio(videoId: String, quality: AudioQuality): List<ResolvedStream> =
         extract(urgent = true) {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
@@ -70,7 +102,6 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
                 .map { AudioCandidate(it.content, "video/mp4; codecs=\"mp4a.40.2\"", it.bitrate, null, null) }
             (audio + muxed).map { it.toResolved(videoId, name) }
         }
-    }
 
     /**
      * Pistas de vídeo de [videoId]. NewPipe no expone `musicVideoType`, así que la "art track" se decide

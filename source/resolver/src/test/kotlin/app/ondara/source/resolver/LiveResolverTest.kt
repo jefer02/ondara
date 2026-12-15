@@ -32,10 +32,10 @@ class LiveResolverTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = ["m7TDmAsgVfA", "6geljA2OZSY", "hHXPlvynWIQ", "aqs0aXBBC8g"])
     fun `la pista continua despues del prefijo precargado`(id: String) = runBlocking {
-        // Mismo orden y sondeo que la app: NewPipe primero y los clientes directos como respaldo.
+        // Misma cadena y sondeo que la app: solo NewPipe (los clientes directos dan 403 tras el primer fragmento).
         val resolver = StreamResolver(
-            listOf(NewPipeStrategy(okHttp), InnerTubeClientStrategy(innerTube)), ResolvedStreamCache(),
-            timeoutMs = 15_000, validate = StreamProbe(okHttp)::validate,
+            listOf(NewPipeStrategy(okHttp)), ResolvedStreamCache(),
+            timeoutMs = 25_000, validate = StreamProbe(okHttp)::validate,
         )
         fun readTail(stream: app.ondara.core.model.ResolvedStream): Int {
             val offset = 256L * 1024

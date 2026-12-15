@@ -23,6 +23,12 @@ interface StreamStrategy {
     suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream>
     suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> =
         resolve(videoId, quality).map(::listOf)
+
+    /**
+     * El servidor rechazó (403) todos los enlaces de esta estrategia: descarta el estado que pudo producirlos.
+     * `true` si merece la pena pedirlos otra vez.
+     */
+    suspend fun refresh(): Boolean = false
 }
 
 class StreamFormatException : IllegalStateException("Sin formato de audio compatible")
@@ -195,13 +201,17 @@ class StreamResolver(
         suspend fun audio(id: String, collectMuxed: Boolean): ResolvedStream? {
             val phaseTimeout = if (collectMuxed) timeoutMs else timeoutMs / 2
             val result = race(id, "audio", names, remaining(phaseTimeout)) { index ->
-                val candidates = ordered[index].candidates(id, quality).getOrThrow()
-                    .filter { isPlayable(it, rejectedUrl) }
-                if (collectMuxed) progressive[index] = candidates.filter { it.mimeType.startsWith("video/") }
-                val audio = candidates.filter { it.mimeType.startsWith("audio/") }
-                validated(audio, rejected = { errors += it }, ambiguous = {
-                    if (unconfirmed[index] == null) unconfirmed[index] = it
-                })
+                val strategy = ordered[index]
+                suspend fun pick(): ResolvedStream {
+                    val candidates = strategy.candidates(id, quality).getOrThrow()
+                        .filter { isPlayable(it, rejectedUrl) }
+                    if (collectMuxed) progressive[index] = candidates.filter { it.mimeType.startsWith("video/") }
+                    val audio = candidates.filter { it.mimeType.startsWith("audio/") }
+                    return validated(audio, rejected = { errors += it }, ambiguous = {
+                        if (unconfirmed[index] == null) unconfirmed[index] = it
+                    })
+                }
+                renewingOnRejection(id, strategy, ::pick)
             }
             (result.exceptionOrNull() as? StreamUnavailableException)?.let { errors += it.errors }
             return result.getOrNull()
@@ -212,9 +222,22 @@ class StreamResolver(
                 ?: unconfirmed.firstNotNullOfOrNull { it }
                 ?: resolveMuxed(videoId, names, remaining(timeoutMs / 4), progressive, unconfirmed, errors)
         }
-        if (selected == null) throw StreamUnavailableException(videoId, errors.distinct())
+        if (selected == null) {
+            // Solo en la traza de depuración: id y causas, para reproducir el fallo fuera del móvil.
+            PerfLog.record(videoId, "audio/sin_enlace/$videoId/" + errors.distinct().joinToString(" | ") { "${it.javaClass.simpleName}: ${it.message?.take(120)}" })
+            throw StreamUnavailableException(videoId, errors.distinct())
+        }
         PerfLog.record(videoId, "audio/ganó/${selected.source}")
         return selected
+    }
+
+    /** Si el servidor rechaza todos los enlaces de [strategy], esta se renueva y los pide una vez más. */
+    private suspend fun <T> renewingOnRejection(id: String, strategy: StreamStrategy, pick: suspend () -> T): T = try {
+        pick()
+    } catch (rejected: RejectedStreamProbe) {
+        if (!strategy.refresh()) throw rejected
+        PerfLog.record(id, "audio/${strategy.name}/renovada")
+        pick()
     }
 
     private suspend fun resolveMuxed(
@@ -273,7 +296,8 @@ class StreamResolver(
                 is RejectedStreamProbe -> "http/${error.status}"
                 else -> error.javaClass.simpleName
             }
-            PerfLog.record(stream.videoId, "audio/${stream.source}/rechazado/$reason")
+            val client = CLIENT_PARAM.find(stream.url)?.groupValues?.get(1) ?: "?"
+            PerfLog.record(stream.videoId, "audio/${stream.source}/rechazado/$reason/c=$client")
         }
         throw last
     }
@@ -402,6 +426,9 @@ class ResolvedStreamCache(
 
     val size: Int @Synchronized get() = map.size
 }
+
+/** Cliente de YouTube que firmó un enlace de googlevideo (`c=`), solo para la traza. */
+private val CLIENT_PARAM = Regex("""[?&]c=([A-Z_]+)""")
 
 internal object StreamUrls {
     private val EXPIRE = Regex("""[?&/]expire[=/](\d{9,11})""")
