@@ -1,5 +1,6 @@
 package app.ondara.playback.audio
 
+import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.C
@@ -45,6 +46,7 @@ internal data class DacSessionVolume(val remote: Boolean, val step: Int, val max
  */
 @OptIn(UnstableApi::class)
 internal class DacVolumePlayer(
+    context: Context,
     player: Player,
     private val controller: PlayerControllerImpl,
     private val volume: DacVolumeController,
@@ -56,6 +58,7 @@ internal class DacVolumePlayer(
     private var canExtendQueue = false
     private var underlyingTimeline: Timeline? = null
     private var orderedTimeline = Timeline.EMPTY
+    private val artwork = SessionArtwork(context) { invalidateState() }
 
     init {
         val transport = controller.state
@@ -80,6 +83,7 @@ internal class DacVolumePlayer(
             commands.addAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
         }
         val state = base.buildUpon().setShuffleModeEnabled(shuffle).setMaxSeekToPreviousPositionMs(4_000)
+        var timeline = base.timeline
         if (shuffle && !base.timeline.isEmpty) {
             // La cola ya fue barajada físicamente por el controlador.
             if (underlyingTimeline !== base.timeline) {
@@ -93,7 +97,12 @@ internal class DacVolumePlayer(
                         timeline.getPreviousWindowIndex(windowIndex, repeatMode, false)
                 }
             }
-            state.setPlaylist(orderedTimeline, base.currentTracks, base.currentMetadata)
+            timeline = orderedTimeline
+        }
+        // Portada en bytes para el reloj (ver SessionArtwork).
+        val metadata = artwork.withArtwork(base.currentMetadata)
+        if (timeline !== base.timeline || metadata !== base.currentMetadata) {
+            state.setPlaylist(timeline, base.currentTracks, metadata)
         }
         if (current.remote) {
             REMOTE_COMMANDS.forEach { commands.add(it) }

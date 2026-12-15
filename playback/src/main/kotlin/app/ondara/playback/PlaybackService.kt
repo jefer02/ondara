@@ -70,7 +70,7 @@ class PlaybackService : MediaLibraryService() {
             wrapperScope?.cancel()
             val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
             wrapperScope = child
-            return DacVolumePlayer(player, controller, routes.dacVolume, volumeStates, child)
+            return DacVolumePlayer(this, player, controller, routes.dacVolume, volumeStates, child)
         }
         val builder = MediaLibrarySession.Builder(this, withDac(controller.player), LibraryCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
@@ -100,6 +100,17 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
+        /**
+         * Media3 1.11 solo da lectura a los controladores que no considera de confianza, y el puente de Wear OS del
+         * reloj Galaxy entra en ese grupo: sin comandos no muestra título, portada ni botones. Ondara acepta a todos
+         * los controladores con los comandos completos, como hacía Media3 hasta 1.10.
+         */
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS)
+                .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                .build()
+
         override fun onMediaButtonEvent(
             session: MediaSession,
             controllerInfo: MediaSession.ControllerInfo,

@@ -50,9 +50,9 @@ class SessionTransportTest {
         every { controller.previous() } answers { engine.update(listOf("Uno", "Dos"), 0) }
         val scope = CoroutineScope(Dispatchers.Main.immediate)
         try {
-            val playback = DacVolumePlayer(engine, controller, mockk(), flowOf(DacSessionVolume(false, 0, 0, false)), scope)
-            val looper = shadowOf(Looper.getMainLooper())
             val context = RuntimeEnvironment.getApplication()
+            val playback = DacVolumePlayer(context, engine, controller, mockk(), flowOf(DacSessionVolume(false, 0, 0, false)), scope)
+            val looper = shadowOf(Looper.getMainLooper())
             val session = MediaSession.Builder(context, playback).build()
             val connection = MediaController.Builder(context, session.token).buildAsync()
             try {
