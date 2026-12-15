@@ -16,8 +16,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
-import java.util.concurrent.Executors
+import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -57,7 +60,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         resultOf { candidates(videoId, quality).getOrThrow().first() }
 
     override suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> = resultOf {
-        extract {
+        extract(urgent = true) {
             ensureInit()
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
             extractor.fetchPage()
@@ -134,7 +137,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
      * El timestamp carga iframe_api y base.js; el id solo se usa si falla iframe_api.
      */
     suspend fun warmUp(): Result<Unit> = resultOf {
-        extract {
+        extract(urgent = true) {
             ensureInit()
             try {
                 YoutubeJavaScriptPlayerManager.getSignatureTimestamp("5NV6Rdv1a3I")
@@ -146,8 +149,12 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         }
     }
 
-    /** Serializa el acceso al HashMap estático del extractor. Cancelar abandona Rhino y cierra la red. */
-    private suspend fun <T> extract(block: () -> T): T = suspendCancellableCoroutine { continuation ->
+    /**
+     * Serializa el acceso al HashMap estático del extractor. Cancelar abandona Rhino y cierra la red.
+     * [urgent]: el audio adelanta en la cola al vídeo del Canvas y a las búsquedas, que antes podían
+     * ocupar el único hilo hasta agotar el plazo del audio y dejar solo enlaces que YouTube rechaza.
+     */
+    private suspend fun <T> extract(urgent: Boolean = false, block: () -> T): T = suspendCancellableCoroutine { continuation ->
         val call = AtomicReference<Call?>()
         val task = FutureTask {
             beforeRequest.set { request ->
@@ -164,7 +171,7 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
             task.cancel(true)
             call.get()?.cancel()
         }
-        worker.execute(task)
+        worker.execute(PrioritizedTask(task, urgent, sequence.incrementAndGet()))
     }
 
     private fun ensureInit() {
@@ -198,8 +205,19 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         }
     }
 
+    /** Orden de la cola: urgentes primero y, dentro de cada prioridad, por llegada. O(log n) por tarea. */
+    private class PrioritizedTask(
+        private val task: Runnable, private val urgent: Boolean, private val order: Long,
+    ) : Runnable by task, Comparable<PrioritizedTask> {
+        override fun compareTo(other: PrioritizedTask): Int =
+            compareValuesBy(this, other, { !it.urgent }, { it.order })
+    }
+
     private companion object {
-        val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "Ondara-NewPipe").apply { isDaemon = true } }
+        val sequence = AtomicLong()
+        val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue<Runnable>()) { task ->
+            Thread(task, "Ondara-NewPipe").apply { isDaemon = true }
+        }
         val beforeRequest = ThreadLocal<(Call) -> Unit>()
 
         @Volatile var initialized = false

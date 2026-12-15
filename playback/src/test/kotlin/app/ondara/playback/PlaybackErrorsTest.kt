@@ -2,7 +2,9 @@ package app.ondara.playback
 
 import androidx.media3.common.PlaybackException
 import app.ondara.playback.PlaybackErrors.Action
+import app.ondara.source.resolver.StreamAccessException
 import app.ondara.source.resolver.StreamUnavailableException
+import java.util.concurrent.TimeoutException
 import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -72,6 +74,16 @@ class PlaybackErrorsTest {
         val code = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
         assertEquals("La reproducción falló temporalmente. Toca reproducir para reintentar.", PlaybackErrors.message(code, 403, null))
         assertEquals("El contenido no está disponible. Toca reproducir para reintentar.", PlaybackErrors.message(code, 410, null))
+    }
+
+    @Test
+    fun `un cliente que rechaza el video no lo declara indisponible si otra fuente agoto su plazo`() {
+        val code = PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        val unavailable = StreamAccessException(StreamAccessException.Kind.UNAVAILABLE)
+        val mixed = StreamUnavailableException("id", listOf(unavailable, TimeoutException("audio/newpipe")))
+        assertEquals("La reproducción falló temporalmente. Toca reproducir para reintentar.", PlaybackErrors.message(code, null, mixed))
+        val all = StreamUnavailableException("id", listOf(unavailable, StreamAccessException(StreamAccessException.Kind.UNAVAILABLE)))
+        assertEquals("El contenido no está disponible. Toca reproducir para reintentar.", PlaybackErrors.message(code, null, all))
     }
 
     private fun httpAction(status: Int?, retried: Boolean = false) =

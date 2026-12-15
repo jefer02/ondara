@@ -38,8 +38,13 @@ internal object PlaybackErrors {
     )
 
     fun message(code: Int, httpStatus: Int?, resolution: StreamUnavailableException?): String {
-        val causes = resolution?.errors.orEmpty().flatMap { generateSequence(it) { cause -> cause.cause }.toList() }
-        val restrictions = causes.filterIsInstance<StreamAccessException>().map { it.kind }
+        val errors = resolution?.errors.orEmpty()
+        val causes = errors.flatMap { generateSequence(it) { cause -> cause.cause }.toList() }
+        // Un cliente que rechaza el vídeo no lo hace indisponible si otra fuente falló por otro motivo.
+        val definitive = errors.isNotEmpty() && errors.all { error ->
+            generateSequence(error) { it.cause }.any { it is StreamAccessException }
+        }
+        val restrictions = if (definitive) causes.filterIsInstance<StreamAccessException>().map { it.kind } else emptyList()
         val message = when {
             StreamAccessException.Kind.AGE in restrictions -> "El contenido tiene una restricción de edad."
             StreamAccessException.Kind.REGION in restrictions -> "El contenido no está disponible en tu región."
