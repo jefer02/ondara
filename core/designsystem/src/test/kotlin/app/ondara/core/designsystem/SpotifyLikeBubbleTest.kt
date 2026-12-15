@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import app.ondara.core.designsystem.component.SpotifyLikeBubble
+import app.ondara.core.designsystem.component.SpotifyPlayButton
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ThemeJson
 import java.io.File
@@ -58,5 +59,17 @@ class SpotifyLikeBubbleTest {
             }
         }
         compose.onNodeWithContentDescription("Quitar de Tus me gusta").assertExists()
+    }
+
+    @Test
+    fun elBotonVerdeDeLaListaSeVuelvePausarMientrasSuena() {
+        var toques = 0
+        compose.setContent {
+            OndaraTheme(theme, reduceMotion = true, animateColors = false) {
+                SpotifyPlayButton(onClick = { toques++ }, playing = true)
+            }
+        }
+        compose.onNodeWithContentDescription("Pausar").performClick()
+        assertEquals(1, toques)
     }
 }

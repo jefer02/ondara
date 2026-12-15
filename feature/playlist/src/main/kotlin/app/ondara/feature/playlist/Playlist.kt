@@ -21,9 +21,12 @@ import app.ondara.core.model.*
 import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -45,6 +48,12 @@ data class PlaylistUiState(
 sealed interface PlaylistEvent {
     data class Load(val id: String, val retry: Boolean = false) : PlaylistEvent
     data class Play(val index: Int, val shuffle: Boolean = false) : PlaylistEvent
+
+    /** El botón verde de la cabecera alterna pausa/reanudar la lista o empieza a reproducirla. */
+    data object TogglePlay : PlaylistEvent
+
+    /** Enciende o apaga el aleatorio sin reiniciar la lista. */
+    data object ToggleShuffle : PlaylistEvent
     data object Share : PlaylistEvent
     data object Download : PlaylistEvent
     data object ToggleDownload : PlaylistEvent
@@ -83,10 +92,31 @@ class PlaylistViewModel @Inject constructor(
     private val editable: Boolean get() = state.value.playlist?.isLocal == true && id?.let { !MixIds.isVirtual(it) } == true
     private val likes: Boolean get() = id == MixIds.FAVORITES
 
+    /**
+     * El botón de aleatorio se ilumina solo cuando la cola que suena es esta lista y está barajada,
+     * así refleja el estado real del reproductor y no reinicia la reproducción.
+     */
+    val shuffleOn: StateFlow<Boolean> = combine(player.state, state) { playing, ui ->
+        ui.songs.isNotEmpty() && playing.shuffle && playing.context?.id == id
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Esta lista es la cola que tiene cargada el reproductor, aunque esté en pausa. */
+    val isCurrentQueue: StateFlow<Boolean> = combine(player.state, state) { playing, ui ->
+        ui.songs.isNotEmpty() && playing.context?.id == id
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** El botón verde muestra pausa en cuanto la lista está sonando (o cargando para sonar). */
+    val playing: StateFlow<Boolean> = combine(player.state, isCurrentQueue) { current, same ->
+        same && current.isPlayingOrBuffering
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    @Suppress("CyclomaticComplexMethod")
     override fun onEvent(event: PlaylistEvent) {
         when (event) {
             is PlaylistEvent.Load -> load(event.id, event.retry)
-            is PlaylistEvent.Play -> player.play(state.value.songs, event.index, event.shuffle, PlaybackContext("Playlist", state.value.playlist?.title.orEmpty()))
+            is PlaylistEvent.Play -> play(event)
+            PlaylistEvent.TogglePlay -> togglePlay()
+            PlaylistEvent.ToggleShuffle -> toggleShuffle()
             PlaylistEvent.Share -> share()
             PlaylistEvent.Download -> downloadAll(state.value)
             PlaylistEvent.ToggleDownload -> toggleDownload(state.value)
@@ -99,6 +129,60 @@ class PlaylistViewModel @Inject constructor(
             is PlaylistEvent.Remove -> if (likes) removeLike(event.songId) else edit(event)
             is PlaylistEvent.Rename, PlaylistEvent.Delete, is PlaylistEvent.Move -> edit(event)
         }
+    }
+
+    /**
+     * Reproduce la lista. Si todavía está cargando o no tiene canciones, avisa en vez de no hacer
+     * nada; el aleatorio activo se conserva al darle a reproducir.
+     */
+    private fun play(event: PlaylistEvent.Play) {
+        val songs = state.value.songs
+        if (songs.isEmpty()) {
+            notifyEmpty()
+            return
+        }
+        player.play(
+            songs, event.index, event.shuffle || shuffleOn.value,
+            PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id),
+        )
+    }
+
+    /**
+     * El botón verde reanuda o pausa la lista si ya es la cola actual; si no, empieza a sonar
+     * respetando el aleatorio activo. Sin canciones avisa igual que play y aleatorio.
+     */
+    private fun togglePlay() {
+        val songs = state.value.songs
+        if (songs.isEmpty()) {
+            notifyEmpty()
+            return
+        }
+        if (isCurrentQueue.value) {
+            player.togglePlayPause()
+        } else {
+            player.play(
+                songs, 0, shuffleOn.value,
+                PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id),
+            )
+        }
+    }
+
+    /**
+     * Alterna el aleatorio sin reiniciar: si esta lista ya es la cola, la baraja (o restaura su
+     * orden) manteniendo la canción actual; si no, empieza a sonar en orden aleatorio.
+     */
+    private fun toggleShuffle() {
+        val songs = state.value.songs
+        if (songs.isEmpty()) {
+            notifyEmpty()
+            return
+        }
+        if (isCurrentQueue.value) player.toggleShuffle()
+        else player.play(songs, 0, shuffle = true, context = PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id))
+    }
+
+    private fun notifyEmpty() = viewModelScope.launch {
+        emit(PlaylistEffect.Message(emptyPlaylistNotice(likes, state.value.loading)))
     }
 
     private fun saveCopy() = viewModelScope.launch {
@@ -290,9 +374,18 @@ class PlaylistViewModel @Inject constructor(
     }
 }
 
+/** Aviso al darle a reproducir en una lista vacía o que todavía se está cargando. */
+internal fun emptyPlaylistNotice(likes: Boolean, loading: Boolean): String = when {
+    loading -> "Cargando la playlist…"
+    likes -> "Añade canciones a Tus me gusta"
+    else -> "Esta playlist está vacía"
+}
+
 @Composable
 fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: PlaylistViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val shuffling by viewModel.shuffleOn.collectAsStateWithLifecycle()
+    val playing by viewModel.playing.collectAsStateWithLifecycle()
     var menu by remember(playlistId) { mutableStateOf<Pair<Int, Song>?>(null) }
     var renaming by remember(playlistId) { mutableStateOf(false) }
     var deleting by remember(playlistId) { mutableStateOf(false) }
@@ -335,6 +428,10 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     val allDownloaded = state.songs.isNotEmpty() && downloadedCount == state.songs.size
     val pausedDownload = !allDownloaded && state.songs.any { infos[it.id]?.status == DownloadStatus.PAUSED }
     val playlistProgress = spotifyDownloadProgress(state.songs, infos)
+
+    /** Play y aleatorio se atenúan mientras la lista todavía se está cargando. */
+    val canPlay = state.songs.isNotEmpty() || !state.loading
+    val shuffleDescription = if (shuffling) "Desactivar aleatorio" else "Reproducir en aleatorio"
     val sourceLabel = when (playlist?.source) {
         PlaylistSource.SPOTIFY -> "De Spotify"
         PlaylistSource.YOUTUBE -> "De YouTube Music"
@@ -414,9 +511,19 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
                         },
                     )
                     Spacer(Modifier.weight(1f))
-                    SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) }, size = 24.dp)
+                    SpotifyIconButton(
+                        OndaraIcons.Shuffle, shuffleDescription,
+                        { viewModel.onEvent(PlaylistEvent.ToggleShuffle) },
+                        tint = if (shuffling) OndaraTheme.colors.accent else OndaraTheme.colors.onBackground,
+                        size = 24.dp,
+                        enabled = canPlay,
+                    )
                     Spacer(Modifier.width(OndaraTheme.spacing.lg))
-                    SpotifyPlayButton({ viewModel.onEvent(PlaylistEvent.Play(0)) })
+                    SpotifyPlayButton(
+                        { viewModel.onEvent(PlaylistEvent.TogglePlay) },
+                        enabled = canPlay,
+                        playing = playing,
+                    )
                 }
             },
         ) { detailBody() }

@@ -76,6 +76,7 @@ import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.Nav
+import app.ondara.core.ui.PlaylistPickerSheet
 import app.ondara.core.ui.formatPosition
 import kotlinx.coroutines.flow.Flow
 
@@ -132,6 +133,7 @@ internal fun FullPlayer(
     var showQueue by rememberSaveable(layout) { mutableStateOf(false) }
     var showTimer by remember(layout) { mutableStateOf(false) }
     var showMenu by remember(layout) { mutableStateOf(false) }
+    var pickerSong by remember(layout) { mutableStateOf<Song?>(null) }
 
     BackHandler(showLyrics || showQueue) {
         showLyrics = false
@@ -184,9 +186,12 @@ internal fun FullPlayer(
                     if (!song.isLocal) {
                         // En el tema Spotify la bolita «+» sustituye al corazón, como en su reproductor.
                         if (OndaraTheme.spotifyChrome) {
+                            // Mantener pulsada la bolita abre el selector de playlists para añadir la canción.
                             SpotifyLikeBubble(
                                 liked = state.favorite,
                                 onClick = { onEvent(PlayerEvent.ToggleFavorite) },
+                                onLongClick = { pickerSong = song },
+                                longClickLabel = "Añadir a playlist",
                                 bubbleSize = 34.dp,
                             )
                         } else {
@@ -250,6 +255,7 @@ internal fun FullPlayer(
         }
     }
     if (showMenu) PlayerSongMenu(song, state.streamInfo, { showMenu = false }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }
+    pickerSong?.let { target -> PlaylistPickerSheet(listOf(target), onDismiss = { pickerSong = null }) }
 }
 
 /** Fondo del reproductor: mesh gradient de la portada, portada desenfocada al máximo, o liso. */
