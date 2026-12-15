@@ -59,7 +59,7 @@ internal fun AudioLabContent(lab: AudioLabSettings, effectsPage: Boolean, enable
             } }
             item { LabCard {
                 SettingRow("Escenario 3D", subtitle = "Posiciona la fuente en tres ejes", onClick = { navigate(Nav.Stage) })
-                SettingRow("Mezclador", subtitle = "Buses, medidores y ranuras", onClick = { navigate(Nav.Mixer) })
+                SettingRow("Mezclador de sonido", subtitle = "Canales, efectos y sonoridad", onClick = { navigate(Nav.Mixer) })
                 SettingRow("Audio espacial del dispositivo", subtitle = "Espacializador y Dolby Atmos", onClick = { navigate(Nav.SpatialDevice) })
             } }
             item { LabCard {
@@ -77,6 +77,7 @@ internal fun AudioLabContent(lab: AudioLabSettings, effectsPage: Boolean, enable
                     if (enabled && lab.volumeCurve) add("Volumen")
                 })
                 SwitchRow("Procesamiento de efectos", enabled, enable) } }
+            item { SettingRow("Mezclador de sonido", subtitle = "Canales, efectos y sonoridad", onClick = { navigate(Nav.Mixer) }) }
             item { SpeedCard(lab, edit) }
             item { RoomCard(lab, edit) }
             item { EffectCard("Audio 8D", lab.eightD, { edit { s -> s.copy(eightD = it) } }, { OrbitPicture(lab) }) {

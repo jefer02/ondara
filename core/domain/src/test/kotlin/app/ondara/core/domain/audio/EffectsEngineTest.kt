@@ -8,6 +8,7 @@ import app.ondara.core.model.SpatialEffects
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.lang.management.ManagementFactory
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.log10
@@ -193,11 +194,19 @@ class EffectsEngineTest {
         val bands = EqProfile.GRAPHIC_FREQUENCIES_HZ.map { EqBand(FilterType.PEAKING, it, 3f, 1.41f) }
         val e = engine(EffectsConfig(enabled = true, bands = bands, preampDb = -3f, spatial = SpatialEffects(ondaraSpatial = true, crossfeed = true)))
         val block = FloatArray(1024 * 2) { 0.1f }
-        repeat(50) { e.process(block, 1024) } // calentamiento del JIT
-        val start = System.nanoTime()
-        repeat(10 * fs / 1024) { e.process(block, 1024) }
-        val ms = (System.nanoTime() - start) / 1_000_000
-        println("EffectsEngine: 10 s estéreo en $ms ms")
-        assertTrue(ms < 500, "$ms ms")
+        val blocks = 10 * fs / 1024
+        val cpu = ManagementFactory.getThreadMXBean()
+        check(cpu.isCurrentThreadCpuTimeSupported)
+        if (!cpu.isThreadCpuTimeEnabled) cpu.isThreadCpuTimeEnabled = true
+        repeat(blocks) { e.process(block, 1024) } // Calienta la misma ruta de DSP que se mide.
+        val start = cpu.currentThreadCpuTime
+        check(start >= 0)
+        repeat(blocks) { e.process(block, 1024) }
+        val end = cpu.currentThreadCpuTime
+        check(end >= start)
+        val ns = end - start
+        // En HEAD se midieron 141–199 ms de CPU tras calentar el JIT, fuera de la espera del planificador.
+        println("EffectsEngine: 10 s estéreo en ${ns / 1_000_000} ms de CPU")
+        assertTrue(ns < 325_000_000L, "${ns / 1_000_000} ms de CPU (límite 325 ms)")
     }
 }

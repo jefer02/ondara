@@ -19,6 +19,8 @@ import app.ondara.core.data.SettingsCache
 import androidx.core.content.ContextCompat
 import app.ondara.core.domain.AudioRouteMonitor
 import app.ondara.core.domain.UsbDirectState
+import app.ondara.core.domain.audio.MixerRoute
+import app.ondara.core.domain.audio.SoundMixerMeter
 import app.ondara.core.domain.audio.engine.AudioEngineSettings
 import app.ondara.core.domain.audio.engine.OutputConfig
 import app.ondara.core.domain.audio.engine.OutputKey
@@ -26,6 +28,7 @@ import app.ondara.core.domain.audio.engine.PreampTarget
 import app.ondara.core.domain.audio.engine.RequestedMode
 import app.ondara.core.domain.audio.engine.RouteDecision
 import app.ondara.core.domain.audio.engine.SignalPathReport
+import app.ondara.core.domain.audio.engine.SignalPathBuilder
 import app.ondara.core.domain.audio.engine.VolumePreference
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.AudioRouteKind
@@ -49,6 +52,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -68,6 +73,7 @@ class AudioRouteMonitorImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settings: SettingsCache,
     private val engineSettings: AudioEngineSettings,
+    mixerMeter: SoundMixerMeter,
 ) : AudioRouteMonitor {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -84,7 +90,21 @@ class AudioRouteMonitorImpl @Inject constructor(
     override val usbAccess = dacAccess.state
     override val usbDirect = MutableStateFlow(UsbDirectState())
     override val routeDecision = MutableStateFlow<RouteDecision?>(null)
-    override val signalPath = MutableStateFlow<SignalPathReport?>(null)
+    private val baseSignalPath = MutableStateFlow<SignalPathReport?>(null)
+    private enum class Overlap { OFF, PCM, OUTPUT }
+    private val mixing = MutableStateFlow(Overlap.OFF)
+    override val signalPath = combine(baseSignalPath, mixing, settings.state, mixerMeter.route) { report, overlap, prefs, mixerRoute ->
+        report?.let {
+            val mixed = SignalPathBuilder.withMixer(it, prefs.soundMixer.enabled && mixerRoute == MixerRoute.PCM,
+                altersSamples = !prefs.soundMixer.layout.transparent)
+            SignalPathBuilder.withOverlap(
+                mixed, overlap != Overlap.OFF, outputMix = overlap == Overlap.OUTPUT,
+            )
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    internal fun publishMixing(active: Boolean) { mixing.value = if (active) Overlap.PCM else Overlap.OFF }
+    internal fun publishAutomaticFade(active: Boolean) { mixing.value = if (active) Overlap.OUTPUT else Overlap.OFF }
     private val directSession = AtomicReference<UsbDirectSession?>()
 
     /** Volumen por hardware del DAC (curva, arranque seguro, coalescencia). Lo usa también `DacVolumePlayer`. */
@@ -141,7 +161,7 @@ class AudioRouteMonitorImpl @Inject constructor(
     /** Lo llama la ruta activa (sink USB o salida interna) al decidir cada pista; `null, null` al soltarla. */
     internal fun publishRoute(decision: RouteDecision?, path: SignalPathReport?) {
         routeDecision.value = decision
-        signalPath.value = path
+        baseSignalPath.value = path
     }
 
     @Volatile
@@ -152,8 +172,12 @@ class AudioRouteMonitorImpl @Inject constructor(
      * ruta (sus datos mandan mientras tiene el DAC).
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    internal fun internalRoute(): InternalOutputRoute = InternalOutputRoute(audio, { route.value }, engineSettings) { result ->
-        if (usbRoute == null) publishRoute(result?.decision, result?.report)
+    internal fun internalRoute(ownsOutput: () -> Boolean = { true }): InternalOutputRoute = InternalOutputRoute(audio, { route.value }, engineSettings) { result ->
+        if (!ownsOutput() || usbRoute != null) false
+        else {
+            publishRoute(result?.decision, result?.report)
+            true
+        }
     }
 
     /** Configuración del motor por salida (para recrear la cadena si cambia la del DAC conectado). */

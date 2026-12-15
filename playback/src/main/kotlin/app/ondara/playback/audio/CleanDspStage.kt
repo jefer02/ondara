@@ -28,11 +28,12 @@ internal class CleanDspStage(
     private val inRate: Int,
     private val outRate: Int,
     private val encoderDelay: Int = 0,
-    private val encoderPadding: Int = 0,
+    encoderPadding: Int = 0,
 ) : AutoCloseable {
     private val staging = ByteBuffer.allocateDirect(BLOCK_FRAMES * inFrameBytes).order(ByteOrder.LITTLE_ENDIAN)
     private val pending = ByteBuffer.allocateDirect(outputFrames(BLOCK_FRAMES) * outFrameBytes)
         .order(ByteOrder.nativeOrder()).apply { limit(0) }
+    private var padding = encoderPadding
     private var trim = newTrim(encoderDelay)
     private var anchorUs = UNSET
     private var consumed = 0L
@@ -47,7 +48,7 @@ internal class CleanDspStage(
     private fun outputFrames(input: Int) = ((input.toLong() * outRate + inRate - 1) / inRate).toInt() + 1
 
     private fun newTrim(start: Int) =
-        if (start > 0 || encoderPadding > 0) GaplessTrim(inFrameBytes, start, encoderPadding) else null
+        if (start > 0 || padding > 0) GaplessTrim(inFrameBytes, start, padding) else null
 
     /**
      * Procesa [input] y lo escribe con [write] (`DefaultAudioSink.handleBuffer`: devuelve si consumió el búfer
@@ -64,6 +65,11 @@ internal class CleanDspStage(
         val done = deliver(write) && (trim?.process(input, send) ?: send(input))
         retrying = !done
         return done
+    }
+
+    /** Conserva el filtro y su cola. Solo desplaza la referencia de las muestras posteriores al solapamiento. */
+    fun reanchor(presentationUs: Long) {
+        if (anchorUs != UNSET) anchorUs = presentationUs - consumed * MICROS / inRate
     }
 
     /** Bloques de hasta [BLOCK_FRAMES] fotogramas mientras el destino acepte lo anterior. */
@@ -114,6 +120,14 @@ internal class CleanDspStage(
     }
 
     val hasPending: Boolean get() = pending.hasRemaining() || (tailDiscarded && !drained)
+    val canContinue: Boolean get() = !tailDiscarded
+
+    /** Descarta solo el relleno de la pista anterior y conserva el reloj y la cola del SRC. */
+    fun continueWith(encoderDelay: Int, encoderPadding: Int) {
+        trim?.discardTail()
+        padding = encoderPadding
+        trim = newTrim(encoderDelay)
+    }
 
     /** Seek: sin colas ni retardo inicial (como `TrimmingAudioProcessor` tras un `flush`). */
     fun flush() {

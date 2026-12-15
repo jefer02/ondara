@@ -66,13 +66,27 @@ internal object PlayerLayoutMigration : DataMigration<UserSettings> {
     override suspend fun cleanUp() = Unit
 }
 
+internal object SoundMixerDefaultMigration : DataMigration<UserSettings> {
+    override suspend fun shouldMigrate(currentData: UserSettings): Boolean = !currentData.soundMixerDefaultMigrated
+
+    override suspend fun migrate(currentData: UserSettings): UserSettings = if (shouldMigrate(currentData)) {
+        currentData.copy(soundMixer = currentData.soundMixer.copy(enabled = true), soundMixerDefaultMigrated = true)
+    } else currentData
+
+    override suspend fun cleanUp() = Unit
+}
+
 @Singleton
 class DataStoreSettingsRepository @Inject constructor(private val store: DataStore<UserSettings>) : SettingsRepository {
     override val settings: Flow<UserSettings> = store.data
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         // Un backup antiguo también puede traer el campo global después de inicializar DataStore.
-        store.updateData { PlayerLayoutMigration.migrate(transform(it)) }
+        store.updateData { current ->
+            PlayerLayoutMigration.migrate(transform(current)).copy(
+                soundMixerDefaultMigrated = current.soundMixerDefaultMigrated,
+            )
+        }
     }
 }
 
@@ -87,7 +101,7 @@ abstract class DataStoreModule {
         fun dataStore(@ApplicationContext context: Context): DataStore<UserSettings> = DataStoreFactory.create(
             serializer = UserSettingsSerializer,
             corruptionHandler = ReplaceFileCorruptionHandler { UserSettings() },
-            migrations = listOf(PlayerLayoutMigration),
+            migrations = listOf(PlayerLayoutMigration, SoundMixerDefaultMigration),
             produceFile = { File(context.filesDir, "datastore/settings.pb") },
         )
     }

@@ -50,6 +50,25 @@ object SignalPathBuilder {
         return SignalPathReport(stages, d.mode, input.verification.takeIf { d.mode == OutputMode.BIT_PERFECT } ?: BitPerfectVerification.NOT_CHECKED)
     }
 
+    /** Etapa efectiva, publicada por el mezclador solo al escribir PCM solapado. O(1). */
+    fun withOverlap(report: SignalPathReport, active: Boolean, outputMix: Boolean = false): SignalPathReport {
+        if (!active || !report.mode.allowsMixer || report.stages.any { it.kind == StageKind.DRIVER }) return report
+        val sourceEnd = report.stages.indexOfLast { it.kind == StageKind.SOURCE || it.kind == StageKind.DECODER } + 1
+        val outputStart = report.stages.indexOfFirst { it.kind == StageKind.SYSTEM_MIXER }
+        val index = if (outputMix && outputStart >= 0) outputStart else sourceEnd
+        val stages = report.stages.take(index) +
+            SignalStage(StageKind.EFFECTS, "Solapamiento de pistas", altersSamples = true) + report.stages.drop(index)
+        return SignalPathReport(stages, OutputMode.PROCESSED, BitPerfectVerification.NOT_CHECKED)
+    }
+
+    /** El mezclador PCM va después del solapamiento y antes de la etapa de salida. */
+    fun withMixer(report: SignalPathReport, active: Boolean, altersSamples: Boolean = true): SignalPathReport {
+        if (!active || !report.mode.allowsMixer) return report
+        val index = report.stages.indexOfLast { it.kind == StageKind.SOURCE || it.kind == StageKind.DECODER } + 1
+        return report.copy(stages = report.stages.take(index) +
+            SignalStage(StageKind.SOUND_MIXER, "Mezclador de sonido", altersSamples = altersSamples) + report.stages.drop(index))
+    }
+
     private fun outputStages(input: SignalPathInput): List<SignalStage> {
         val d = input.decision
         val out = d.outputFormat
@@ -125,3 +144,5 @@ object SignalPathBuilder {
         return "$text dB"
     }
 }
+
+val OutputMode.allowsMixer: Boolean get() = this == OutputMode.PROCESSED || this == OutputMode.SYSTEM

@@ -36,6 +36,7 @@ enum class StageKind {
     PREAMP,
     EQ,
     EFFECTS,
+    SOUND_MIXER,
     RESAMPLER,
     SOFTWARE_VOLUME,
     LIMITER,

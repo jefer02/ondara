@@ -93,7 +93,15 @@ data class UserSettings(
     val audioProviderOrder: List<String> = emptyList(),
     val transitionStyle: String = "manual",
     val audioLab: AudioLabSettings = AudioLabSettings(),
-    val autoMix: Boolean = false,
+    // Campos 55 y 56 reservados para leer preferencias y copias anteriores.
+    @SerialName("autoMix")
+    private val legacyAutoMix: Boolean = false,
+    @SerialName("autoMixGenres")
+    private val legacyAutoMixGenres: List<String> = emptyList(),
+    val importBannerDismissed: Boolean = false,
+    val soundMixer: SoundMixerSettings = SoundMixerSettings(),
+    val automaticGaplessAlbums: Boolean = true,
+    val soundMixerDefaultMigrated: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

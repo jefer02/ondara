@@ -104,4 +104,17 @@ class InternalOutputsTest {
         assertTrue("Mezclador de Android 48 kHz" in summary, summary)
         assertTrue("Limitador true-peak" in summary, summary)
     }
+
+    @Test
+    fun `el mezclador conserva la ruta limpia y la etapa indica si altera muestras`() {
+        val base = SignalPathReport(listOf(SignalStage(StageKind.SOURCE, "PCM")), OutputMode.DIRECT)
+        for (mode in listOf(OutputMode.DIRECT, OutputMode.BIT_PERFECT)) {
+            val clean = base.copy(mode = mode)
+            assertEquals(clean, SignalPathBuilder.withMixer(clean, active = true))
+            assertEquals(clean, SignalPathBuilder.withOverlap(clean, active = true))
+        }
+        val system = base.copy(mode = OutputMode.SYSTEM)
+        assertFalse(SignalPathBuilder.withMixer(system, active = true, altersSamples = false).stages.last().altersSamples)
+        assertEquals("Mezclador de sonido", SignalPathBuilder.withMixer(system, active = true).bitPerfectLostAt?.label)
+    }
 }

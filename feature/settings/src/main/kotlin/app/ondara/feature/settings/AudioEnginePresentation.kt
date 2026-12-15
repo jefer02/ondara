@@ -113,7 +113,7 @@ private fun stageLoss(firstLoss: SignalStage?, decisionLoss: LossReason?): Strin
     StageKind.DSD -> LossReason.DSD_TO_PCM.text
     StageKind.RESAMPLER -> decisionLoss?.takeIf { it == LossReason.FIXED_RATE || it == LossReason.RATE_UNSUPPORTED }?.text
         ?: firstLoss.label
-    StageKind.REPLAY_GAIN, StageKind.PREAMP, StageKind.EQ, StageKind.EFFECTS, StageKind.SOFTWARE_VOLUME,
+    StageKind.REPLAY_GAIN, StageKind.PREAMP, StageKind.EQ, StageKind.EFFECTS, StageKind.SOUND_MIXER, StageKind.SOFTWARE_VOLUME,
     StageKind.LIMITER, StageKind.DITHER -> LossReason.PROCESSING.text
     else -> firstLoss?.label
 }

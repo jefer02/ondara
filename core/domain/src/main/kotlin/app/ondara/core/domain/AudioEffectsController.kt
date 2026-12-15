@@ -17,8 +17,6 @@ interface AudioEffectsController {
     val state: StateFlow<AudioEffectsState>
 
     /** Últimos picos central, lateral y maestro de la salida DSP, en amplitud lineal. */
-    fun mixerPeaks(): FloatArray = FloatArray(3)
-    fun monitorMixer(active: Boolean) {}
 
     fun setEnabled(enabled: Boolean)
     fun setMode(mode: EqMode)

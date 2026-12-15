@@ -124,6 +124,22 @@ class CleanDspStageTest {
         assertEquals((500 until 510).flatMap { listOf(it, it) }, after.out)
     }
 
+    @Test
+    fun `dos pistas con relleno comparten SRC y reloj continuos`() {
+        val port = TwiceRate(tail = 0)
+        val stage = CleanDspStage(port, 4, 4, IN_RATE, OUT_RATE, encoderDelay = 2, encoderPadding = 3)
+        val sink = FakeSink(null)
+        assertTrue(stage.handle(frames(0, 10), 0, sink.write))
+        assertTrue(stage.canContinue)
+        stage.continueWith(encoderDelay = 1, encoderPadding = 2)
+        assertTrue(stage.handle(frames(100, 10), 5_000_000L / IN_RATE, sink.write))
+        assertTrue(stage.drain(sink.write))
+        val expected = ((2..6).toList() + (101..107).toList()).flatMap { listOf(it, it) }
+        assertEquals(expected, sink.out)
+        assertEquals(0, port.resets)
+        for ((pts, index) in sink.times) assertEquals(index * 1_000_000L / OUT_RATE, pts)
+    }
+
     private companion object {
         const val IN_RATE = 44_100
         const val OUT_RATE = 88_200
