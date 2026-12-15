@@ -168,36 +168,6 @@ private fun smoothstep(from: Float, to: Float, x: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-private sealed interface HomeHeroPage {
-    val key: String
-
-    data object Random : HomeHeroPage { override val key = "azar" }
-    data object Replay : HomeHeroPage { override val key = "replay" }
-}
-
-private data class HomeFeature(val item: MusicItem, val shelf: HomeShelf, val resume: Boolean = false) : HomeHeroPage {
-    override val key: String get() = item.key
-    val cover: String? get() = item.display().third?.takeIf(String::isNotBlank)
-        ?: (item as? MusicItem.PlaylistItem)?.playlist?.artworkUrls?.firstOrNull()
-}
-
-private fun featuredSelections(state: HomeUiState): List<HomeFeature> {
-    val shelves = state.shelves + listOf(
-        HomeShelf("Novedades", items = state.catalogReleases),
-        HomeShelf("Escuchado recientemente", items = state.recent),
-        HomeShelf("Hecho para ti", items = state.personal.mixes.map(MusicItem::PlaylistItem)),
-    )
-    val candidates = shelves.flatMap { shelf -> shelf.items.map { HomeFeature(it, shelf) } }
-        .filter { it.item !is MusicItem.ArtistItem && !it.cover.isNullOrBlank() }
-        .distinctBy { it.item.key }
-    val current = state.heroSong?.let { song ->
-        val item = MusicItem.SongItem(song)
-        HomeFeature(item, HomeShelf("Escuchado recientemente", items = listOf(item)), resume = true)
-    }
-    val varied = candidates.distinctBy { it.item::class }
-    return (listOfNotNull(current) + varied + candidates).distinctBy { it.item.key }.take(12)
-}
-
 val LocalHomeCovered = staticCompositionLocalOf { false }
 
 /** Inicio de Ondara con carrusel, acceso al perfil y secciones del catálogo. */
@@ -207,8 +177,9 @@ internal fun MochyHomeContent(
     onIntroFinished: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
-    val features = remember(state.shelves, state.catalogReleases, state.recent, state.personal.mixes, state.heroSong) {
-        featuredSelections(state)
+    val minimal = OndaraTheme.tier == PerformanceTier.MINIMAL
+    val features = remember(state.shelves, state.catalogReleases, state.recent, state.personal.mixes, state.heroSong, minimal) {
+        featuredSelections(state, minimal)
     }
     val window = LocalWindowInfo.current.containerSize
     val windowHeight = with(density) { window.height.toDp() }
@@ -406,7 +377,9 @@ private fun HomeCarousel(
             },
         )
     }
-    Box(Modifier.widthIn(max = HeroMaxWidth).fillMaxWidth()) {
+    val crossfade = !reduced && tier != PerformanceTier.MINIMAL
+    Box(Modifier.widthIn(max = HeroMaxWidth).fillMaxWidth().clipToBounds()) {
+        if (crossfade) CarouselMosaics(pager, pages, tier, blur)
         HorizontalPager(
             state = pager,
             beyondViewportPageCount = if (tier == PerformanceTier.FULL && count > 1) 1 else 0,
@@ -436,7 +409,7 @@ private fun HomeCarousel(
                 when (val slide = pages[page % count]) {
                     HomeHeroPage.Random -> RandomPlayHero(state, send, height, onNext, drift)
                     HomeHeroPage.Replay -> ReplayHero(state, send, height, onNext, drift, blur)
-                    is HomeFeature -> Hero(state, send, slide, features, onNext, height, drift, blur)
+                    is HomeFeature -> Hero(state, send, slide, onNext, height, drift, blur, crossfade)
                 }
             }
         }
@@ -450,7 +423,7 @@ private fun ReplayHero(
     drift: (() -> Float)?, blur: Boolean,
 ) {
     val covers = remember(state.personal.replay) {
-        state.personal.replay.asSequence().mapNotNull(Song::thumbnailUrl).distinct().take(4).toList()
+        replayCovers(state.personal.replay)
     }
     val year = state.personal.replayYear
     val cover = covers.firstOrNull()
@@ -480,7 +453,7 @@ private fun ReplayHero(
         )
         covers.forEachIndexed { index, url ->
             val size = minOf(width * (.42f + index * .065f), height * .64f)
-            Artwork(url, Modifier.offset(x = width * (.88f - index * .16f), y = height * (.23f + index * .116f))
+            Artwork(url, Modifier.offset(x = width * (.88f - index * .16f - (4 - covers.size) * .10f), y = height * (.23f + index * .116f))
                 .requiredSize(size).graphicsLayer {
                     translationX = (drift?.invoke() ?: 0f) * HeroPageTravel.toPx() * (index + 1) / 4f
                 },
@@ -507,13 +480,13 @@ private fun ReplayHero(
 }
 
 private fun Modifier.carouselPageEffect(
-    pager: PagerState, page: Int, tier: PerformanceTier, reduced: Boolean,
+    pager: PagerState, page: Int, tier: PerformanceTier, reduced: Boolean, mosaic: Boolean = false,
 ): Modifier {
     if (reduced) return this
     return graphicsLayer {
         val offset = pager.currentPage - page + pager.currentPageOffsetFraction
         val distance = carouselBlurFraction(offset)
-        alpha = 1f - distance * .6f
+        alpha = if (mosaic) 1f - distance else 1f - distance * .6f
         if (tier == PerformanceTier.FULL) {
             scaleX = 1f - distance * .06f
             scaleY = scaleX
@@ -522,37 +495,68 @@ private fun Modifier.carouselPageEffect(
     }
 }
 
+/**
+ * Fondos superpuestos detrás del pager. El fundido sigue al gesto en la fase de dibujo, incluso al
+ * retroceder. En FULL se precarga un vecino a cada lado, en LIGHT solo se componen los visibles.
+ */
 @Composable
-private fun Hero(
-    state: HomeUiState, send: (HomeEvent) -> Unit, featured: HomeFeature, selections: List<HomeFeature>,
-    onNext: (() -> Unit)?, height: Dp, drift: (() -> Float)?, blur: Boolean,
-) {
+private fun BoxScope.CarouselMosaics(pager: PagerState, pages: List<HomeHeroPage>, tier: PerformanceTier, blur: Boolean) {
+    val range by remember(pager, tier) {
+        derivedStateOf {
+            val page = pager.currentPage
+            when {
+                tier == PerformanceTier.FULL -> (page - 1)..(page + 1)
+                pager.currentPageOffsetFraction < 0f -> (page - 1)..page
+                pager.currentPageOffsetFraction > 0f -> page..(page + 1)
+                else -> page..page
+            }
+        }
+    }
+    for (page in range) {
+        val slide = pages.getOrNull(page) as? HomeFeature ?: continue
+        if (slide.resume) continue
+        key(slide.key) {
+            val drift = if (tier == PerformanceTier.FULL) {
+                { (pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(-1f, 1f) }
+            } else null
+            Box(Modifier.matchParentSize().carouselPageEffect(pager, page, tier, reduced = false, mosaic = true)) {
+                HeroBackdrop(slide, drift, blur)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.HeroBackdrop(featured: HomeFeature, drift: (() -> Float)?, blur: Boolean) {
     val background = OndaraTheme.colors.background
-    val (title, description) = featured.item.display()
     val tint = rememberArtworkPalette(featured.cover)?.dominant ?: background
     val desaturated = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.58f) }) }
     val tier = OndaraTheme.tier
-    Box(Modifier.fillMaxWidth().height(height)) {
-        Box(Modifier.matchParentSize().background(lerp(background, tint, .42f)).graphicsLayer {
-            translationX = (drift?.invoke() ?: 0f) * HeroPageTravel.toPx()
-        }) {
-            if (featured.resume) {
-                Artwork(featured.cover, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), sizePx = 1080,
-                    colorFilter = desaturated)
-            }
-            if (tier == PerformanceTier.LIGHT || blur) {
-                SoftBlurArtwork(featured.cover, Modifier.matchParentSize().graphicsLayer {
-                    alpha = if (tier == PerformanceTier.LIGHT) .22f else kotlin.math.abs(drift?.invoke() ?: 0f)
-                }, colorFilter = desaturated)
-            }
-            if (!featured.resume) {
-                val covers = remember(featured, selections) {
-                    (listOf(featured.cover) + selections.map { it.cover }).filterNotNull().distinct().take(8)
-                }
-                HeroMosaic(covers, tier)
-            }
+    Box(Modifier.matchParentSize().background(lerp(background, tint, .42f)).graphicsLayer {
+        translationX = (drift?.invoke() ?: 0f) * HeroPageTravel.toPx()
+    }) {
+        if (featured.resume) {
+            Artwork(featured.cover, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), sizePx = 1080,
+                colorFilter = desaturated)
         }
-        HeroScrims(background)
+        if (tier == PerformanceTier.LIGHT || blur) {
+            SoftBlurArtwork(featured.cover, Modifier.matchParentSize().graphicsLayer {
+                alpha = if (tier == PerformanceTier.LIGHT) .22f else kotlin.math.abs(drift?.invoke() ?: 0f)
+            }, colorFilter = desaturated)
+        }
+        if (!featured.resume) HeroMosaic(featured.covers, tier)
+    }
+    HeroScrims(background)
+}
+
+@Composable
+private fun Hero(
+    state: HomeUiState, send: (HomeEvent) -> Unit, featured: HomeFeature,
+    onNext: (() -> Unit)?, height: Dp, drift: (() -> Float)?, blur: Boolean, crossfade: Boolean,
+) {
+    val (title, description) = featured.item.display()
+    Box(Modifier.fillMaxWidth().height(height)) {
+        if (featured.resume || !crossfade) HeroBackdrop(featured, drift, blur)
         if (!featured.resume) {
             Row(Modifier.align(Alignment.BottomEnd).offset(x = 12.dp).padding(bottom = heroTextBottom(height) + 35.dp)) {
                 repeat(2) {
@@ -592,29 +596,30 @@ internal fun BoxScope.HeroNext(height: Dp, onNext: (() -> Unit)?) {
         tint = heroInk().copy(alpha = .65f), size = 18.dp)
 }
 
-/** Cuadrícula inclinada recortada por la página. O(c), con un máximo de doce portadas. */
+// Primero el centro y sus vecinos visibles. Las esquinas recortadas se llenan al final.
+private val MosaicSlots = listOf(0 to 0, -1 to 0, 1 to 0, 0 to 1, 0 to -1, -1 to 1, -1 to -1, 1 to 1)
+private val WideMosaicSlots = listOf(0 to 0, -1 to 0, 1 to 0, -2 to 0, 0 to 1, 1 to 1, -1 to -1, 2 to 0)
+
+/** Cuadrícula inclinada. O(c), con una tarjeta por imagen y la portada principal siempre centrada. */
 @Composable
 private fun HeroMosaic(covers: List<String>, tier: PerformanceTier) {
     if (covers.isEmpty()) return
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val tile = (maxWidth * .44f).coerceAtMost(maxHeight * .53f)
-        val gap = tile * (.05f / .44f)
-        val columns = if (maxWidth > maxHeight * 1.6f) 4 else 3
-        val rows = if (tier == PerformanceTier.MINIMAL) 2 else 3
+        val step = tile + tile * (.05f / .44f)
+        val wide = maxWidth > maxHeight * 1.6f
+        val slots = if (wide) WideMosaicSlots else MosaicSlots
         val shape = RoundedCornerShape(tile * .14f)
-        Column(
-            Modifier.requiredSize(tile * columns + gap * (columns - 1), tile * rows + gap * (rows - 1))
+        Box(
+            Modifier.requiredSize(tile + step * (if (wide) 4 else 2), tile + step * 2)
                 .offset(x = maxWidth * .06f, y = maxHeight * -.14f)
                 .graphicsLayer { rotationZ = -17f },
-            verticalArrangement = Arrangement.spacedBy(gap),
+            contentAlignment = Alignment.Center,
         ) {
-            repeat(rows) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    repeat(columns) { column ->
-                        Artwork(covers[(row * columns + column + row) % covers.size], Modifier.size(tile), shape,
-                            sizePx = if (tier == PerformanceTier.FULL) 360 else 220)
-                    }
-                }
+            repeat(covers.size) { index ->
+                val (column, row) = slots[index]
+                Artwork(covers[index], Modifier.offset(x = step * column, y = step * row).size(tile), shape,
+                    sizePx = if (tier == PerformanceTier.FULL) 360 else 220)
             }
         }
     }
