@@ -76,6 +76,17 @@ internal object SoundMixerDefaultMigration : DataMigration<UserSettings> {
     override suspend fun cleanUp() = Unit
 }
 
+/** Activa una vez las transiciones automáticas en instalaciones anteriores; después respeta la elección del usuario. */
+internal object TransitionDefaultMigration : DataMigration<UserSettings> {
+    override suspend fun shouldMigrate(currentData: UserSettings): Boolean = !currentData.transitionDefaultMigrated
+
+    override suspend fun migrate(currentData: UserSettings): UserSettings = if (shouldMigrate(currentData)) {
+        currentData.copy(crossfadeSeconds = 5, transitionStyle = "auto", transitionDefaultMigrated = true)
+    } else currentData
+
+    override suspend fun cleanUp() = Unit
+}
+
 @Singleton
 class DataStoreSettingsRepository @Inject constructor(private val store: DataStore<UserSettings>) : SettingsRepository {
     override val settings: Flow<UserSettings> = store.data
@@ -85,6 +96,7 @@ class DataStoreSettingsRepository @Inject constructor(private val store: DataSto
         store.updateData { current ->
             PlayerLayoutMigration.migrate(transform(current)).copy(
                 soundMixerDefaultMigrated = current.soundMixerDefaultMigrated,
+                transitionDefaultMigrated = current.transitionDefaultMigrated,
             )
         }
     }
@@ -101,7 +113,7 @@ abstract class DataStoreModule {
         fun dataStore(@ApplicationContext context: Context): DataStore<UserSettings> = DataStoreFactory.create(
             serializer = UserSettingsSerializer,
             corruptionHandler = ReplaceFileCorruptionHandler { UserSettings() },
-            migrations = listOf(PlayerLayoutMigration, SoundMixerDefaultMigration),
+            migrations = listOf(PlayerLayoutMigration, SoundMixerDefaultMigration, TransitionDefaultMigration),
             produceFile = { File(context.filesDir, "datastore/settings.pb") },
         )
     }

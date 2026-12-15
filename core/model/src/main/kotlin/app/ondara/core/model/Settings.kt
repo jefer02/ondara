@@ -13,7 +13,8 @@ data class UserSettings(
     /** Calidad de streaming en redes sin medición, normalmente Wi-Fi. */
     val streamQuality: AudioQuality = AudioQuality.HIGH,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
-    val crossfadeSeconds: Int = 0,
+    /** Transiciones activas por defecto en modo Automático (ver [transitionStyle]). */
+    val crossfadeSeconds: Int = 5,
     val normalizeVolume: Boolean = true,
     val skipSilence: Boolean = false,
     val equalizer: EqualizerSettings = EqualizerSettings(),
@@ -91,7 +92,7 @@ data class UserSettings(
     /** El usuario cambió a mano «Clip de fondo»: en MINIMAL solo se reproduce el vídeo si lo activó él. */
     val videoBackgroundExplicit: Boolean = false,
     val audioProviderOrder: List<String> = emptyList(),
-    val transitionStyle: String = "manual",
+    val transitionStyle: String = "auto",
     val audioLab: AudioLabSettings = AudioLabSettings(),
     // Campos 55 y 56 reservados para leer preferencias y copias anteriores.
     @SerialName("autoMix")
@@ -102,6 +103,8 @@ data class UserSettings(
     val soundMixer: SoundMixerSettings = SoundMixerSettings(),
     val automaticGaplessAlbums: Boolean = true,
     val soundMixerDefaultMigrated: Boolean = false,
+    /** Las transiciones automáticas ya se activaron una vez en una instalación existente. */
+    val transitionDefaultMigrated: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

@@ -104,8 +104,26 @@ class SerializerTest {
         val oldImport = byteArrayOf(0xC8.toByte(), 0x03, 0x01)
         val old = UserSettingsSerializer.readFrom(ByteArrayInputStream(oldAuto + oldGenre + oldImport))
         assertEquals(SoundMixerSettings(), old.soundMixer)
-        assertEquals(0, old.crossfadeSeconds)
+        assertEquals(UserSettings().crossfadeSeconds, old.crossfadeSeconds)
         assertTrue(old.importBannerDismissed)
+    }
+
+    @Test
+    fun `las transiciones automaticas se activan una vez y conservan la eleccion posterior`() = runTest {
+        assertEquals(5, UserSettingsSerializer.defaultValue.crossfadeSeconds)
+        assertEquals("auto", UserSettingsSerializer.defaultValue.transitionStyle)
+        val old = UserSettings(crossfadeSeconds = 0, transitionStyle = "manual")
+        val migrated = TransitionDefaultMigration.migrate(old)
+        assertEquals(5, migrated.crossfadeSeconds)
+        assertEquals("auto", migrated.transitionStyle)
+        assertTrue(migrated.transitionDefaultMigrated)
+
+        val choice = migrated.copy(crossfadeSeconds = 0)
+        val out = ByteArrayOutputStream()
+        UserSettingsSerializer.writeTo(choice, out)
+        val restored = UserSettingsSerializer.readFrom(ByteArrayInputStream(out.toByteArray()))
+        assertFalse(TransitionDefaultMigration.shouldMigrate(restored))
+        assertEquals(choice, TransitionDefaultMigration.migrate(restored))
     }
 
     @Test
