@@ -1,0 +1,111 @@
+package app.ondara
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
+import app.ondara.core.designsystem.component.OndaraDialog
+import app.ondara.core.designsystem.component.Text
+import app.ondara.core.designsystem.theme.OndaraTheme
+
+/** Novedades de una versión, tal como se muestran tras actualizar. La versión nueva va primero en [RELEASE_NOTES]. */
+internal data class ReleaseNotes(val version: String, val code: Int, val items: List<String>)
+
+internal val RELEASE_NOTES = listOf(
+    ReleaseNotes(
+        "0.3.11", 3011,
+        listOf(
+            "Controla Ondara desde tu reloj (Galaxy Watch y Wear OS): pausa, siguiente y anterior ya funcionan.",
+            "El reloj muestra el título, el artista y la portada de la canción de fondo.",
+            "El reproductor expandido ocupa toda la pantalla, sin la hora ni la batería. Desliza desde arriba para verlas.",
+            "El carrusel de Inicio muestra portadas variadas y propias de cada playlist, álbum o artista.",
+            "Al actualizar, Ondara te enseña las novedades de cada versión.",
+        ),
+    ),
+    ReleaseNotes(
+        "0.3.10", 3010,
+        listOf(
+            "Mezclador de sonido y transición automática entre canciones, activada por defecto.",
+            "Las canciones con un ritmo compatible se enlazan sincronizando el tempo.",
+            "Inicio estrena Replay, un carrusel automático con reproducción aleatoria e importación de música desde tus cuentas.",
+            "Ondara se adapta al tamaño de la ventana: pantalla dividida, ventana flotante y tablets.",
+            "Reproductor con mejores transiciones, letras que resaltan la línea actual y recuperación del vídeo.",
+            "Corregidas las canciones de YouTube que se cortaban a los pocos segundos.",
+            "Los controles de la notificación, auriculares y pantalla de bloqueo responden mejor.",
+            "Mejor contraste del texto en el tema oscuro e informes de fallos guardados en el teléfono.",
+        ),
+    ),
+)
+
+private const val PREFS = "ondara_whats_new"
+private const val SEEN = "seen_version_code"
+
+/** Notas de las versiones posteriores a [seenCode] hasta [installedCode] (la más nueva primero). O(n). */
+internal fun pendingNotes(seenCode: Int, installedCode: Int, notes: List<ReleaseNotes> = RELEASE_NOTES): List<ReleaseNotes> =
+    notes.filter { it.code in (seenCode + 1)..installedCode }
+
+/**
+ * Muestra una vez las novedades tras actualizar. Si la app venía de una versión sin este aviso, enseña también las
+ * de la versión anterior. En una instalación nueva no se muestra nada.
+ */
+@Composable
+internal fun WhatsNewPrompt() {
+    val context = LocalContext.current
+    var notes by remember { mutableStateOf(initialNotes(context)) }
+    if (notes.isEmpty()) return
+    fun close() {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt(SEEN, BuildConfig.VERSION_CODE) }
+        notes = emptyList()
+    }
+    OndaraDialog(
+        title = "Novedades de Ondara",
+        confirmText = "Entendido",
+        dismissText = "Cerrar",
+        onDismiss = ::close,
+        onConfirm = ::close,
+    ) {
+        notes.forEachIndexed { index, release ->
+            if (index > 0) Spacer(Modifier.height(OndaraTheme.spacing.lg))
+            Text("Versión ${release.version}", style = OndaraTheme.type.title)
+            Spacer(Modifier.height(OndaraTheme.spacing.sm))
+            NoteList(release.items)
+        }
+    }
+}
+
+@Composable
+internal fun NoteList(items: List<String>) {
+    Column {
+        items.forEach { item ->
+            Row {
+                Text("•", color = OndaraTheme.colors.accent)
+                Spacer(Modifier.width(OndaraTheme.spacing.sm))
+                Text(item, color = OndaraTheme.colors.onMuted)
+            }
+            Spacer(Modifier.height(OndaraTheme.spacing.xs))
+        }
+    }
+}
+
+private fun initialNotes(context: Context): List<ReleaseNotes> {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    if (prefs.contains(SEEN)) return pendingNotes(prefs.getInt(SEEN, 0), BuildConfig.VERSION_CODE)
+    val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+    val updated = info != null && info.lastUpdateTime > info.firstInstallTime
+    if (!updated) {
+        prefs.edit { putInt(SEEN, BuildConfig.VERSION_CODE) }
+        return emptyList()
+    }
+    // Primera versión con este aviso: también la anterior, cuyas novedades nadie vio.
+    return RELEASE_NOTES.filter { it.code <= BuildConfig.VERSION_CODE }.take(2)
+}

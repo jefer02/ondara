@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.ondara.core.designsystem.component.OndaraDialog
+import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.theme.OndaraTheme
 import java.io.File
 import java.io.IOException
@@ -61,11 +63,29 @@ internal data class GithubRelease(
     @SerialName("tag_name") val tag: String,
     val draft: Boolean = false,
     val prerelease: Boolean = false,
+    val body: String? = null,
     val assets: List<ReleaseAsset> = emptyList(),
 )
 
 /** [checksumUrl]: `SHA256SUMS.txt` del mismo release, si existe; el APK descargado debe coincidir. */
-internal data class AppUpdate(val version: String, val downloadUrl: String, val checksumUrl: String? = null)
+/** [notes]: novedades del release (viñetas de su descripción), para enseñarlas antes de actualizar. */
+internal data class AppUpdate(
+    val version: String,
+    val downloadUrl: String,
+    val checksumUrl: String? = null,
+    val notes: List<String> = emptyList(),
+)
+
+private const val MAX_NOTES = 10
+
+/** Viñetas (`- ` o `* `) de la descripción de un release, sin formato Markdown. O(n). */
+internal fun releaseHighlights(body: String?): List<String> = body.orEmpty().lineSequence()
+    .map { it.trim() }
+    .filter { it.startsWith("- ") || it.startsWith("* ") }
+    .map { it.drop(2).replace("**", "").replace("`", "").trim() }
+    .filter { it.isNotEmpty() }
+    .take(MAX_NOTES)
+    .toList()
 
 /** O(n) en el tamaño del JSON. Solo acepta versiones estables y APK del repositorio oficial. */
 internal fun parseAppUpdate(body: String, installedCode: Int): AppUpdate? {
@@ -82,7 +102,7 @@ internal fun parseAppUpdate(body: String, installedCode: Int): AppUpdate? {
     val sumsUrl = "$DOWNLOAD_PREFIX${release.tag}/$CHECKSUMS"
     val sums = release.assets.firstOrNull { it.name == CHECKSUMS && it.downloadUrl == sumsUrl }?.downloadUrl
     return release.assets.firstOrNull { it.name == name && it.downloadUrl == url }
-        ?.let { AppUpdate(version, url, sums) }
+        ?.let { AppUpdate(version, url, sums, releaseHighlights(release.body)) }
 }
 
 /** Hash esperado de [fileName] en un `SHA256SUMS.txt` (formato de `sha256sum`). O(n). */
@@ -291,7 +311,13 @@ internal fun AppUpdatePrompt(manualRequest: Int = 0) {
             dismissText = "Más tarde",
             onDismiss = ::close,
             onConfirm = ::start,
-        )
+        ) {
+            if (available.notes.isNotEmpty()) {
+                Text("Novedades", style = OndaraTheme.type.title)
+                Spacer(Modifier.height(OndaraTheme.spacing.sm))
+                NoteList(available.notes)
+            }
+        }
         is UpdateStep.Downloading -> OndaraDialog(
             title = "Descargando Ondara ${available.version}",
             text = "${(current.progress * 100).toInt()} %",

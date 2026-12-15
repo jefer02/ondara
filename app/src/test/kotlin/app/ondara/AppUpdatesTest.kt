@@ -49,4 +49,22 @@ class AppUpdatesTest {
         assertNull(expectedSha256("nohash  Ondara-0.2.0.apk", "Ondara-0.2.0.apk"))
         assertNull(expectedSha256(sums, "Ondara-0.3.0.apk"))
     }
+
+    @Test fun releaseBodyBulletsBecomeUpdateNotes() {
+        val body = "## Novedades\n\n- **Reloj**: controles\n* Portada `nueva`\nTexto suelto\n\n**Full Changelog**: enlace"
+        assertEquals(listOf("Reloj: controles", "Portada nueva"), releaseHighlights(body))
+        assertEquals(emptyList<String>(), releaseHighlights(null))
+        val notes = """{"tag_name":"v0.2.0","body":"- Uno","assets":[{"name":"Ondara-0.2.0.apk","browser_download_url":"https://github.com/jefer02/ondara/releases/download/v0.2.0/Ondara-0.2.0.apk"}]}"""
+        assertEquals(listOf("Uno"), parseAppUpdate(notes, 1000)?.notes)
+    }
+
+    @Test fun whatsNewShowsOnlyVersionsAfterTheLastSeen() {
+        assertEquals(listOf("0.3.11"), pendingNotes(3010, 3011).map { it.version })
+        assertEquals(listOf("0.3.11", "0.3.10"), pendingNotes(3009, 3011).map { it.version })
+        assertEquals(emptyList<String>(), pendingNotes(3011, 3011).map { it.version })
+    }
+
+    @Test fun newestReleaseNotesMatchTheAppVersion() {
+        assertEquals(BuildConfig.VERSION_NAME.substringBefore('-'), RELEASE_NOTES.first().version)
+    }
 }

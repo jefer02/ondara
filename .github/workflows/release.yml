@@ -65,7 +65,13 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "dist/Ondara-$VERSION.apk"
           cd dist
           sha256sum "Ondara-$VERSION.apk" > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --generate-notes
+          NOTES="$GITHUB_WORKSPACE/release-notes/$GITHUB_REF_NAME.md"
+          if [ -f "$NOTES" ]; then
+            # Las viñetas del archivo son las novedades que la app enseña antes de actualizar.
+            gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --notes-file "$NOTES"
+          else
+            gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --generate-notes
+          fi
       - name: Eliminar firma temporal
         if: always()
         run: rm -rf "$RUNNER_TEMP/ondara-signing"

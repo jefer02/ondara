@@ -517,6 +517,7 @@ private fun OndaraRoot(
                         .imePadding()) {
                         AppScaffold(theme, state, viewModel, governor, routes, layout, onVideoVisible)
                         if (!inPip) AppUpdatePrompt(updateRequest)
+                        if (!inPip) WhatsNewPrompt()
                     }
                     if (inPip) PictureInPictureVideo()
                 }
