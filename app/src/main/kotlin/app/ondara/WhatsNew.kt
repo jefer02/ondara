@@ -23,6 +23,14 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.12", 3012,
+        listOf(
+            "Corregidas las canciones que no sonaban con «La reproducción falló temporalmente» o «El contenido no está disponible».",
+            "Si una canción no carga, Ondara la reintenta sola y, si sigue fallando, pasa a la siguiente en vez de quedarse parada.",
+            "La primera canción al abrir la app ya no da error mientras se prepara la conexión con YouTube.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.11", 3011,
         listOf(
             "Controla Ondara desde tu reloj (Galaxy Watch y Wear OS): pausa, siguiente y anterior ya funcionan.",
