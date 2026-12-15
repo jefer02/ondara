@@ -162,15 +162,23 @@ interface AccountRepository {
     suspend fun removeYouTubeAccount(id: String)
 
     /** Modo oficial (PKCE): URL que hay que abrir en una Custom Tab. */
-    suspend fun spotifyAuthorizationUrl(): String
+    suspend fun spotifyAuthorizationUrl(autoSync: Boolean = true): String
 
     /** Canjea el redirect `ondara://spotify-callback?...`. */
-    suspend fun completeSpotifyAuthorization(callbackUri: String): SpotifyAccount
+    suspend fun completeSpotifyAuthorization(callbackUri: String): SpotifyAuthorizationResult
 
     /** Modo experimental: cookie `sp_dc` capturada en el WebView. */
     suspend fun connectSpotifyWithCookie(spDc: String): SpotifyAccount
     suspend fun disconnectSpotify()
 }
+
+/** Mantiene la decisión de importar tomada al iniciar el flujo PKCE. */
+data class SpotifyAuthorizationResult(val account: SpotifyAccount, val autoSync: Boolean)
+
+/** Error de importación con texto apto para mostrar al usuario. */
+class LibraryImportException(message: String) : IllegalStateException(message)
+
+enum class LibraryAccountSource { YOUTUBE, SPOTIFY }
 
 /** Importación y sincronización de las bibliotecas de las cuentas conectadas. */
 interface SyncRepository {
@@ -184,6 +192,9 @@ interface SyncRepository {
 
     /** Trabajo real de sincronización; lo invoca el `Worker`. */
     suspend fun runSync()
+
+    /** Importa la cuenta elegida en la corrutina del llamador y emite su avance. */
+    suspend fun importAccount(source: LibraryAccountSource, onProgress: (SyncProgress) -> Unit)
 
     fun unmatched(): Flow<List<UnmatchedTrack>>
 

@@ -124,6 +124,26 @@ class InnerTubeAccountTest {
     }
 
     @Test
+    fun `la biblioteca convierte el grid de álbumes y la continuación de artistas`() {
+        val albums = Json.parseToJsonElement(
+            """{"contents":{"gridRenderer":{"items":[{"musicTwoRowItemRenderer":{
+                "title":{"runs":[{"text":"Luz"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_fixture","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}
+            }}]}}}""",
+        ).jsonObject
+        val artists = Json.parseToJsonElement(
+            """{"continuationContents":{"musicShelfContinuation":{"contents":[{"musicResponsiveListItemRenderer":{
+                "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Aurora"}]}}}],
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"UC_fixture","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}
+            }}],"continuations":[{"nextContinuationData":{"continuation":"pagina2"}}]}}}""",
+        ).jsonObject
+        assertEquals("MPREb_fixture", (InnerTubeParser.libraryItems(albums).first.single() as MusicItem.AlbumItem).album.id)
+        val (items, next) = InnerTubeParser.libraryItems(artists)
+        assertEquals("UC_fixture", (items.single() as MusicItem.ArtistItem).artist.id)
+        assertEquals("pagina2", next)
+    }
+
+    @Test
     fun `history flattens the day shelves without duplicates`() {
         val songs = InnerTubeParser.history(fixture("history"))
         assertEquals(listOf("5NV6Rdv1a3I", "fJ9rUzIMcZQ", "kJQP7kiw5Fk"), songs.map { it.id })

@@ -4,6 +4,7 @@ import app.ondara.core.model.AlbumPage
 import app.ondara.core.model.ArtistPage
 import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.MoodCategory
+import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistPage
 import app.ondara.core.model.SearchFilter
@@ -162,19 +163,22 @@ class InnerTubeClient(
 
     suspend fun artist(browseId: String): ArtistPage = InnerTubeParser.artist(browseId, call("browse") { put("browseId", browseId) })
 
-    /** [playlistId] con o sin prefijo `VL`. Sigue las continuaciones hasta [maxSongs]. */
+    /** Recoge las pistas en orden con O(n) trabajo local. [Int.MAX_VALUE] exige leer la lista completa. */
     suspend fun playlist(playlistId: String, maxSongs: Int = 500): PlaylistPage {
         val id = playlistId.removePrefix("VL")
-        var page = InnerTubeParser.playlist(id, call("browse") { put("browseId", "VL$id") })
-        var token = page.continuation
-        val seen = mutableSetOf<String>()
-        while (token != null && page.songs.size < maxSongs && seen.add(token)) {
-            val more = playlistContinuation(token)
-            if (more.first.isEmpty()) break
-            page = page.copy(songs = page.songs + more.first, continuation = more.second)
-            token = more.second
+        val first = InnerTubeParser.playlist(id, call("browse") { put("browseId", "VL$id") })
+        var token = first.continuation
+        if (token == null || first.songs.size >= maxSongs) return first
+        val songs = first.songs.toMutableList()
+        val seen = HashSet<String>()
+        while (token != null && songs.size < maxSongs && seen.add(token)) {
+            val (more, next) = playlistContinuation(token)
+            if (more.isEmpty() && maxSongs != Int.MAX_VALUE) break
+            songs.addAll(more)
+            token = next
         }
-        return page
+        check(maxSongs != Int.MAX_VALUE || token == null) { "No se pudo leer la playlist completa." }
+        return first.copy(songs = songs, continuation = token)
     }
 
     suspend fun playlistContinuation(token: String): Pair<List<Song>, String?> =
@@ -231,20 +235,31 @@ class InnerTubeClient(
      *
      * O(n) sobre el total de playlists; como mucho [MAX_LIBRARY_PAGES] peticiones.
      */
-    suspend fun libraryPlaylists(): List<Playlist> {
-        var page = InnerTubeParser.libraryPlaylists(call("browse") { put("browseId", "FEmusic_liked_playlists") })
-        val playlists = LinkedHashMap<String, Playlist>()
-        page.first.forEach { playlists.putIfAbsent(it.id, it) }
+    suspend fun libraryPlaylists(): List<Playlist> =
+        collectLibrary("FEmusic_liked_playlists", InnerTubeParser::libraryPlaylists, Playlist::id)
+
+    suspend fun libraryAlbums(): List<MusicItem.AlbumItem> =
+        collectLibrary("FEmusic_liked_albums", InnerTubeParser::libraryItems, MusicItem::key).filterIsInstance<MusicItem.AlbumItem>()
+
+    suspend fun librarySubscriptions(): List<MusicItem.ArtistItem> =
+        collectLibrary("FEmusic_library_corpus_artists", InnerTubeParser::libraryItems, MusicItem::key).filterIsInstance<MusicItem.ArtistItem>()
+
+    /** O(n) sobre los elementos recibidos. Un cursor incompleto nunca se trata como una biblioteca vacía. */
+    private suspend fun <T> collectLibrary(
+        browseId: String, parse: (JsonObject) -> Pair<List<T>, String?>, key: (T) -> String,
+    ): List<T> {
+        val items = LinkedHashMap<String, T>()
         val seen = HashSet<String>()
-        var pages = 1
-        var token = page.second
-        // `seen` corta un posible bucle si el servidor repitiera el mismo token.
-        while (token != null && seen.add(token) && pages++ < MAX_LIBRARY_PAGES) {
-            page = InnerTubeParser.libraryPlaylists(call("browse", continuation = token) {})
-            page.first.forEach { playlists.putIfAbsent(it.id, it) }
-            token = page.second
-        }
-        return playlists.values.toList()
+        var token: String? = null
+        do {
+            val (page, next) = parse(call("browse", continuation = token) { put("browseId", browseId) })
+            page.forEach { items.putIfAbsent(key(it), it) }
+            token = next
+            check(token == null || (seen.add(token) && seen.size < MAX_LIBRARY_PAGES)) {
+                "No se pudo completar la lectura de la biblioteca de YouTube Music."
+            }
+        } while (token != null)
+        return items.values.toList()
     }
 
     /** "Me gusta" de la cuenta (playlist `LM`), hasta [maxSongs]. */

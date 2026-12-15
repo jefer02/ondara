@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 
@@ -43,6 +46,30 @@ class HomeMochyTest {
         assertFalse(carouselCanAdvance(2, true, true, true, false, false))
         assertFalse(carouselCanAdvance(2, true, true, false, true, false))
         assertFalse(carouselCanAdvance(2, true, true, false, false, true))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `la cuenta se cancela al pausar y empieza despues de la transicion`() = runTest {
+        val pages = MutableStateFlow<Int?>(0)
+        val advances = mutableListOf<Int>()
+        backgroundScope.launch {
+            observeCarouselCountdown(pages, 3, onCounting = {}) { advances.add(it) }
+        }
+        runCurrent()
+        advanceTimeBy(3_999)
+        pages.value = null
+        runCurrent()
+        advanceTimeBy(1_150)
+        assertTrue(advances.isEmpty())
+        pages.value = 1
+        runCurrent()
+        advanceTimeBy(3_999)
+        assertTrue(advances.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(2), advances)
+        assertEquals(9_149L, testScheduler.currentTime)
     }
 
     @Test
@@ -86,7 +113,10 @@ class HomeMochyTest {
         assertEquals("Continuar", heroLabel(recent))
         assertEquals(song, recent.heroSong)
         val other = song.copy(id = "b", title = "Luz")
-        val playing = recent.copy(nowPlaying = other)
+        val paused = recent.copy(nowPlaying = other)
+        assertEquals("Continuar", heroLabel(paused))
+        assertEquals(other, paused.heroSong)
+        val playing = paused.copy(isPlaying = true)
         assertEquals("En reproducción", heroLabel(playing))
         assertEquals(other, playing.heroSong)
     }

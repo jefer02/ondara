@@ -68,12 +68,12 @@ class SettingsViewModel @Inject constructor(
     override fun onEvent(event: SettingsEvent) {
         when (event) {
             is SettingsEvent.Update -> viewModelScope.launch { repository.update(event.transform) }
-            is SettingsEvent.ImportYouTube -> task("Importando playlist…") {
+            is SettingsEvent.ImportYouTube -> task("Importando playlist…", "No se pudo importar la playlist. Comprueba el enlace y el acceso.") {
                 val result = imports.importYouTubePlaylist(event.url)
                 emit(SettingsEffect.Message("Importadas ${result.matched} canciones"))
                 emit(SettingsEffect.Navigate(Nav.Playlist(result.playlistId)))
             }
-            is SettingsEvent.ImportCsv -> task("Buscando canciones…") {
+            is SettingsEvent.ImportCsv -> task("Buscando canciones…", "No se pudo importar el CSV. Comprueba las columnas de título y artista.") {
                 val result = imports.importCsv(event.name, event.csv) { done, total -> setState { copy(busy = "Buscando canciones… $done / $total") } }
                 emit(SettingsEffect.Message("Encontradas ${result.matched} de ${result.total} canciones"))
                 emit(SettingsEffect.Navigate(Nav.Playlist(result.playlistId)))
@@ -87,7 +87,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     /** Ejecuta una operación larga mostrando progreso y convirtiendo los errores en un aviso. */
-    private fun task(label: String, block: suspend () -> Unit) {
+    private fun task(label: String, importError: String? = null, block: suspend () -> Unit) {
         if (state.value.busy != null) return
         setState { copy(busy = label) }
         viewModelScope.launch {
@@ -96,7 +96,7 @@ class SettingsViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emit(SettingsEffect.Message(e.message ?: "Algo salió mal"))
+                emit(SettingsEffect.Message(importError ?: e.message ?: "Algo salió mal"))
             } finally {
                 setState { copy(busy = null) }
             }

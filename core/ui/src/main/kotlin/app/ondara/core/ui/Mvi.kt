@@ -52,6 +52,7 @@ sealed interface Nav {
     data object ThemeEditor : Nav
     data object Showcase : Nav
     data object Login : Nav
+    data object LoginForImport : Nav
 
     // ---- v2 ----
     /** Abre la hoja de Cuenta (avatar del encabezado). */
@@ -62,10 +63,12 @@ sealed interface Nav {
     data object News : Nav
     data object Radio : Nav
     data object SpotifyConnect : Nav
+    data object SpotifyConnectForImport : Nav
     data object Unmatched : Nav
     data object Downloads : Nav
     data object CheckUpdates : Nav
     data object About : Nav
+    data object LastCrash : Nav
     data object PlayerSettings : Nav
     data object AudioLabSpeed : Nav
     data object AudioEqualizer : Nav
@@ -82,6 +85,7 @@ sealed interface Nav {
     data object Stage : Nav
     data object Mixer : Nav
     data object CrossmixSettings : Nav
+    data class ImportMusic(val source: String) : Nav
     data object AudioEngine : Nav
     data object SignalPath : Nav
 

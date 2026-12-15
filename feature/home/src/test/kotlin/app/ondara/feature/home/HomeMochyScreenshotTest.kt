@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,9 +31,11 @@ import app.ondara.core.model.MusicItem
 import app.ondara.core.model.HomeShelf
 import app.ondara.core.model.PersonalHome
 import app.ondara.core.model.Playlist
+import app.ondara.core.model.PerformanceTier
 import app.ondara.core.model.Song
 import app.ondara.core.model.UserSettings
 import app.ondara.core.ui.LocalMixCoverDispatcher
+import app.ondara.core.ui.Nav
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -116,8 +119,6 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         val songs = songs()
         capturar(estado(songs).copy(nowPlaying = songs.first(), isPlaying = true), "playing")
         compose.scrollHomeTo("hero")
-        compose.onNodeWithContentDescription("Siguiente destacado").performClick()
-        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("En reproducción").assertIsDisplayed()
         compose.onNodeWithText("Otra frecuencia - Aurora").assertIsDisplayed()
         compose.onNodeWithText("Pausa").assertIsDisplayed()
@@ -129,10 +130,11 @@ class HomeMochyScreenshotTest(private val appearance: String) {
     fun continuar() {
         capturar(estado(songs()), "continue")
         compose.scrollHomeTo("hero")
-        compose.onNodeWithContentDescription("Siguiente destacado").performClick()
-        compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithText("Continuar").assertIsDisplayed()
         compose.onNodeWithText("Reproducir").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Siguiente destacado").performClick()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("Reproducciones aleatorias").assertIsDisplayed()
     }
 
     @Test
@@ -196,6 +198,67 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-mdpi")
+    fun carruselRetratoLigero() = capturarTipos(PerformanceTier.LIGHT, replay = true)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-mdpi")
+    fun carruselRetratoCompleto() = capturarTipos(PerformanceTier.FULL, replay = true)
+
+    @Test
+    @Config(qualifiers = "w300dp-h400dp-mdpi")
+    fun carruselCompacto() = capturarTipos(PerformanceTier.LIGHT)
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-mdpi")
+    fun carruselHorizontal() = capturarTipos(PerformanceTier.LIGHT)
+
+    @Test
+    @Config(qualifiers = "w2560dp-h1600dp-land-mdpi")
+    fun carruselTableta() = capturarTipos(PerformanceTier.FULL)
+
+    private fun capturarTipos(policy: PerformanceTier, replay: Boolean = false) {
+        val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).withAppearance(appearance)
+        val songs = songs()
+        val initial = estado(songs)
+        val state = if (replay) initial.copy(personal = initial.personal.copy(replay = songs, replayYear = 2026)) else initial
+        val events = mutableListOf<HomeEvent>()
+        compose.setContent {
+            OndaraTheme(spec, reduceMotion = false, animateColors = false, tier = policy) {
+                OndaraBackground { HomeContent(state, events::add, greetingText = "Buenos días") }
+            }
+        }
+        compose.mainClock.advanceTimeBy(256)
+        val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val carousel = compose.onNodeWithContentDescription("Carrusel de Inicio")
+        assertTrue(carousel.fetchSemanticsNode().boundsInRoot.width <= minOf(window.width, 961f))
+        val slides = buildList {
+            if (replay) add(Triple("Tu Replay 2026", "Ver", "replay"))
+            add(Triple("Continuar", "Reproducir", "continuar"))
+            add(Triple("Reproducciones aleatorias", "¡¡girar!!", "azar"))
+            add(Triple("Mix Descubrir", "Abrir", "destacado"))
+        }
+        for ((title, action, name) in slides) {
+            val label = hasText(title)
+            val heroLabel = if (name == "destacado") label and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) else label
+            compose.onNode(heroLabel).assertIsDisplayed()
+            compose.onNodeWithText(action).assertIsDisplayed()
+            if (name == "replay") {
+                compose.onNodeWithText("Ver").performClick()
+                compose.runOnIdle { assertEquals(HomeEvent.Navigate(Nav.Playlist(MixIds.REPLAY)), events.last()) }
+                compose.onNodeWithText("Compartir").assertIsDisplayed().performClick()
+                compose.runOnIdle { assertEquals(HomeEvent.ShareReplay, events.last()) }
+            }
+            compose.onNodeWithContentDescription("Abrir perfil").assertIsDisplayed()
+            compose.onRoot().captureRoboImage(
+                "build/outputs/roborazzi/hero_${window.width.toInt()}x${window.height.toInt()}_${appearance.lowercase()}_${policy.name.lowercase()}_$name.png",
+            )
+            compose.onNodeWithContentDescription("Siguiente destacado").performClick()
+            compose.mainClock.advanceTimeBy(1_300)
+        }
+    }
+
     private fun capturar(state: HomeUiState, name: String, onEvent: (HomeEvent) -> Unit = {}) {
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText()).withAppearance(appearance)
         compose.setContent {
@@ -242,7 +305,6 @@ class HomeMochyScreenshotTest(private val appearance: String) {
         fun appearances() = listOf("DARK", "LIGHT")
     }
 }
-
 
 internal fun ComposeContentTestRule.scrollHomeTo(key: String) {
     onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasScrollToIndexAction())

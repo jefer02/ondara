@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import app.ondara.core.designsystem.component.*
 import app.ondara.core.designsystem.icon.Icon
@@ -107,6 +106,7 @@ internal fun ImportProgress(progress: SyncProgress) {
 fun SpotifyConnectScreen(
     onNavigate: (Nav) -> Unit,
     modifier: Modifier = Modifier,
+    forImport: Boolean = false,
     viewModel: SpotifyConnectViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -121,8 +121,11 @@ fun SpotifyConnectScreen(
         }
     }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.accounts.spotify, state.busy, forImport) {
+        if (forImport && state.accounts.spotify != null && !state.busy) event(AccountEvent.Navigate(Nav.Back))
+    }
     if (state.spotifyWebLogin && state.accounts.spotify == null) {
-        SpotifyWebLogin(state.busy, event, modifier, onAlternative = {
+        SpotifyWebLogin(state.busy, event, modifier, autoSync = !forImport, onAlternative = {
             event(AccountEvent.CloseSpotifyLogin)
             showAdvanced = true
         })
@@ -148,7 +151,7 @@ fun SpotifyConnectScreen(
                         if (showAdvanced) "Ocultar conexión con Client ID" else "Conexión con Client ID",
                         { showAdvanced = !showAdvanced }, style = ButtonStyle.GHOST,
                     )
-                    if (showAdvanced) SpotifyClientIdSettings(state, event)
+                    if (showAdvanced) SpotifyClientIdSettings(state, !forImport, event)
                 }
                 ErrorMessage(state.error)
             }
@@ -157,9 +160,9 @@ fun SpotifyConnectScreen(
 }
 
 @Composable
-private fun SpotifyClientIdSettings(state: AccountUiState, event: (AccountEvent) -> Unit) {
+private fun SpotifyClientIdSettings(state: AccountUiState, autoSync: Boolean, event: (AccountEvent) -> Unit) {
     Text("En Spotify for Developers, crea una app con Web API y añade ondara://spotify-callback como Redirect URI.")
     OndaraButton("Abrir Spotify for Developers", { event(AccountEvent.Developers) }, style = ButtonStyle.GHOST)
     OndaraTextField(state.settings.spotifyClientId, { event(AccountEvent.ClientId(it)) }, placeholder = "Client ID")
-    OndaraButton("Conectar con Client ID", { event(AccountEvent.Authorize) }, enabled = !state.busy)
+    OndaraButton("Conectar con Client ID", { event(AccountEvent.Authorize(autoSync)) }, enabled = !state.busy)
 }

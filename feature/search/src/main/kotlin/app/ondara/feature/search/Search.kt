@@ -58,6 +58,7 @@ import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.LruMap
 import app.ondara.core.domain.SearchQuery
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.playSelectedSong
 import app.ondara.core.domain.Resource
 import app.ondara.core.model.MoodCategory
 import app.ondara.core.model.LiveSuggestions
@@ -257,7 +258,7 @@ class SearchViewModel @Inject constructor(
 
     private fun onItemAction(event: SearchEvent) {
         when (event) {
-            is SearchEvent.PlayLive -> player.play(listOf(event.song))
+            is SearchEvent.PlayLive -> player.playSelectedSong(event.song)
             is SearchEvent.QueueNext -> player.playNext(event.song)
             is SearchEvent.RemoveRecent -> viewModelScope.launch { library.removeRecentSearchItem(event.key) }
             else -> Unit

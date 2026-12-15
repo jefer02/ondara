@@ -59,6 +59,8 @@ abstract class LibraryDao {
 
     @Query("SELECT * FROM playlists") abstract suspend fun allPlaylists(): List<PlaylistEntity>
 
+    @Query("SELECT * FROM playlists WHERE id = :id") abstract suspend fun playlistEntity(id: String): PlaylistEntity?
+
     @Upsert abstract suspend fun upsertPlaylist(playlist: PlaylistEntity)
 
     @Query("UPDATE playlists SET name = :name WHERE id = :id") abstract suspend fun renamePlaylist(id: String, name: String)

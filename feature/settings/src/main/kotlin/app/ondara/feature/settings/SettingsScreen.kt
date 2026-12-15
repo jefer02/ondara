@@ -28,7 +28,6 @@ import app.ondara.core.designsystem.component.Label
 import app.ondara.core.designsystem.component.OndaraChip
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSwitch
-import app.ondara.core.designsystem.component.OndaraValueSlider
 import app.ondara.core.designsystem.component.ScreenScaffold
 import app.ondara.core.designsystem.component.SettingRow
 import app.ondara.core.designsystem.component.Skeleton
@@ -183,18 +182,8 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             SettingRow("Calidad de streaming", subtitle = "Wi-Fi: ${qualityLabel(settings.streamQuality)} · Datos: ${qualityLabel(settings.streamQualityMobile)}",
                 icon = OndaraIcons.Wave,
                 onClick = { dialog = Dialog.STREAM_QUALITY }) }
-        item(key = "automix", contentType = "setting") {
-            SettingRow("Automix", subtitle = "Sincroniza el ritmo entre canciones compatibles", icon = OndaraIcons.Shuffle) {
-                OndaraSwitch(settings.autoMix, { enabled -> update { it.copy(autoMix = enabled) } })
-            }
-        }
         item(key = "setting-5", contentType = "setting") {
-            SettingRow("Crossfade", subtitle = if (settings.crossfadeSeconds == 0) "Desactivado · reproducción sin pausas (gapless)" else "${settings.crossfadeSeconds} s · curva de igual potencia",
-                icon = OndaraIcons.Shuffle)
-            OndaraValueSlider(
-                settings.crossfadeSeconds.toFloat(), { v -> update { it.copy(crossfadeSeconds = v.toInt(), transitionStyle = "manual") } }, 0f..12f,
-                Modifier.padding(horizontal = OndaraTheme.spacing.screen), steps = 12, description = "Segundos de crossfade",
-            )
+            SettingRow("Transiciones", icon = OndaraIcons.Shuffle, onClick = { onNavigate(Nav.CrossmixSettings) })
         }
         item(key = "setting-6", contentType = "setting") {
             SettingRow("Normalizar volumen", subtitle = "Iguala la sonoridad entre canciones",
@@ -263,6 +252,9 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
         section("Importación")
+        item { SettingRow("Mostrar tarjeta de importación en Biblioteca", trailing = {
+            OndaraSwitch(!settings.importBannerDismissed, { shown -> update { it.copy(importBannerDismissed = !shown) } })
+        }) }
         item(key = "setting-12", contentType = "setting") {
             SettingRow("Importar playlist de YouTube Music", subtitle = "Pega el enlace de la playlist",
                 icon = OndaraIcons.Import,
@@ -305,10 +297,13 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         }
         section("Privacidad")
         item(key = "setting-18", contentType = "setting") {
-            SettingRow("Informes de fallos", subtitle = "Desactivado por defecto. Si lo activas, los fallos se guardan como JSON solo en tu dispositivo (carpeta crash de la app); nada se envía. Se aplica al reiniciar.",
+            SettingRow("Informes de fallos", subtitle = "Desactivado por defecto. Guarda los informes en este dispositivo para consultarlos en Último fallo. Se aplica al reiniciar.",
                 icon = OndaraIcons.Check) {
                 OndaraSwitch(settings.crashReports, { v -> update { it.copy(crashReports = v) } })
             }
+        }
+        item(key = "last-crash", contentType = "setting") {
+            SettingRow("Último fallo", icon = OndaraIcons.Info, onClick = { onNavigate(Nav.LastCrash) })
         }
         item(key = "setting-19", contentType = "setting") {
             Text(

@@ -54,6 +54,8 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.playSelectedSong
+import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
@@ -95,6 +97,7 @@ data class LibraryUiState(
     val favorites: List<Song> = emptyList(),
     val history: List<Song> = emptyList(),
     val downloads: List<DownloadInfo> = emptyList(),
+    val importBannerDismissed: Boolean = false,
 ) {
     val isEmpty: Boolean get() = listOf(playlists, saved, pins, favorites, downloads, history).all { it.isEmpty() }
 
@@ -109,6 +112,7 @@ data class LibraryUiState(
 
 sealed interface LibraryEvent {
     data class SelectTab(val tab: LibraryTab) : LibraryEvent
+    data class PlayHistorySong(val song: Song) : LibraryEvent
     data class Play(val index: Int, val shuffle: Boolean = false) : LibraryEvent
     data class CreatePlaylist(val name: String) : LibraryEvent
     data class OpenPlaylist(val id: String) : LibraryEvent
@@ -120,6 +124,8 @@ sealed interface LibraryEvent {
     data class SourceChanged(val source: PlaylistSource?) : LibraryEvent
     data class Open(val item: MusicItem) : LibraryEvent
     data object OpenAudioPicker : LibraryEvent
+    data object DismissImportBanner : LibraryEvent
+    data class OpenImport(val provider: String) : LibraryEvent
     data class PlayAudioDocument(val uri: Uri) : LibraryEvent
     data object DismissNotice : LibraryEvent
     data object ClearHistory : LibraryEvent
@@ -136,8 +142,10 @@ class LibraryViewModel @Inject constructor(
     private val library: LibraryRepository,
     private val downloads: DownloadRepository,
     private val player: PlayerController,
+    private val settings: SettingsRepository,
 ) : MviViewModel<LibraryUiState, LibraryEvent, LibraryEffect>(LibraryUiState()) {
     init {
+        viewModelScope.launch { settings.settings.collect { setState { copy(importBannerDismissed = it.importBannerDismissed) } } }
         viewModelScope.launch { library.pins().collect { setState { copy(pins = it) } } }
         viewModelScope.launch { library.saved().collect { setState { copy(saved = it) } } }
         viewModelScope.launch { library.playlists().collect { setState { copy(playlists = it) } } }
@@ -149,7 +157,10 @@ class LibraryViewModel @Inject constructor(
     @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
     override fun onEvent(event: LibraryEvent) {
         when (event) {
+            is LibraryEvent.OpenImport -> emit(LibraryEffect.Navigate(Nav.ImportMusic(event.provider)))
+            LibraryEvent.DismissImportBanner -> viewModelScope.launch { settings.update { it.copy(importBannerDismissed = true) } }
             is LibraryEvent.SelectTab -> setState { copy(tab = event.tab) }
+            is LibraryEvent.PlayHistorySong -> player.playSelectedSong(event.song)
             is LibraryEvent.Play -> player.play(
                 state.value.songs, event.index, event.shuffle, PlaybackContext("Biblioteca", state.value.tab.label),
             )
@@ -227,6 +238,12 @@ internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Un
     var creating by remember { mutableStateOf(false) }
     Box(modifier) {
         ScreenScaffold("Biblioteca", actions = { AvatarButton(onClick = { onNavigate(Nav.Account) }) }) {
+            item(key = "import-banner", contentType = "banner") {
+                LibraryImportCard(!state.importBannerDismissed, { onEvent(LibraryEvent.DismissImportBanner) }) { provider ->
+                    if (provider == "device") onEvent(LibraryEvent.OpenAudioPicker)
+                    else onEvent(LibraryEvent.OpenImport(provider))
+                }
+            }
             item(key = "history-card") {
                 val latest = state.history.firstOrNull()
                 Row(
@@ -453,7 +470,7 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = 12.dp)
                     .clip(OndaraTheme.shapes.artwork).background(OndaraTheme.colors.surfaceHigh)
-                    .pressable(onClick = { onEvent(LibraryEvent.Play(0)) }).padding(16.dp),
+                    .pressable(onClick = { onEvent(LibraryEvent.PlayHistorySong(latest)) }).padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Artwork(latest.thumbnailUrl, Modifier.size(88.dp), shape = OndaraTheme.shapes.artwork)
@@ -469,7 +486,6 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
                 OndaraButton("Reproducir", { onEvent(LibraryEvent.Play(0)) }, Modifier.weight(1f), icon = OndaraIcons.Play)
                 OndaraButton("Aleatorio", { onEvent(LibraryEvent.Play(0, shuffle = true)) }, Modifier.weight(1f), style = ButtonStyle.TONAL, icon = OndaraIcons.Shuffle)
             }
-
         }
     } else if (state.tab != LibraryTab.DOWNLOADS || state.downloads.isEmpty()) {
         item(key = "empty-${state.tab}", contentType = "empty") {
@@ -511,7 +527,8 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
         }
     }
     items(songs.size, key = { "${state.tab}-" + songs[it].id }, contentType = { "song" }) { i ->
-        SongRow(songs[i], { onEvent(LibraryEvent.Play(i)) }, entryIndex = i, onMore = { onMenu(songs[i]) }, trailing = {
+        val play = if (state.tab == LibraryTab.HISTORY) LibraryEvent.PlayHistorySong(songs[i]) else LibraryEvent.Play(i)
+        SongRow(songs[i], { onEvent(play) }, entryIndex = i, onMore = { onMenu(songs[i]) }, trailing = {
             if (state.tab == LibraryTab.DOWNLOADS) Icon(OndaraIcons.Downloaded, "Descargada", tint = OndaraTheme.colors.accent)
         })
     }
@@ -519,5 +536,4 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
         OndaraButton("Borrar historial", { onEvent(LibraryEvent.ClearHistory) },
             Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = ButtonStyle.GHOST, icon = OndaraIcons.Delete)
     }
-
 }

@@ -212,10 +212,24 @@ object InnerTubeParser {
      * Las tarjetas que no navegan a una playlist ("Nueva playlist") se descartan.
      */
     fun libraryPlaylists(json: JsonObject): Pair<List<Playlist>, String?> {
-        val grid = json.path("continuationContents", "gridContinuation") ?: json["contents"].findFirst("gridRenderer")
-        if (grid != null) return grid["items"].array.mapNotNull(::libraryPlaylist) to continuationOf(grid)
+        val (items, next) = libraryPage(json)
+        return items.mapNotNull(::libraryPlaylist) to next
+    }
+
+    fun libraryItems(json: JsonObject): Pair<List<MusicItem>, String?> {
+        val (items, next) = libraryPage(json)
+        return items.mapNotNull(::anyItem) to next
+    }
+
+    private fun libraryPage(json: JsonObject): Pair<List<JsonElement>, String?> {
+        val continuation = json["continuationContents"]
+        val contents = json["contents"]
+        val grid = continuation["gridContinuation"] ?: contents.findFirst("gridRenderer")
+        if (grid != null) return grid["items"].array to continuationOf(grid)
+        val shelf = continuation["musicShelfContinuation"] ?: contents.findFirst("musicShelfRenderer")
+        if (shelf != null) return shelf["contents"].array to continuationOf(shelf)
         val items = json.findFirst("continuationItems")
-        return items.array.mapNotNull(::libraryPlaylist) to items?.let(::continuationOf)
+        return items.array to items?.let(::continuationOf)
     }
 
     private fun libraryPlaylist(wrapper: JsonElement): Playlist? {

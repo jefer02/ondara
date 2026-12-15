@@ -1,5 +1,8 @@
 package app.ondara.feature.home
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
@@ -9,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -82,6 +86,7 @@ sealed interface HomeEvent {
     data class Navigate(val nav: Nav) : HomeEvent
     data object DismissBanner : HomeEvent
     data object PlayReplay : HomeEvent
+    data object ShareReplay : HomeEvent
     data class RollDice(val animate: Boolean) : HomeEvent
 
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
@@ -90,6 +95,7 @@ sealed interface HomeEvent {
 
 sealed interface HomeEffect {
     data class Navigate(val nav: Nav) : HomeEffect
+    data class Share(val text: String) : HomeEffect
 }
 
 @HiltViewModel
@@ -168,6 +174,7 @@ class HomeViewModel @Inject constructor(
         load(false)
     }
 
+    @Suppress("CyclomaticComplexMethod") // el despacho MVI conserva una rama plana por evento
     override fun onEvent(event: HomeEvent) {
         when (event) {
             is HomeEvent.LoadMood -> viewModelScope.launch {
@@ -197,6 +204,10 @@ class HomeViewModel @Inject constructor(
                 else current.heroSong?.let { player.play(listOf(it), context = PlaybackContext("Inicio", "Continuar")) }
             }
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
+            HomeEvent.ShareReplay -> {
+                val replay = state.value.personal
+                if (replay.replay.isNotEmpty()) emit(HomeEffect.Share(playlistShareText("Tu Replay ${replay.replayYear}", replay.replay)))
+            }
         }
     }
 
@@ -285,7 +296,20 @@ fun HomeScreen(
     onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: HomeViewModel = hiltViewModel(), scrollRequest: Int = 0,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    CollectEffects(viewModel.effects) { if (it is HomeEffect.Navigate) onNavigate(it.nav) }
+    val context = LocalContext.current
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            is HomeEffect.Navigate -> onNavigate(effect.nav)
+            is HomeEffect.Share -> {
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, effect.text)
+                try {
+                    context.startActivity(Intent.createChooser(intent, "Compartir playlist"))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No hay una aplicación para compartir la playlist", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     var introFinished by rememberSaveable { mutableStateOf(false) }
     val ready = state.settings?.let { it.onboardingDone && it.onboardingVersion >= UserSettings.ONBOARDING_V8 } == true
     val animateIntro = OndaraTheme.mochyChrome && !OndaraTheme.motion.reduced

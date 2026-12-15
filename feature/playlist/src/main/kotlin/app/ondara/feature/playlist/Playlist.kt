@@ -8,7 +8,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -117,7 +116,7 @@ class PlaylistViewModel @Inject constructor(
     private fun share() {
         val playlist = state.value.playlist ?: return
         val text = if (editable || MixIds.isVirtual(playlist.id)) {
-            playlist.title + "\n" + state.value.songs.joinToString("\n") { "${it.title} · ${it.artistLine}" }
+            playlistShareText(playlist.title, state.value.songs)
         } else "https://music.youtube.com/playlist?list=${Uri.encode(playlist.id.removePrefix("VL"))}"
         viewModelScope.launch { emit(PlaylistEffect.Share(text)) }
     }

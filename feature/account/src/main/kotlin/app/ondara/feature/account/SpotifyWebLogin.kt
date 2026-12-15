@@ -36,6 +36,7 @@ internal fun SpotifyWebLogin(
     connecting: Boolean,
     event: (AccountEvent) -> Unit,
     modifier: Modifier = Modifier,
+    autoSync: Boolean = true,
     onAlternative: () -> Unit,
 ) {
     val latestEvent by rememberUpdatedState(event)
@@ -56,7 +57,7 @@ internal fun SpotifyWebLogin(
             val cookie = CookieManager.getInstance().getCookie(SPOTIFY_PLAYER).orEmpty()
                 .split(';').map { it.trim() }.firstOrNull { it.startsWith("sp_dc=") }?.substringAfter('=')
             if (!cookie.isNullOrBlank()) {
-                latestEvent(AccountEvent.Cookie(cookie))
+                latestEvent(AccountEvent.Cookie(cookie, autoSync))
                 break
             }
             delay(1_000)
@@ -187,6 +188,7 @@ private class SpotifyLoginView(
         popup?.let(::destroy)
         popup = null
         destroy(login)
+        CookieManager.getInstance().apply { removeAllCookies { flush() } }
     }
 
     private fun destroy(view: WebView) {

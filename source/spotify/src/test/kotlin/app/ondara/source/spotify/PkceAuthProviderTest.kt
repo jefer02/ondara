@@ -45,7 +45,7 @@ class PkceAuthProviderTest {
         assertEquals("code", q["response_type"])
         assertEquals("ondara://spotify-callback", q["redirect_uri"])
         assertEquals("S256", q["code_challenge_method"])
-        assertEquals("playlist-read-private playlist-read-collaborative user-library-read user-read-private", q["scope"])
+        assertEquals("playlist-read-private playlist-read-collaborative user-library-read user-read-private user-follow-read", q["scope"])
 
         val verifier = pending("verifier")
         assertEquals(64, verifier.length)
@@ -64,10 +64,10 @@ class PkceAuthProviderTest {
     fun `callback exchanges the code with the stored verifier and persists the tokens`() = runTest {
         val auth = provider(listOf(HttpStatusCode.OK to tokenJson("access-1")))
         assertFalse(auth.isSignedIn())
-        val state = Url(auth.beginAuthorization()).parameters["state"]
+        val state = Url(auth.beginAuthorization(autoSync = false)).parameters["state"]
         val verifier = pending("verifier")
 
-        auth.completeAuthorization("ondara://spotify-callback?code=the-code&state=$state")
+        assertFalse(auth.completeAuthorization("ondara://spotify-callback?code=the-code&state=$state"))
 
         val request = requests.single()
         assertEquals("https://accounts.spotify.com/api/token", request.url.toString())
@@ -115,11 +115,12 @@ class PkceAuthProviderTest {
     }
 
     @Test
-    fun `rejected code exchange reports spotify's reason`() = runTest {
+    fun `el canje rechazado conserva el código sin mostrar el mensaje remoto`() = runTest {
         val auth = provider(listOf(HttpStatusCode.BadRequest to """{"error":"invalid_grant","error_description":"Invalid authorization code"}"""))
         val state = Url(auth.beginAuthorization()).parameters["state"]
         val error = assertThrows<SpotifyAuthException> { auth.completeAuthorization("ondara://spotify-callback?code=c&state=$state") }
-        assertTrue(error.message!!.contains("Invalid authorization code"))
+        assertTrue(error.message!!.contains("invalid_grant"))
+        assertFalse(error.message.orEmpty().contains("Invalid authorization code"))
         assertFalse(auth.isSignedIn())
     }
 

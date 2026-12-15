@@ -61,6 +61,9 @@ internal class CupertinoScreenshotScene(private val compose: ComposeContentTestR
         }
         compose.mainClock.advanceTimeBy(SettleMs)
         compose.scrollHomeTo("recent")
+        // Espera a que el encabezado de vidrio se redibuje con la posición de scroll ya aplicada.
+        compose.mainClock.advanceTimeBy(SettleMs)
+        compose.waitForIdle()
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
         compose.onNodeWithText("Hecho para ti").assertIsDisplayed()
         compose.onNodeWithText("Estados de ánimo").assertIsDisplayed()

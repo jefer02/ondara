@@ -61,6 +61,18 @@ class SpotifyClientTest {
     }
 
     @Test
+    fun `los artistas seguidos recorren la página anidada`() = runTest {
+        val auth = FakeAuth(SpotifyAuthMode.OFFICIAL, "tok")
+        val client = SpotifyClient(mockHttp(requests) { request ->
+            if (request.url.parameters["after"] == null) {
+                json("""{"artists":{"items":[{"name":"Uno"},null,{}],"next":"$api/me/following?type=artist&after=uno"}}""")
+            } else json("""{"artists":{"items":[{"name":"Dos"}],"next":null}}""")
+        }) { auth }
+        assertEquals(listOf("Uno", "Dos"), client.followedArtists())
+        assertEquals(2, requests.size)
+    }
+
+    @Test
     fun `playlist tracks paginates and skips nulls, local files and episodes`() = runTest {
         val auth = FakeAuth(SpotifyAuthMode.OFFICIAL, "tok")
         val client = SpotifyClient(
@@ -177,7 +189,7 @@ class SpotifyClientTest {
         val forbidden = SpotifyClient(mockHttp { json("""{"error":{"status":403}}""", HttpStatusCode.Forbidden) }) { auth }
         val error = assertThrows<SpotifyApiException> { forbidden.playlistTracks("p1") }
         assertEquals(403, error.status)
-        assertTrue(error.message!!.contains("modo desarrollo"))
+        assertTrue(error.message!!.contains("permisos de la playlist"))
         val missing = SpotifyClient(mockHttp { json("{}", HttpStatusCode.NotFound) }) { auth }
         assertEquals(404, assertThrows<SpotifyApiException> { missing.playlistTracks("nope") }.status)
     }

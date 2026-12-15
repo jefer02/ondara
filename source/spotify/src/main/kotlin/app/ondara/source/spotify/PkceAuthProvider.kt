@@ -51,11 +51,11 @@ class PkceAuthProvider(
      *
      * @throws SpotifyAuthException si no hay Client ID configurado.
      */
-    suspend fun beginAuthorization(): String {
+    suspend fun beginAuthorization(autoSync: Boolean = true): String {
         val id = requireClientId()
         val verifier = random.randomString(VerifierLength, VerifierAlphabet)
         val state = random.randomString(StateLength, StateAlphabet)
-        store.save(KeyPending, SpotifyJson.encodeToString(PendingAuthorization.serializer(), PendingAuthorization(verifier, state)))
+        store.save(KeyPending, SpotifyJson.encodeToString(PendingAuthorization.serializer(), PendingAuthorization(verifier, state, autoSync)))
         return URLBuilder(AuthorizeUrl).apply {
             parameters.append("client_id", id)
             parameters.append("response_type", "code")
@@ -74,9 +74,9 @@ class PkceAuthProvider(
      * @throws SpotifyAuthException si la URI no corresponde a la autorización en curso, el usuario la
      * denegó o Spotify rechaza el canje.
      */
-    suspend fun completeAuthorization(callbackUri: String) {
+    suspend fun completeAuthorization(callbackUri: String): Boolean {
         val id = requireClientId()
-        val (pending, code) = validateCallback(callbackUri)
+        val (pending, code) = mutex.withLock { validateCallback(callbackUri) }
         val (ok, body) = requestToken(
             parameters {
                 append("grant_type", "authorization_code")
@@ -86,9 +86,10 @@ class PkceAuthProvider(
                 append("code_verifier", pending.verifier)
             },
         )
-        val tokens = body.takeIf { ok }?.toTokens(previousRefreshToken = null)
+        val tokens = body.takeIf { ok }?.toTokens(previousRefreshToken = null, previousScope = Scopes)
             ?: throw SpotifyAuthException("Spotify rechazó el código de autorización${body.errorSuffix()}. Vuelve a iniciar sesión.")
         mutex.withLock { saveTokens(tokens) }
+        return pending.autoSync
     }
 
     private suspend fun validateCallback(callbackUri: String): Pair<PendingAuthorization, String> {
@@ -111,7 +112,7 @@ class PkceAuthProvider(
 
     private fun rejectAuthorizationError(error: String?) {
         if (error != null) throw SpotifyAuthException(
-            if (error == "access_denied") "Cancelaste el acceso a tu cuenta de Spotify." else "Spotify rechazó el inicio de sesión ($error).",
+            if (error == "access_denied") "Cancelaste el acceso a tu cuenta de Spotify." else "Spotify rechazó el inicio de sesión.",
         )
     }
 
@@ -119,6 +120,8 @@ class PkceAuthProvider(
         val tokens = loadTokens() ?: throw SpotifyAuthException("No has iniciado sesión en Spotify.")
         if (tokens.expiresAt - ExpiryMarginMs > clock()) tokens.accessToken else refresh(tokens).accessToken
     }
+
+    internal suspend fun canReadFollowedArtists(): Boolean = loadTokens()?.scope?.split(' ')?.contains(FollowScope) == true
 
     override suspend fun invalidateAccessToken() = mutex.withLock {
         loadTokens()?.let { saveTokens(it.copy(expiresAt = 0)) }
@@ -148,7 +151,7 @@ class PkceAuthProvider(
             store.save(KeyTokens, null)
             throw SpotifyAuthException(MsgSessionExpired)
         }
-        val tokens = body.takeIf { ok }?.toTokens(previousRefreshToken = refreshToken)
+        val tokens = body.takeIf { ok }?.toTokens(previousRefreshToken = refreshToken, previousScope = current.scope)
             ?: throw SpotifyAuthException("Spotify no pudo renovar la sesión${body.errorSuffix()}. Inténtalo de nuevo.")
         saveTokens(tokens)
         return tokens
@@ -162,18 +165,19 @@ class PkceAuthProvider(
         throw SpotifyAuthException(MsgNoConnection, e)
     }
 
-    private fun JsonElement.toTokens(previousRefreshToken: String?): StoredTokens? {
+    private fun JsonElement.toTokens(previousRefreshToken: String?, previousScope: String?): StoredTokens? {
         val access = this["access_token"].string?.takeIf { it.isNotBlank() } ?: return null
         return StoredTokens(
             accessToken = access,
             // Spotify puede rotar el refresh token o no devolverlo; en ese caso sigue valiendo el anterior.
             refreshToken = this["refresh_token"].string?.takeIf { it.isNotBlank() } ?: previousRefreshToken,
             expiresAt = clock() + (this["expires_in"].long ?: DefaultExpiresInSec) * 1000,
+            scope = this["scope"].string ?: previousScope,
         )
     }
 
     private fun JsonElement?.errorSuffix(): String =
-        (this["error_description"].string ?: this["error"].string)?.let { " ($it)" }.orEmpty()
+        this["error"].string?.takeIf { it in setOf("invalid_grant", "invalid_client", "invalid_request") }?.let { " ($it)" }.orEmpty()
 
     private fun requireClientId(): String = clientId().trim().ifEmpty {
         throw SpotifyAuthException(
@@ -188,14 +192,15 @@ class PkceAuthProvider(
         store.save(KeyTokens, SpotifyJson.encodeToString(StoredTokens.serializer(), tokens))
 
     @Serializable
-    private data class PendingAuthorization(val verifier: String, val state: String)
+    private data class PendingAuthorization(val verifier: String, val state: String, val autoSync: Boolean = true)
 
     @Serializable
-    private data class StoredTokens(val accessToken: String, val refreshToken: String?, val expiresAt: Long)
+    private data class StoredTokens(val accessToken: String, val refreshToken: String?, val expiresAt: Long, val scope: String? = null)
 
     companion object {
         /** Scopes de solo lectura que necesita la importación. */
-        const val Scopes = "playlist-read-private playlist-read-collaborative user-library-read user-read-private"
+        internal const val FollowScope = "user-follow-read"
+        const val Scopes = "playlist-read-private playlist-read-collaborative user-library-read user-read-private $FollowScope"
 
         internal const val KeyTokens = "spotify.pkce.tokens"
         internal const val KeyPending = "spotify.pkce.pending"
