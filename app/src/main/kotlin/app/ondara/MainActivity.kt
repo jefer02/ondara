@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +61,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.ondara.feature.home.LocalHomeCovered
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -581,6 +584,17 @@ private fun AppScaffold(
         (!ondara && destination?.hasRoute(ProfileRoute::class) == true) ||
         FULLSCREEN_ROUTES.any { destination?.hierarchy?.any { node -> node.hasRoute(it) } == true }
     SideEffect { onVideoVisible(playerExpanded && !fullscreen && state.nowPlaying.songId != null) }
+    // Reproductor expandido a pantalla completa: sin hora ni batería. Un gesto desde arriba las muestra un momento.
+    val immersive = playerExpanded && !fullscreen && state.nowPlaying.songId != null && !LocalPictureInPicture.current
+    DisposableEffect(immersive, view) {
+        val window = (view.context as? ComponentActivity)?.window
+        val insets = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (immersive && insets != null) {
+            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets.hide(WindowInsetsCompat.Type.statusBars())
+        }
+        onDispose { if (immersive) insets?.show(WindowInsetsCompat.Type.statusBars()) }
+    }
     val selected = when {
         ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
