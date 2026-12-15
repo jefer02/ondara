@@ -51,7 +51,7 @@ No se cambia el aspecto del tema Spotify. Esto incluye, sin excepción:
 | `core/designsystem/src/main/assets/themes/spotify.json` | Tokens del tema (colores, tipos, formas, materiales, movimiento, layout). |
 | `core/designsystem/.../component/SpotifyChrome.kt` | Chips, títulos de sección, botón de reproducir, botón de icono, burbujas de descarga y de me gusta, y portada de Ondara Flow. |
 | `core/ui/.../SpotifyRows.kt` | Filas de canción (con los tres puntos del menú), medio, playlist y artista. |
-| `feature/player/.../FullPlayer.kt` | Corazón del reproductor: en Spotify es la bolita «+» de Tus me gusta. |
+| `feature/player/.../FullPlayer.kt` | Corazón del reproductor: en Spotify es la bolita «+» de Tus me gusta; mantenerla pulsada abre el selector de playlist. |
 | `core/ui/.../SpotifyDetail.kt` | Cabecera y detalle de listas, álbumes y artistas. |
 | `core/ui/.../SpotifyDownloads.kt` | Progreso de descargas. |
 | `feature/home/.../HomeSpotify.kt` | Inicio del tema (estanterías, tarjeta Ondara Flow). |

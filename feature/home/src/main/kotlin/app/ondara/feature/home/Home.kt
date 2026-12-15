@@ -95,7 +95,7 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { accounts.accounts.collect { setState { copy(connected = it.anyConnected) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
         viewModelScope.launch {
-            player.state.collect { p -> setState { copy(nowPlaying = p.current, isPlaying = p.isPlaying) } }
+            player.state.collect { p -> setState { copy(nowPlaying = p.current, isPlaying = p.isPlayingOrBuffering) } }
         }
         load(false)
     }

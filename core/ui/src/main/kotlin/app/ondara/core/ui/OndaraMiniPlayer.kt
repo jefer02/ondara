@@ -75,7 +75,7 @@ internal fun OndaraMiniPlayer(
                 SongLines(song, offset)
             }
             Spacer(Modifier.width(4.dp))
-            MiniPlayButton(player.isPlaying, onToggle, playModifier)
+            MiniPlayButton(player.isPlayingOrBuffering, onToggle, playModifier)
             OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, size = 19.dp, enabled = player.hasNext, haptic = true)
         }
     }
