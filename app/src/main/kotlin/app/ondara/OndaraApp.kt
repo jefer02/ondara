@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.acra.ReportField
+import org.acra.builder.ReportBuilder
+import org.acra.collector.Collector
 import org.acra.config.CoreConfiguration
 import org.acra.data.CrashReportData
 import org.acra.data.StringFormat
@@ -71,10 +73,7 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             initAcra {
                 buildConfigClass = BuildConfig::class.java
                 reportFormat = StringFormat.JSON
-                reportContent = listOf(
-                    ReportField.APP_VERSION_NAME, ReportField.ANDROID_VERSION, ReportField.PHONE_MODEL,
-                    ReportField.STACK_TRACE, ReportField.USER_CRASH_DATE,
-                )
+                reportContent = listOf(ReportField.APP_VERSION_NAME, ReportField.ANDROID_VERSION)
             }
         }
     }
@@ -85,7 +84,7 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())
         }
-        PerfLog.sink = { Log.d("OndaraPerf", it) }
+        if (BuildConfig.PLAYBACK_TRACE) PerfLog.sink = { Log.d("OndaraPerf", it) }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             settings.settings.map { it.downloadsWifiOnly }.distinctUntilChanged().collect {
                 downloads.get().restorePending()
@@ -141,12 +140,21 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     }
 }
 
+/** La traza que escribe ACRA en su cola local pasa por el mismo filtro que el informe final. */
+class SafeCrashCollector : Collector {
+    override fun collect(context: Context, config: CoreConfiguration, reportBuilder: ReportBuilder, crashReportData: CrashReportData) {
+        val trace = reportBuilder.exception?.stackTraceToString() ?: return
+        collectedCrashStack(trace)?.let { crashReportData.put(ReportField.STACK_TRACE, it) }
+    }
+}
+
 /** Guarda cada informe como JSON en `Android/data/<app>/files/crash/`; no hay envío por red. */
 class LocalCrashSenderFactory : ReportSenderFactory {
     override fun create(context: Context, config: CoreConfiguration): ReportSender = object : ReportSender {
         override fun send(context: Context, errorContent: CrashReportData) {
-            val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "crash").apply { mkdirs() }
-            File(dir, "crash-${System.currentTimeMillis()}.json").writeText(errorContent.toJSON())
+            val report = SafeCrashReport.parse(errorContent.toJSON()) ?: return
+            val dir = crashDirectory(context.getExternalFilesDir(null) ?: context.filesDir).apply { mkdirs() }
+            File(dir, "crash-${System.currentTimeMillis()}.json").writeText(report.asJson())
             // Solo se conservan los 10 más recientes.
             dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(10)?.forEach { it.delete() }
         }
