@@ -88,14 +88,7 @@ internal class DacVolumePlayer(
             // La cola ya fue barajada físicamente por el controlador.
             if (underlyingTimeline !== base.timeline) {
                 underlyingTimeline = base.timeline
-                orderedTimeline = object : ForwardingTimeline(base.timeline) {
-                    override fun getFirstWindowIndex(shuffleModeEnabled: Boolean) = timeline.getFirstWindowIndex(false)
-                    override fun getLastWindowIndex(shuffleModeEnabled: Boolean) = timeline.getLastWindowIndex(false)
-                    override fun getNextWindowIndex(windowIndex: Int, repeatMode: Int, shuffleModeEnabled: Boolean) =
-                        timeline.getNextWindowIndex(windowIndex, repeatMode, false)
-                    override fun getPreviousWindowIndex(windowIndex: Int, repeatMode: Int, shuffleModeEnabled: Boolean) =
-                        timeline.getPreviousWindowIndex(windowIndex, repeatMode, false)
-                }
+                orderedTimeline = linearTimeline(base.timeline)
             }
             timeline = orderedTimeline
         }
@@ -173,4 +166,18 @@ internal class DacVolumePlayer(
             Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
         )
     }
+}
+
+/**
+ * [source] recorrida en su orden físico aunque la sesión anuncie el aleatorio: la cola ya está barajada.
+ * Delega en [source] y no en una variable reasignable: apuntar a sí misma recursaba sin fin y cerraba la app.
+ */
+@OptIn(UnstableApi::class)
+internal fun linearTimeline(source: Timeline): Timeline = object : ForwardingTimeline(source) {
+    override fun getFirstWindowIndex(shuffleModeEnabled: Boolean) = source.getFirstWindowIndex(false)
+    override fun getLastWindowIndex(shuffleModeEnabled: Boolean) = source.getLastWindowIndex(false)
+    override fun getNextWindowIndex(windowIndex: Int, repeatMode: Int, shuffleModeEnabled: Boolean) =
+        source.getNextWindowIndex(windowIndex, repeatMode, false)
+    override fun getPreviousWindowIndex(windowIndex: Int, repeatMode: Int, shuffleModeEnabled: Boolean) =
+        source.getPreviousWindowIndex(windowIndex, repeatMode, false)
 }

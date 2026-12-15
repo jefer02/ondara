@@ -86,6 +86,38 @@ class SessionTransportTest {
     }
 
     @Test
+    fun `con el aleatorio la sesión publica la cola barajada en su orden sin recursión`() {
+        val engine = FakePlayer()
+        engine.update(listOf("Uno", "Dos", "Tres"), 0)
+        val controller = mockk<PlayerControllerImpl>()
+        every { controller.state } returns MutableStateFlow(PlayerState(shuffle = true))
+        val scope = CoroutineScope(Dispatchers.Main.immediate)
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            val playback = DacVolumePlayer(context, engine, controller, mockk(), flowOf(DacSessionVolume(false, 0, 0, false)), scope)
+            val looper = shadowOf(Looper.getMainLooper())
+            val session = MediaSession.Builder(context, playback).build()
+            val connection = MediaController.Builder(context, session.token).buildAsync()
+            try {
+                looper.idle()
+                val remote = connection.get(1, TimeUnit.SECONDS)
+                assertTrue(playback.shuffleModeEnabled)
+                val timeline = playback.currentTimeline
+                assertEquals(0, timeline.getFirstWindowIndex(true))
+                assertEquals(2, timeline.getLastWindowIndex(true))
+                assertEquals(1, timeline.getNextWindowIndex(0, Player.REPEAT_MODE_OFF, true))
+                assertEquals(0, timeline.getPreviousWindowIndex(1, Player.REPEAT_MODE_OFF, true))
+                assertTrue(remote.hasNextMediaItem())
+            } finally {
+                MediaController.releaseFuture(connection)
+                session.release()
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `al renovar 403 o 410 prepara la misma pista en la posición vigente y respeta la pausa`() {
         for (status in listOf(403, 410)) {
             val failure = PlaybackException(
