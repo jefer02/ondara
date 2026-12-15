@@ -2,6 +2,7 @@ package app.ondara.feature.library
 
 import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -33,5 +34,12 @@ class LibrarySpotifyTest {
         val likes = libraryItems(LibraryUiState(favorites = listOf(song("a"), song("b"))), SpotifyShelf.RECENT).likes()
         assertEquals(2, likes.playlist.songCount)
         assertEquals(listOf("https://img/a.jpg", "https://img/b.jpg"), likes.playlist.artworkUrls)
+    }
+
+    @Test
+    fun `el subtitulo de Tus me gusta usa el singular con una cancion`() {
+        assertEquals("Playlist · 0 canciones", playlistSubtitle(Playlist(MixIds.FAVORITES, "Tus me gusta", songCount = 0)))
+        assertEquals("Playlist · 1 canción", playlistSubtitle(Playlist(MixIds.FAVORITES, "Tus me gusta", songCount = 1)))
+        assertEquals("Playlist · 2 canciones", playlistSubtitle(Playlist(MixIds.FAVORITES, "Tus me gusta", songCount = 2)))
     }
 }
