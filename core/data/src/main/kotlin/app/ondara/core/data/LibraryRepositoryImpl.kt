@@ -160,10 +160,11 @@ class LibraryRepositoryImpl @Inject constructor(
         dao.clearRecentSearchItems()
     }
 
+    // Fijados de más reciente a más antiguo; «Tus me gusta» entra en su momento de fijado sin ocupar cupo.
     override fun pins(): Flow<List<MusicItem>> = combine(dao.pins(), dao.favorites(), settings.settings) { rows, favorites, prefs ->
-        val stored = rows.mapNotNull { decodeItem(it.json) }.filter { it.key != LikesPinKey }
-        if (prefs.likesPinHidden) return@combine stored
-        listOf(likesPin(favorites.map { it.toModel() })) + stored
+        val stored = rows.mapNotNull { row -> decodeItem(row.json)?.let { row.pinnedAt to it } }.filter { it.second.key != LikesPinKey }
+        val likes = if (prefs.likesPinHidden) emptyList() else listOf(prefs.likesPinnedAt to likesPin(favorites.map { it.toModel() }))
+        (stored + likes).sortedByDescending { it.first }.map { it.second }
     }
 
     override fun isPinned(key: String): Flow<Boolean> =
@@ -171,7 +172,10 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun togglePin(item: MusicItem): Boolean {
         if (item.key == LikesPinKey) {
-            settings.update { it.copy(likesPinHidden = !it.likesPinHidden) }
+            settings.update {
+                if (it.likesPinHidden) it.copy(likesPinHidden = false, likesPinnedAt = System.currentTimeMillis())
+                else it.copy(likesPinHidden = true, likesPinnedAt = 0)
+            }
             return true
         }
         if (dao.isPinnedNow(item.key)) {
@@ -183,7 +187,7 @@ class LibraryRepositoryImpl @Inject constructor(
         return true
     }
 
-    /** «Tus me gusta» siempre encabeza Fijados por defecto, sin ocupar uno de los seis pines. */
+    /** «Tus me gusta» está fijada por defecto aunque no ocupe uno de los seis pines. */
     private fun likesPin(favorites: List<Song>) = MusicItem.PlaylistItem(likesPlaylist(favorites))
 
     override fun saved(): Flow<List<SavedItem>> =
