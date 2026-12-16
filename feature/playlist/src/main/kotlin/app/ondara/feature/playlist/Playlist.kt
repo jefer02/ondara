@@ -444,19 +444,27 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
             }
         }
         if (likes) item(key = "likes-auto-download", contentType = "action") {
-            GlassCard {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Descargar automáticamente", style = OndaraTheme.type.bodyStrong)
-                        Text(
-                            "Al darle al corazón, la canción se descarga sola.",
-                            style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted,
-                        )
+            if (spotify) {
+                SpotifyAutoDownloadCard(
+                    enabled = state.autoDownloadLikes,
+                    onCheckedChange = { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) },
+                    modifier = Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.xs),
+                )
+            } else {
+                GlassCard {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Descargar automáticamente", style = OndaraTheme.type.bodyStrong)
+                            Text(
+                                "Al darle al corazón, la canción se descarga sola.",
+                                style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted,
+                            )
+                        }
+                        OndaraSwitch(state.autoDownloadLikes, { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) })
                     }
-                    OndaraSwitch(state.autoDownloadLikes, { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) })
                 }
             }
         }
