@@ -1,5 +1,6 @@
 package app.ondara.core.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +43,7 @@ import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
+import app.ondara.core.model.likesPlaylist
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -90,6 +93,9 @@ class SongActionsViewModel @Inject constructor(
     fun addToLikes(songs: List<Song>) = viewModelScope.launch { songs.filterNot { it.isLocal }.forEach { library.addFavorite(it) } }
 
     fun createPlaylist(name: String, songs: List<Song>) = viewModelScope.launch { library.createPlaylist(name, songs) }
+
+    /** Canciones de una playlist, para dibujar su mosaico de portadas en el selector. */
+    fun playlistSongs(playlistId: String): Flow<List<Song>> = library.playlistSongs(playlistId)
 }
 
 @Composable
@@ -202,21 +208,114 @@ fun PlaylistPickerSheet(songs: List<Song>, onDismiss: () -> Unit, viewModel: Son
     }
     OndaraSheet(onDismiss, title = "Añadir a playlist") {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-            if (songs.any { !it.isLocal }) MenuAction(
-                OndaraIcons.HeartFilled,
-                if (favorites.isEmpty()) "Tus me gusta" else "Tus me gusta · ${favorites.size}",
-                {
-                    viewModel.addToLikes(songs)
-                    onDismiss()
-                },
-            )
-            MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = true }, active = true)
+            val spotify = OndaraTheme.spotifyChrome
+            if (songs.any { !it.isLocal }) {
+                if (spotify) {
+                    val likes = likesPlaylist(favorites)
+                    SpotifyPlaylistOption(
+                        playlist = likes,
+                        artworkUrls = likes.artworkUrls,
+                        title = "Tus me gusta",
+                        subtitle = playlistPickerSubtitle(favorites.size),
+                        onClick = {
+                            viewModel.addToLikes(songs)
+                            onDismiss()
+                        },
+                    )
+                } else {
+                    MenuAction(
+                        OndaraIcons.HeartFilled,
+                        if (favorites.isEmpty()) "Tus me gusta" else "Tus me gusta · ${favorites.size}",
+                        {
+                            viewModel.addToLikes(songs)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+            if (spotify) {
+                SpotifyNewPlaylistOption { creating = true }
+            } else {
+                MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = true }, active = true)
+            }
             playlists.forEach { playlist: Playlist ->
-                MenuAction(OndaraIcons.Playlist, "${playlist.title} · ${playlist.songCount ?: 0}", {
+                val onAdd = {
                     songs.forEach { viewModel.addToPlaylist(playlist.id, it) }
                     onDismiss()
-                })
+                }
+                if (spotify) {
+                    val covers by viewModel.playlistSongs(playlist.id).collectAsStateWithLifecycle(emptyList())
+                    SpotifyPlaylistOption(
+                        playlist = playlist,
+                        artworkUrls = playlistCoverUrls(playlist, covers),
+                        title = playlist.title,
+                        subtitle = playlistPickerSubtitle(playlist.songCount),
+                        onClick = onAdd,
+                    )
+                } else {
+                    MenuAction(OndaraIcons.Playlist, "${playlist.title} · ${playlist.songCount ?: 0}", onAdd)
+                }
             }
+        }
+    }
+}
+
+/** Subtítulo del selector: «Playlist · 3 canciones», en singular cuando solo hay una. */
+internal fun playlistPickerSubtitle(count: Int?): String {
+    val songs = count ?: 0
+    return if (songs == 1) "Playlist · 1 canción" else "Playlist · $songs canciones"
+}
+
+/** Hasta cuatro portadas de las canciones, para el mosaico de la fila. */
+private fun playlistCoverUrls(playlist: Playlist, songs: List<Song>): List<String> =
+    songs.asSequence().mapNotNull { it.thumbnailUrl }.filter { it.isNotBlank() }.distinct().take(4).toList()
+        .ifEmpty { playlist.artworkUrls }
+
+/** Fila de playlist del selector con su carátula, como en Spotify. */
+@Composable
+private fun SpotifyPlaylistOption(
+    playlist: Playlist,
+    artworkUrls: List<String>,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    PickerRow(title, subtitle, onClick) {
+        val cover = Modifier.size(48.dp)
+        if (artworkUrls.isEmpty()) {
+            Artwork(null, cover, shape = OndaraTheme.shapes.small, sizePx = 160)
+        } else {
+            MixCover(playlist.id, playlist.title, cover, OndaraTheme.shapes.small, artworkUrls, showTitle = false)
+        }
+    }
+}
+
+/** Fila «Nueva playlist» con el cuadro «+», para no romper el ritmo de las carátulas. */
+@Composable
+private fun SpotifyNewPlaylistOption(onClick: () -> Unit) {
+    PickerRow("Nueva playlist", "Crear una lista con esta canción", onClick) {
+        Box(
+            Modifier.size(48.dp).clip(OndaraTheme.shapes.small).background(OndaraTheme.colors.surfaceHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(OndaraIcons.Add, null, tint = OndaraTheme.colors.onBackground, size = 22.dp)
+        }
+    }
+}
+
+@Composable
+private fun PickerRow(title: String, subtitle: String, onClick: () -> Unit, cover: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().pressable(haptic = true, onClick = onClick)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = OndaraTheme.spacing.screen, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        cover()
+        Spacer(Modifier.width(OndaraTheme.spacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = OndaraTheme.type.bodyStrong.copy(fontSize = 16.sp), maxLines = 1)
+            Text(subtitle, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1)
         }
     }
 }
