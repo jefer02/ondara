@@ -14,6 +14,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.ondara.core.designsystem.component.*
+import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.*
@@ -443,28 +444,20 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
                 SpotifyAddRow(if (likes) "Añadir a Tus me gusta" else "Añadir a esta playlist", { adding = true })
             }
         }
-        if (likes) item(key = "likes-auto-download", contentType = "action") {
-            if (spotify) {
-                SpotifyAutoDownloadCard(
-                    enabled = state.autoDownloadLikes,
-                    onCheckedChange = { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) },
-                    modifier = Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.xs),
-                )
-            } else {
-                GlassCard {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Descargar automáticamente", style = OndaraTheme.type.bodyStrong)
-                            Text(
-                                "Al darle al corazón, la canción se descarga sola.",
-                                style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted,
-                            )
-                        }
-                        OndaraSwitch(state.autoDownloadLikes, { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) })
+        if (likes && !spotify) item(key = "likes-auto-download", contentType = "action") {
+            GlassCard {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.md, vertical = OndaraTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Descargar automáticamente", style = OndaraTheme.type.bodyStrong)
+                        Text(
+                            "Al darle al corazón, la canción se descarga sola.",
+                            style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted,
+                        )
                     }
+                    OndaraSwitch(state.autoDownloadLikes, { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) })
                 }
             }
         }
@@ -581,6 +574,9 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
         if (state.songs.any { !it.isLocal }) {
             MenuAction(OndaraIcons.Download, "Descargar todo", { viewModel.onEvent(PlaylistEvent.Download); more = false })
         }
+        if (likes && spotify) {
+            AutoDownloadMenuAction(state.autoDownloadLikes) { viewModel.onEvent(PlaylistEvent.SetAutoDownloadLikes(it)) }
+        }
         MenuAction(OndaraIcons.Star, if (state.pinned) "Desfijar de Fijados" else "Fijar en Fijados", { viewModel.onEvent(PlaylistEvent.Pin); more = false })
         MenuAction(OndaraIcons.Add, "Guardar copia en la biblioteca", { viewModel.onEvent(PlaylistEvent.SaveCopy); more = false })
         if (state.songs.any { !it.isLocal }) {
@@ -620,5 +616,33 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
     }
     if (deleting) {
         OndaraDialog("¿Eliminar playlist?", { deleting = false }, "Eliminar", { deleting = false; viewModel.onEvent(PlaylistEvent.Delete) }, text = "Las canciones no se borran de tus favoritos ni de tus descargas.")
+    }
+}
+
+/**
+ * Fila de «Más opciones» de Tus me gusta en Spotify: misma línea que las acciones del menú,
+ * con el conmutador de descarga automática al final. Al tocarla se alterna sin cerrar la hoja.
+ */
+@Composable
+private fun AutoDownloadMenuAction(enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .pressable(haptic = true) { onCheckedChange(!enabled) }
+            .heightIn(min = OndaraTheme.spacing.touch + 4.dp)
+            .padding(horizontal = OndaraTheme.spacing.screen),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            OndaraIcons.Download, null,
+            tint = if (enabled) OndaraTheme.colors.accent else OndaraTheme.colors.onBackground,
+            size = 22.dp,
+        )
+        Spacer(Modifier.width(OndaraTheme.spacing.lg))
+        Text(
+            "Descargar automáticamente",
+            Modifier.weight(1f),
+            style = OndaraTheme.type.headline, maxLines = 1,
+        )
+        OndaraSwitch(enabled, onCheckedChange)
     }
 }
