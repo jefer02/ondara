@@ -107,6 +107,8 @@ data class UserSettings(
     val likesPinHidden: Boolean = false,
     /** Descarga automática al dar corazón; activa por defecto y con interruptor en la playlist. */
     val autoDownloadLikes: Boolean = true,
+    /** Momento en que se fijó «Tus me gusta» por última vez; 0 = fijada por defecto, detrás de las playlists fijadas. */
+    val likesPinnedAt: Long = 0,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

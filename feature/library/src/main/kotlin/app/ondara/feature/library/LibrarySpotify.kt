@@ -137,7 +137,7 @@ internal fun SpotifyLibraryContent(
                 val flow = item.isOndaraFlow
                 SpotifyLibraryItem(
                     item,
-                    pinned = item.key == MixIds.FAVORITES_KEY || item.key in pinned,
+                    pinned = item.key in pinned,
                     onClick = { if (flow) onEvent(LibraryEvent.StartFlow) else onEvent(LibraryEvent.Open(item)) },
                     onLongClick = { if (!flow) menu = item },
                 )
@@ -173,7 +173,7 @@ private fun SpotifyLibrarySheet(
     val context = LocalContext.current
     val likes = item.key == MixIds.FAVORITES_KEY
     // Una copia local se elimina de verdad; álbumes y artistas solo se quitan de guardados.
-    // «Tus me gusta» no se elimina ni se desfija: siempre está en la biblioteca.
+    // «Tus me gusta» no se elimina, pero sí se puede desfijar: sigue en la biblioteca, solo deja de encabezarla.
     val removable = !likes && (saved || (item is MusicItem.PlaylistItem && item.playlist.isLocal))
     OndaraSheet(onDismiss) {
         Row(
@@ -209,7 +209,7 @@ private fun SpotifyLibrarySheet(
                     onDismiss()
                 }, active = true, emoji = "🗑️")
             }
-            if (!likes) MenuAction(OndaraIcons.Pin, if (pinned) "Desfijar de Tu biblioteca" else "Fijar en Tu biblioteca", {
+            MenuAction(OndaraIcons.Pin, if (pinned) "Desfijar de Tu biblioteca" else "Fijar en Tu biblioteca", {
                 onEvent(LibraryEvent.TogglePin(item))
                 onDismiss()
             }, active = pinned)
@@ -251,10 +251,12 @@ private fun MusicItem.shareText(): String = when (this) {
 internal fun libraryItems(state: LibraryUiState, shelf: SpotifyShelf): List<MusicItem> {
     val saved = state.saved.map { it.item } + state.pins
     val likes = MusicItem.PlaylistItem(likesPlaylist(state.favorites))
+    // Las playlists fijadas encabezan la biblioteca, de la más reciente a la más antigua.
+    val pinnedPlaylists = state.pins.filterIsInstance<MusicItem.PlaylistItem>()
     return when (shelf) {
-        SpotifyShelf.RECENT -> (listOf(ondaraFlowItem(), likes) + recentLibraryItems(state)).distinctBy { it.key }
+        SpotifyShelf.RECENT -> (pinnedPlaylists + listOf(ondaraFlowItem(), likes) + recentLibraryItems(state)).distinctBy { it.key }
         SpotifyShelf.PLAYLISTS ->
-            (listOf(ondaraFlowItem(), likes) + saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) })
+            (pinnedPlaylists + listOf(ondaraFlowItem(), likes) + saved.filterIsInstance<MusicItem.PlaylistItem>() + state.playlists.map { MusicItem.PlaylistItem(it) })
                 .distinctBy { it.key }
         SpotifyShelf.ALBUMS -> saved.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
         SpotifyShelf.ARTISTS -> saved.filterIsInstance<MusicItem.ArtistItem>().distinctBy { it.key }
