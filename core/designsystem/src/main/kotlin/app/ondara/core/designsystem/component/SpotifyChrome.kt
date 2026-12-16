@@ -1,10 +1,8 @@
 package app.ondara.core.designsystem.component
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -13,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,15 +32,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -293,94 +285,6 @@ fun SpotifyAddRow(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         }
         Spacer(Modifier.width(OndaraTheme.spacing.md))
         Text(text, style = OndaraTheme.type.title.copy(fontWeight = FontWeight.Bold, fontSize = 19.sp), maxLines = 2)
-    }
-}
-
-/**
- * Tarjeta de «Descargar automáticamente» de Tus me gusta en el tema Spotify: círculo con la flecha
- * de descarga, texto y conmutador tipo píldora. Encendida se tiñe de verde y el círculo se llena,
- * como los controles activos de Spotify. [onCheckedChange] recibe el estado nuevo al tocar.
- */
-@Composable
-fun SpotifyAutoDownloadCard(
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = OndaraTheme.colors
-    val motion = OndaraTheme.motion
-    val shape = OndaraTheme.shapes.large
-    val background by animateColorAsState(
-        if (enabled) lerp(colors.surfaceHigh, colors.accent, 0.14f) else colors.surfaceHigh,
-        motion.fade(motion.fastMs), label = "autoDownloadBackground",
-    )
-    val border by animateColorAsState(
-        if (enabled) colors.accent.copy(alpha = 0.6f) else colors.outline,
-        motion.fade(motion.fastMs), label = "autoDownloadBorder",
-    )
-    Row(
-        modifier.fillMaxWidth().clip(shape).background(background)
-            .border(1.dp, border, shape)
-            .padding(horizontal = OndaraTheme.spacing.md, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(44.dp).clip(CircleShape)
-                .background(if (enabled) colors.accent else colors.onBackground.copy(alpha = 0.08f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(OndaraIcons.Download, null, tint = if (enabled) colors.onAccent else colors.onMuted, size = 22.dp)
-        }
-        Spacer(Modifier.width(OndaraTheme.spacing.md))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Descargar automáticamente",
-                style = OndaraTheme.type.title.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp),
-                maxLines = 1,
-            )
-            Text(
-                "Al darle al corazón, la canción se descarga sola.",
-                Modifier.padding(top = 2.dp),
-                style = OndaraTheme.type.caption,
-                color = if (enabled) colors.onBackground.copy(alpha = 0.72f) else colors.onMuted,
-                maxLines = 2,
-            )
-        }
-        Spacer(Modifier.width(OndaraTheme.spacing.md))
-        SpotifyPillSwitch(enabled, onCheckedChange)
-    }
-}
-
-/** Conmutador píldora de Spotify: pista verde cuando está encendido y pulgar que viaja con el spring. */
-@Composable
-private fun SpotifyPillSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val colors = OndaraTheme.colors
-    val motion = OndaraTheme.motion
-    val progress by animateFloatAsState(if (checked) 1f else 0f, motion.spring(), label = "spotifySwitch")
-    val track by animateColorAsState(
-        if (checked) colors.accent else colors.onBackground.copy(alpha = 0.24f),
-        motion.fade(motion.fastMs), label = "spotifySwitchTrack",
-    )
-    val thumb by animateColorAsState(
-        if (checked) colors.onAccent else colors.onBackground,
-        motion.fade(motion.fastMs), label = "spotifySwitchThumb",
-    )
-    Box(
-        Modifier.pressable(haptic = true, role = Role.Switch) { onCheckedChange(!checked) }
-            .semantics {
-                contentDescription = "Descargar automáticamente"
-                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-            }
-            .size(width = 52.dp, height = 32.dp)
-            .clip(CircleShape)
-            .background(track),
-    ) {
-        Box(
-            Modifier.padding(4.dp)
-                .graphicsLayer { translationX = progress * 20.dp.toPx() }
-                .size(24.dp).clip(CircleShape)
-                .background(thumb),
-        )
     }
 }
 
