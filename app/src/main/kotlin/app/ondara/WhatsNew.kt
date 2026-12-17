@@ -23,6 +23,15 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.16", 3016,
+        listOf(
+            "Nuevo tema Spotify: inicio, búsqueda, biblioteca, playlists y mini-reproductor con su aspecto.",
+            "«Tus me gusta» fijada en la biblioteca, con descarga automática al darle al corazón.",
+            "Descargas con pausa, límites de espacio y modo sin conexión.",
+            "Se mantienen todas las mejoras de reproducción de 0.3.13 (NewPipe, IPv6 y aleatorio).",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.13", 3013,
         listOf(
             "Corregido el cierre de la app al pulsar «Aleatorio» en playlists, álbumes, artistas y la biblioteca.",
