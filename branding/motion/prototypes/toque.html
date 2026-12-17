@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Respuesta al toque · Ondara</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f8f8;color:#06222a;font:16px/1.5 system-ui;margin:auto;padding:6vh 5vw;max-width:980px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,footer{font:600 13px monospace;letter-spacing:.06em}header{padding-bottom:18px;border-bottom:1px solid #becfce}
+h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.055em;line-height:1.1;margin:40px 0 8px}p{margin:0 0 28px;color:#405f65}
+button,select{cursor:pointer;font:600 15px system-ui;border:0;padding:13px 22px;border-radius:30px;background:#06222a;color:white}
+select{background:#daeae8;color:inherit}:focus-visible{outline:3px solid #00857b;outline-offset:3px}
+canvas{display:block;width:100%}input{accent-color:#086b65;cursor:pointer;width:100%;margin:15px 0;height:28px}
+footer{margin-top:34px;border-top:1px solid #becfce;padding-top:18px}a{color:inherit}output{font:15px monospace}
+</style>
+<header><span>ONDARA / MOVIMIENTO</span><span>01 · 03</span></header>
+<main><h1>Respuesta al toque</h1><p>Pulsa o mantén una superficie. Prueba también cerca de los bordes.</p>
+<script>
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+function fit(canvas){
+ const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio
+ canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)
+ const ctx=canvas.getContext('2d')
+ ctx.scale(canvas.width/w,canvas.height/h)
+ return ctx
+}
+function curve(x,a,b,c,d){
+ function cubic(t,u,v){return 3*t*(1-t)*((1-t)*u+t*v)+t**3}
+ if(x<=0||x>=1)return Math.min(1,Math.max(0,x))
+ let lo=0,hi=1
+ for(let i=0;i<16;i++){const m=(lo+hi)/2;if(cubic(m,a,c)<x)lo=m;else hi=m}
+ return cubic((lo+hi)/2,b,d)
+}
+</script>
+<style>
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;margin:24px 0}
+#grid button{position:relative;height:150px;overflow:hidden;text-align:left;touch-action:manipulation;user-select:none}
+#grid b{font-size:25px;letter-spacing:-.03em}small{display:block;margin-top:14px;font:14px monospace}
+canvas{position:absolute;inset:0;height:100%;pointer-events:none}#grid button:active{outline:2px solid #709b99}
+</style>
+<div class="row"><button id="all">Comparar los siete</button><select aria-label="Nivel"><option>FULL</option><option>LIGHT</option></select></div>
+<div id="grid"></div><p>Dinámico usa una muestra violeta de portada. En Cupertino y Mono el tiempo indica la salida al soltar.</p>
+<script>
+const themes=[
+ ['Ondara','Doble onda',560,20,.95,'#06222a','#f5f5f7'],
+ ['Cupertino','Velo',260,12,.97,'#fff','#000'],
+ ['Mono','Filete',120,2,.98,'#000','#f7f7f7'],
+ ['Vinilo','Surcos',620,14,.95,'#1a120d','#fff0d8'],
+ ['Neón','Anillo luminoso',420,8,.93,'#071018','#5ceaf3'],
+ ['Dinámico','Portada',560,16,.95,'#151220','#c5b8ff'],
+ ['Tinta','Difusión',720,24,.98,'#06080f','#e4e3f6']
+]
+const tier=document.querySelector('select')
+const actions=themes.map(([name,label,ms,radius,scale,bg,tint],i)=>{
+ const el=document.createElement('button')
+ el.innerHTML='<b>'+name+'</b><small></small><canvas aria-hidden="true"></canvas>'
+ Object.assign(el.style,{background:bg,color:tint,borderRadius:radius+'px'})
+ document.querySelector('#grid').append(el)
+ const canvas=el.lastChild
+ let g,x,y,r,start,up,raf,duration,rich,timer
+ function reset(){
+  cancelAnimationFrame(raf);clearTimeout(timer);el.style.boxShadow='';el.style.transform=''
+  g=fit(canvas);rich=tier.value==='FULL'
+  duration=!rich&&ms===560?380:ms
+  el.children[1].textContent=(!rich&&!i?'Onda':label)+' · '+duration+' ms'
+ }
+ function circle(rad,opacity,width=0){
+  g.globalAlpha=opacity;g.beginPath();g.arc(x,y,rad,0,Math.PI*2)
+  if(width){g.lineWidth=width;g.stroke()}else g.fill()
+ }
+ function frame(now){
+  const t=Math.max(0,now-start),u=Math.max(0,now-up)
+  const p=i===6?curve(t/duration,.1,.6,.1,1):curve(t/duration,.2,.8,.2,1),fade=1-p
+  const held=Math.min(t,up-start)
+  const h=(i===2?1:curve(held/90,.4,0,.2,1))*Math.max(0,1-u/(i===2?120:260))
+  // Respuesta de masa unitaria, con velocidad inicial al soltar.
+  const a=held*.04,z=(1-scale)*(1-(1+a)*Math.exp(-a)),v=(1-scale)*40*a*Math.exp(-a)
+  const k=Math.sqrt(520),b=.38*k,w=k*Math.sqrt(1-.38**2),s=u/1000
+  const offset=Math.exp(-b*s)*(z*Math.cos(w*s)+(v+b*z)/w*Math.sin(w*s))
+  el.style.transform='scale('+(1-offset)+')'
+  const W=canvas.clientWidth,H=canvas.clientHeight
+  g.clearRect(0,0,W,H);g.strokeStyle=g.fillStyle=tint
+  if(i===0){
+   circle(r*p,.05*h);circle(r*p,.26*fade,1.5)
+   const q=(p-.18)/.82
+   if(rich&&q>.001&&q<.999)circle(r*.72*q,.16*(1-q),1.5)
+  }else if(i===1){g.globalAlpha=.07*h;g.fillRect(0,0,W,H)}
+  else if(i===2){g.globalAlpha=.55*h;g.lineWidth=1;g.strokeRect(.75,.75,W-1.5,H-1.5)}
+  else if(i===3){
+   const R=.9*r*p
+   circle(R,.045*fade);circle(.66*R,.05*fade);circle(.33*R,.06*fade)
+   if(rich)circle(R,.12*fade,1.5)
+  }else if(i===4){
+   if(rich)circle(.85*r*p,.12*fade,6)
+   circle(.85*r*p,.55*fade,1.5)
+  }else if(i===5)circle(r*p,.18*fade)
+  else if(p<1){
+   const seed=x*.013+y*.007,n=rich?48:24
+   g.beginPath()
+   for(let j=0;j<=n;j++){
+    const angle=2*Math.PI*j/n,R=.8*r*p*(1+.07*Math.sin(5*angle+seed)+.045*Math.sin(9*angle+2*seed))
+    g.lineTo(x+R*Math.cos(angle),y+R*Math.sin(angle))
+   }
+   g.closePath();g.globalAlpha=.13*(1-p*p);g.fill();circle(.18*r*p,.08*h)
+  }
+  if(t<duration||up!==Infinity&&u<650)raf=requestAnimationFrame(frame)
+  else if(up!==Infinity)el.style.transform=''
+ }
+ function down(X=canvas.clientWidth/2,Y=canvas.clientHeight/2){
+  reset();x=X;y=Y;start=performance.now();up=Infinity
+  r=Math.hypot(Math.max(x,canvas.clientWidth-x),Math.max(y,canvas.clientHeight-y))
+  if(!reduced.matches)frame(start)
+  else el.style.boxShadow='inset 0 0 0 3px '+tint
+ }
+ function release(){
+  el.style.boxShadow=''
+  if(up!==Infinity||reduced.matches)return
+  up=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(frame)
+ }
+ function test(){down();timer=setTimeout(release,130)}
+ el.onpointerdown=e=>{
+  const rect=el.getBoundingClientRect()
+  el.setPointerCapture(e.pointerId);down((e.clientX-rect.left)*el.clientWidth/rect.width,(e.clientY-rect.top)*el.clientHeight/rect.height)
+ }
+ el.onlostpointercapture=release
+ el.onclick=e=>{if(!e.detail)test()}
+ new ResizeObserver(reset).observe(el)
+ reset();return {reset,test}
+})
+tier.onchange=reduced.onchange=()=>actions.forEach(a=>a.reset())
+document.querySelector('#all').onclick=()=>actions.forEach(a=>a.test())
+</script></main>
+<footer><a href="toque.html">01 Toque</a><a href="progreso.html">02 Progreso</a><a href="splash.html">03 Espira</a></footer></html>
