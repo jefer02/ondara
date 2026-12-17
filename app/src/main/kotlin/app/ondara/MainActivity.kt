@@ -802,7 +802,7 @@ private fun AppScaffold(
                 MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = false; namingPlaylist = true })
                 MenuAction(OndaraIcons.Spotify, "Importar de Spotify", {
                     creating = false
-                    navController.navigate(SpotifyConnectRoute) { launchSingleTop = true }
+                    navController.navigate(SpotifyConnectRoute(forImport = true)) { launchSingleTop = true }
                 })
             }
             if (spotify && namingPlaylist) NameDialog(
