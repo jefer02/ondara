@@ -552,7 +552,7 @@ private fun PinNotice(message: String?, onDismiss: () -> Unit, modifier: Modifie
     )
 }
 
-@Suppress("CyclomaticComplexMethod") // cada filtro de la lista añade su bloque de filas
+@Suppress("CyclomaticComplexMethod", "LongMethod") // cada filtro de la lista añade su bloque de filas
 private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit, onMenu: (Song) -> Unit) {
     val songs = state.songs
     if (songs.isNotEmpty()) {
