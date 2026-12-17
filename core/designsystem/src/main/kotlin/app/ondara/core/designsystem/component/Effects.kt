@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,7 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.theme.ArtworkPalette
 import app.ondara.core.designsystem.theme.ColorMath
-import app.ondara.core.designsystem.theme.LocalAudioAmplitude
+import app.ondara.core.designsystem.theme.MotionCharacter
 import app.ondara.core.designsystem.theme.LocalLiteMode
 import app.ondara.core.designsystem.theme.OndaraTheme
 import kotlinx.coroutines.flow.first
@@ -91,7 +90,13 @@ fun PlayPauseButton(
     val motion = OndaraTheme.motion
     val progress by animateFloatAsState(if (playing) 1f else 0f, motion.bouncy(0.75f, 500f), label = "playPause")
     val pulse = OndaraTheme.spec.accentPulse
-    val amplitude = LocalAudioAmplitude.current
+    // El latido usa la amplitud suavizada (τ = 220 ms): sigue la música sin destellos (< 3 por segundo). Con el
+    // presupuesto de audio apagado (LIGHT/MINIMAL, movimiento reducido) el botón queda quieto.
+    val budget = OndaraTheme.motionBudget
+    // Solo con sonido real: durante el buffering el botón muestra «pausa» pero no pide fotogramas.
+    val level = rememberSmoothedAmplitude(pulse && playing && LocalPlaybackActive.current && budget.audioReactive)
+    val halo = pulse && OndaraTheme.character == MotionCharacter.NEON
+    val glow = container
     val shape = if (OndaraTheme.spec.shapes.pillControls) CircleShape else OndaraTheme.shapes.medium
     Box(
         modifier
@@ -100,9 +105,20 @@ fun PlayPauseButton(
             .size(size)
             .graphicsLayer {
                 if (pulse) {
-                    val s = 1f + amplitude() * 0.12f
+                    val s = 1f + level.floatValue * 0.12f
                     scaleX = s
                     scaleY = s
+                }
+            }
+            .drawBehind {
+                // Neón: halo de dos capas que crece con la música; nunca parpadea porque la señal está suavizada.
+                // Las opacidades parten de cero y crecen de forma continua con la señal: no hay umbral que encienda
+                // de golpe una capa.
+                val a = level.floatValue
+                if (halo && a > 0f) {
+                    val r = this.size.minDimension / 2f
+                    drawCircle(glow, r * (1.12f + .30f * a), alpha = .32f * a)
+                    drawCircle(glow, r * (1.04f + .14f * a), alpha = .43f * a)
                 }
             }
             .clip(shape)
@@ -197,18 +213,19 @@ fun MeshGradientBackground(palette: ArtworkPalette, modifier: Modifier = Modifie
         fun tint(color: Color) = Color(ColorMath.lightArtworkTint(color.toArgb(), base.toArgb()))
         Triple(tint(palette.dominant), tint(palette.vibrant), tint(palette.muted))
     } else null
-    val spec = if (light && reduced) snap<Color>() else tween<Color>(MESH_COLOR_TRANSITION_MS)
+    // Con movimiento reducido los colores cambian sin fundido, en claro y en oscuro.
+    val spec = if (OndaraTheme.motion.reduced) snap<Color>() else tween<Color>(MESH_COLOR_TRANSITION_MS)
     val c0 by animateColorAsState(lightTints?.first ?: lerp(palette.dominant, base, dim), spec, label = "mesh0")
     val c1 by animateColorAsState(lightTints?.second ?: lerp(palette.vibrant, base, dim), spec, label = "mesh1")
     val c2 by animateColorAsState(lightTints?.third ?: lerp(palette.muted, base, dim), spec, label = "mesh2")
     val c3 by animateColorAsState(if (light) base else lerp(palette.dominant, base, MESH_FOURTH_FOCUS_DIM), spec, label = "mesh3")
-    var time by remember { mutableFloatStateOf(0f) }
-    if (!reduced) {
-        LaunchedEffect(Unit) {
-            val start = withFrameNanos { it }
-            while (true) withFrameNanos { time = (it - start) / 1_000_000_000f }
-        }
-    }
+    // El reloj solo avanza mientras suena algo: en pausa el fondo se queda quieto y no pide fotogramas. En Dinámico
+    // el fondo respira con la música (la amplitud suavizada acelera el giro de los focos hasta ×2,2).
+    val playing = LocalPlaybackActive.current
+    val dynamic = OndaraTheme.character == MotionCharacter.DINAMICO && OndaraTheme.motionBudget.audioReactive
+    val level = rememberSmoothedAmplitude(!reduced && playing && dynamic)
+    val clock = rememberAmbientClock(!reduced && playing) { 1f + 1.2f * level.floatValue }
+    val time by clock
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val mesh = remember { MeshShader() }
         Box(

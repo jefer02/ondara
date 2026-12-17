@@ -54,7 +54,8 @@
     "mediumMs": 280,
     "slowMs": 460,
     "pressScale": 0.98,
-    "staggerMs": 40
+    "staggerMs": 40,
+    "character": "TINTA"
   },
   "playerLayout": "BENTO",
   "navigation": "FLOATING_GLASS_PILL",

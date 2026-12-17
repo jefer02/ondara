@@ -54,7 +54,8 @@
     "mediumMs": 380,
     "slowMs": 650,
     "pressScale": 0.95,
-    "staggerMs": 40
+    "staggerMs": 40,
+    "character": "VINILO"
   },
   "playerLayout": "VINYL",
   "navigation": "BOTTOM_BAR",

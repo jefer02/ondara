@@ -104,7 +104,8 @@ fun rememberHaptics(): Haptics {
 
 /**
  * Interacción táctil de Ondara: en lugar de *ripple*, el elemento se encoge con un spring
- * (`motion.pressScale`) y vuelve con un pequeño rebote.
+ * (`motion.pressScale`) y vuelve con un pequeño rebote. Encima se dibuja la respuesta al toque del carácter del tema
+ * (la onda doble en Ondara, la gota en Tinta…; ver `Signature.kt`), que desaparece en MINIMAL y con movimiento reducido.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pressable(
@@ -120,6 +121,7 @@ fun Modifier.pressable(
     val pressed by interaction.collectIsPressedAsState()
     val motion = OndaraTheme.motion
     val haptics = rememberHaptics()
+    val indication = rememberSignatureIndication()
     val scale by animateFloatAsState(
         if (pressed && !motion.reduced) motion.pressScale else 1f,
         motion.pressFeedback(pressed),
@@ -132,7 +134,7 @@ fun Modifier.pressable(
         }
         .combinedClickable(
             interactionSource = interaction,
-            indication = null,
+            indication = indication,
             enabled = enabled,
             role = role,
             onClickLabel = onClickLabel,

@@ -50,7 +50,8 @@
     "mediumMs": 160,
     "slowMs": 260,
     "pressScale": 0.98,
-    "staggerMs": 18
+    "staggerMs": 18,
+    "character": "MONO"
   },
   "playerLayout": "MINIMAL",
   "navigation": "SIDE_RAIL",

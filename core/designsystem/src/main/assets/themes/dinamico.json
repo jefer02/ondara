@@ -50,7 +50,8 @@
     "mediumMs": 300,
     "slowMs": 500,
     "pressScale": 0.95,
-    "staggerMs": 30
+    "staggerMs": 30,
+    "character": "DINAMICO"
   },
   "playerLayout": "IMMERSIVE",
   "navigation": "FLOATING_GLASS_PILL",

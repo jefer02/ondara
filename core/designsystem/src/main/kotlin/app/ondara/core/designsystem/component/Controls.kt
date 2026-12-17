@@ -3,6 +3,21 @@
 package app.ondara.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import app.ondara.core.designsystem.theme.MotionTokensSpec
+import app.ondara.core.designsystem.theme.ProgressWave
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
+import app.ondara.core.designsystem.theme.EntryChoreography
+import app.ondara.core.designsystem.theme.MotionCharacter
+import app.ondara.core.designsystem.theme.MotionPolicy
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -220,9 +235,12 @@ fun OndaraSlider(
     buffered: Float = 0f,
     cupertino: Boolean = false,
     coverTrack: Boolean = false,
+    wave: Boolean = false,
+    playing: Boolean = false,
 ) {
     val motion = OndaraTheme.motion
     val haptics = rememberHaptics()
+    val budget = OndaraTheme.motionBudget
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
@@ -239,6 +257,19 @@ fun OndaraSlider(
     )
     val currentSeek by rememberUpdatedState(onSeek)
     val currentScrub by rememberUpdatedState(onScrub)
+    // Onda viva (firma del tema Ondara): ondula mientras suena y se aplana al pausar o al tocar la barra (también en
+    // la pista gruesa del reproductor Ondara, que se ensancha recta al pulsarla). En LIGHT queda dibujada pero quieta;
+    // en MINIMAL o con movimiento reducido es la línea de siempre.
+    val waved = wave && budget.decorative && !cupertino
+    val waveLevel by animateFloatAsState(
+        if (waved && playing && !expanded) 1f else 0f,
+        if (motion.reduced) snap() else tween(if (playing) 700 else 420, easing = FastOutSlowInEasing),
+        label = "Onda del progreso",
+    )
+    // El reloj solo corre mientras la onda se ve en movimiento (no al arrastrar ni en pausa).
+    val wavePhase = rememberAmbientClock(waved && playing && !expanded && budget.continuous)
+    val wavePath = remember { Path() }
+    val waveStroke = remember { arrayOfNulls<Stroke>(1) }
     Canvas(
         modifier
             .fillMaxWidth()
@@ -298,7 +329,22 @@ fun OndaraSlider(
         drawRoundRect(trackColor, Offset(0f, y), Size(size.width, h), radius)
         if (buffered > 0f) drawRoundRect(trackColor, Offset(0f, y), Size(size.width * buffered.coerceIn(0f, 1f), h), radius)
         val filled = if (coverTrack) h + (size.width - h) * shown() else size.width * shown()
-        drawRoundRect(activeColor, Offset(0f, y), Size(filled, h), radius)
+        if (waveLevel > .01f && filled > h) {
+            val stroke = waveStroke[0]?.takeIf { it.width == h } ?: Stroke(h, cap = StrokeCap.Round).also { waveStroke[0] = it }
+            val step = 2.dp.toPx()
+            val filledDp = (filled - h / 2) / density
+            val phase = wavePhase.floatValue * 1000f / MotionTokensSpec.WAVE_PERIOD_MS
+            wavePath.reset()
+            var x = h / 2
+            wavePath.moveTo(x, size.height / 2)
+            while (x < filled - h / 2) {
+                x = (x + step).coerceAtMost(filled - h / 2)
+                wavePath.lineTo(x, size.height / 2 + ProgressWave.offsetDp(x / density, filledDp, phase, waveLevel) * density)
+            }
+            drawPath(wavePath, activeColor, style = stroke)
+        } else {
+            drawRoundRect(activeColor, Offset(0f, y), Size(filled, h), radius)
+        }
         if (!cupertino && !coverTrack) {
             val thumbR = 6.dp.toPx() * (1f - thickness * 0.4f) + 3.dp.toPx() * thickness
             drawCircle(activeColor, thumbR, Offset(filled.coerceIn(thumbR, size.width - thumbR), size.height / 2))
@@ -390,32 +436,69 @@ fun OndaraTextField(
 }
 
 /**
- * Marcador de carga con *shimmer* suave (en Ondara no hay spinners).
- * El brillo se anima en la fase de dibujo, así que no provoca recomposiciones.
+ * Marcador de carga con el carácter del tema. El pincel se crea una vez por tamaño (`drawWithCache`) y por fotograma
+ * solo se desplaza; con movimiento reducido, en modo ligero o en Mono queda estático (una lista llena de marcadores
+ * animados mantiene despierto el reloj de fotogramas).
+ *
+ * - Ondara: un frente diagonal que pasa y descansa, como una onda que llega a la orilla.
+ * - Cupertino y Tinta: respiración de opacidad lenta (0,6 Hz y 0,4 Hz).
+ * - Vinilo, Neón y Dinámico: barrido teñido del acento o de la portada.
  */
 @Composable
 fun Skeleton(modifier: Modifier = Modifier, shape: Shape = OndaraTheme.shapes.small) {
     val colors = OndaraTheme.colors
     val base = colors.surfaceHigh
-    // Estático con movimiento reducido o en modo ligero: una lista llena de shimmers mantiene el reloj de
-    // fotogramas despierto y redibuja cada marcador 60 veces por segundo.
-    if (OndaraTheme.motion.reduced || OndaraTheme.lite) {
+    val character = OndaraTheme.character
+    if (OndaraTheme.motion.reduced || OndaraTheme.lite || character == MotionCharacter.MONO) {
         Box(modifier.clip(shape).background(base))
         return
     }
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val phase by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(OndaraTheme.motion.skeletonSweep(), RepeatMode.Restart), label = "phase",
+    val breathing = character == MotionCharacter.CUPERTINO || character == MotionCharacter.TINTA
+    val periodMs = when (character) {
+        MotionCharacter.ONDARA -> 2_400
+        MotionCharacter.CUPERTINO -> 1_700
+        MotionCharacter.TINTA -> 2_600
+        MotionCharacter.NEON -> 1_600
+        MotionCharacter.VINILO -> 2_800
+        else -> 2_000
+    }
+    val phase = transition.animateFloat(
+        0f, 1f,
+        infiniteRepeatable(
+            if (breathing) tween(periodMs, easing = FastOutSlowInEasing) else tween(periodMs, easing = LinearEasing),
+            if (breathing) RepeatMode.Reverse else RepeatMode.Restart,
+        ),
+        label = "phase",
     )
-    val shine = colors.onBackground.copy(alpha = 0.08f)
+    if (breathing) {
+        Box(modifier.clip(shape).drawBehind { drawRect(base, alpha = .55f + .45f * phase.value) })
+        return
+    }
+    val shine = when (character) {
+        MotionCharacter.NEON -> colors.accent.copy(alpha = .12f)
+        MotionCharacter.VINILO -> colors.accent.copy(alpha = .10f)
+        MotionCharacter.DINAMICO -> OndaraTheme.artwork.vibrant.copy(alpha = .14f)
+        else -> colors.onBackground.copy(alpha = .08f)
+    }
+    val diagonal = character == MotionCharacter.ONDARA
     Box(
         modifier
             .clip(shape)
             .background(base)
-            .drawBehind {
-                val w = size.width
-                val x = (phase * 2f - 0.5f) * w
-                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, shine, Color.Transparent), x - w * 0.4f, x + w * 0.4f))
+            .drawWithCache {
+                val band = size.width * .8f
+                val brush = if (diagonal) {
+                    Brush.linearGradient(listOf(Color.Transparent, shine, Color.Transparent), Offset(0f, size.height), Offset(band, 0f))
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Transparent, shine, Color.Transparent), 0f, band)
+                }
+                onDrawBehind {
+                    // Ondara: el frente cruza en el 70 % del ciclo y descansa el resto.
+                    val t = if (diagonal) (phase.value / .7f).coerceAtMost(1f) else phase.value
+                    val x = (t * 2f - .5f) * size.width - band / 2f
+                    translate(left = x) { drawRect(brush, Offset.Zero, Size(band, size.height)) }
+                }
             },
     )
 }
@@ -482,24 +565,54 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: String? = 
     }
 }
 
-/** Anima la aparición de un elemento una sola vez (entrada escalonada de listas). */
+/**
+ * Anima la aparición de un elemento una sola vez (entrada escalonada de listas). La coreografía depende del carácter
+ * del tema (`EntryChoreography`): Ondara sube como una onda, Mono aparece seco y sin recorrido, Vinilo se asienta con
+ * un leve giro, Tinta se empapa despacio. Los temas sin carácter conservan la entrada clásica.
+ */
 @Composable
 fun Modifier.staggeredEntry(index: Int, enabled: Boolean): Modifier {
     val motion = OndaraTheme.motion
     if (!enabled) return this
     val lite = OndaraTheme.lite
+    val character = OndaraTheme.character
+    val budget = OndaraTheme.motionBudget
     val shown = rememberSaveable { mutableStateOf(false) }
     val progress = remember { Animatable(if (shown.value || motion.reduced) 1f else 0f) }
     LaunchedEffect(motion, lite) {
         shown.value = true
-        if (motion.reduced) progress.snapTo(1f)
-        else if (progress.value < 1f) progress.animateTo(1f, motion.reveal(index, lite))
+        when {
+            motion.reduced -> progress.snapTo(1f)
+            progress.value >= 1f -> Unit
+            character == MotionCharacter.STANDARD || !budget.decorative -> progress.animateTo(1f, motion.reveal(index, lite))
+            else -> progress.animateTo(
+                1f,
+                tween(
+                    MotionPolicy.entryDurationMs(character, budget),
+                    MotionPolicy.staggerDelayMs(character, index, budget, motion.staggerMs),
+                    if (character == MotionCharacter.MONO) LinearEasing else CubicBezierEasing(.2f, 0f, 0f, 1f),
+                ),
+            )
+        }
     }
     if (motion.reduced) return this
+    if (character == MotionCharacter.STANDARD || !budget.decorative) {
+        return graphicsLayer {
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+            alpha = progress.value.coerceIn(0f, 1f)
+            translationY = if (lite) 0f else (1f - progress.value) * RevealTravel.toPx()
+        }
+    }
+    val rich = budget.rich
+    val frame = remember { FloatArray(4) }
     return graphicsLayer {
+        EntryChoreography.write(character, progress.value, rich, frame)
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-        alpha = progress.value.coerceIn(0f, 1f)
-        translationY = if (lite) 0f else (1f - progress.value) * RevealTravel.toPx()
+        alpha = frame[0]
+        translationY = frame[1] * density
+        scaleX = frame[2]
+        scaleY = frame[2]
+        rotationZ = frame[3]
     }
 }
 

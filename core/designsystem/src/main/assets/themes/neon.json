@@ -50,7 +50,8 @@
     "mediumMs": 240,
     "slowMs": 420,
     "pressScale": 0.93,
-    "staggerMs": 24
+    "staggerMs": 24,
+    "character": "NEON"
   },
   "playerLayout": "ARTWORK_HERO",
   "navigation": "FLOATING_GLASS_PILL",

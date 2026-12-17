@@ -61,7 +61,8 @@
     "mediumMs": 350,
     "slowMs": 550,
     "pressScale": 0.97,
-    "staggerMs": 30
+    "staggerMs": 30,
+    "character": "CUPERTINO"
   },
   "playerLayout": "IMMERSIVE",
   "navigation": "BOTTOM_BAR",
