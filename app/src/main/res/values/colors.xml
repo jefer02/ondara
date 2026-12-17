@@ -1,4 +1,8 @@
 <resources>
-    <color name="splash_background">#071A20</color>
-    <color name="ic_launcher_background">#071A20</color>
+    <!-- Identidad de Ondara (branding/BRAND.md). Fondo del ícono: petróleo profundo; marca: plata. -->
+    <color name="ic_launcher_background">#041A20</color>
+    <color name="ic_launcher_mark">#E8E8EC</color>
+    <!-- Splash: negro y plata del tema Ondara (oscuro por defecto), sin destello al abrir la app. -->
+    <color name="splash_background">#000000</color>
+    <color name="splash_mark">#E8E8EC</color>
 </resources>

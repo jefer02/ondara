@@ -1,0 +1,8 @@
+<resources>
+    <!-- Arranque (Android 12+): API de splash del sistema con la marca animada (la banda se traza y se asienta). -->
+    <style name="Theme.Ondara.Starting">
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mark_animated</item>
+        <item name="android:windowSplashScreenAnimationDuration">820</item>
+    </style>
+</resources>
