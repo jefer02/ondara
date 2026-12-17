@@ -1,5 +1,11 @@
 package app.ondara.feature.player
 
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.draw.drawWithCache
+import app.ondara.core.designsystem.component.LocalPlaybackActive
+import app.ondara.core.designsystem.component.motionBudget
+import app.ondara.core.designsystem.component.rememberSmoothedAmplitude
+import app.ondara.core.designsystem.component.likeBurst
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -58,7 +64,8 @@ import app.ondara.core.designsystem.component.SpotifyLikeBubble
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.grain
 import app.ondara.core.designsystem.icon.OndaraIcons
-import app.ondara.core.designsystem.theme.LocalAudioAmplitude
+import app.ondara.core.designsystem.theme.MotionCharacter
+import app.ondara.core.designsystem.component.character
 import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PlayerLayout
@@ -205,6 +212,7 @@ internal fun FullPlayer(
                                 { onEvent(PlayerEvent.ToggleFavorite) },
                                 tint = if (state.favorite) activeTint else foreground,
                                 haptic = true,
+                                glyphModifier = Modifier.likeBurst(state.favorite, activeTint, state.favoriteSongId),
                             )
                         }
                     }
@@ -280,19 +288,24 @@ private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
     }
 }
 
-/** Halo que late con la amplitud del audio (tema Neón). Solo fase de dibujo. */
+/**
+ * Halo que late con la amplitud del audio (tema Neón). Usa la amplitud suavizada (τ = 220 ms) y solo mientras suena:
+ * en pausa queda el brillo base, quieto. El degradado se crea una vez por tamaño y por fotograma solo se escala
+ * (fase de dibujo, sin asignaciones).
+ */
 @Composable
 private fun NeonGlow() {
-    val amplitude = LocalAudioAmplitude.current
+    val level = rememberSmoothedAmplitude(LocalPlaybackActive.current && OndaraTheme.motionBudget.audioReactive)
     val accent = OndaraTheme.colors.accent
     Box(
-        Modifier.fillMaxSize().drawBehind {
-            val a = amplitude().coerceIn(0f, 1f)
-            val radius = size.minDimension * (0.55f + a * 0.35f)
-            drawCircle(
-                Brush.radialGradient(listOf(accent.copy(alpha = 0.10f + a * 0.3f), Color.Transparent), center.copy(y = size.height * 0.36f), radius),
-                radius, center.copy(y = size.height * 0.36f),
-            )
+        Modifier.fillMaxSize().drawWithCache {
+            val focus = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.36f)
+            val base = size.minDimension * 0.55f
+            val brush = Brush.radialGradient(listOf(accent, Color.Transparent), focus, base)
+            onDrawBehind {
+                val a = level.floatValue
+                scale(1f + a * 0.35f / 0.55f, pivot = focus) { drawCircle(brush, base, focus, alpha = 0.10f + a * 0.3f) }
+            }
         },
     )
 }
@@ -308,7 +321,7 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
         label = "breathe",
     )
     val pulse = OndaraTheme.spec.accentPulse && !OndaraTheme.lite && !motion.reduced
-    val amplitude = LocalAudioAmplitude.current
+    val level = rememberSmoothedAmplitude(pulse && playing && OndaraTheme.motionBudget.audioReactive)
     val accent = OndaraTheme.colors.accent
     val shape = if (cupertino) tokens.artworkShape else OndaraTheme.shapes.artwork
     val shadow = if (cupertino) Modifier.shadow(tokens.artworkElevation, shape) else Modifier
@@ -320,7 +333,7 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
                 vertical = if (cupertino) OndaraTheme.spacing.md else 12.dp,
             )
             .graphicsLayer {
-                val s = scale * if (pulse) 1f + amplitude() * 0.03f else 1f
+                val s = scale * if (pulse) 1f + level.floatValue * 0.03f else 1f
                 scaleX = s
                 scaleY = s
             }
@@ -428,6 +441,7 @@ internal fun Progress(
                 activeColor = if (cupertino) tokens.progress else foreground,
                 trackColor = if (cupertino) tokens.track else foreground.copy(alpha = if (coverTrack) .24f else .18f),
                 onScrub = { scrub = it }, description = "Posición de reproducción", cupertino = cupertino, coverTrack = coverTrack,
+                wave = OndaraTheme.character == MotionCharacter.ONDARA, playing = player.isPlaying && !player.isBuffering,
             )
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

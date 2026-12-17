@@ -31,6 +31,8 @@ import javax.inject.Inject
 data class PlayerUiState(
     val player: PlayerState = PlayerState(),
     val favorite: Boolean = false,
+    /** Canción a la que se refiere [favorite]: la animación de Me gusta solo celebra cambios sobre la misma. */
+    val favoriteSongId: String? = null,
     val canvas: CanvasState = CanvasState.Idle,
     val canvasSurfaces: CanvasSurfaces = CanvasSurfaces(),
     val settings: UserSettings = UserSettings(),
@@ -104,8 +106,8 @@ class PlayerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
-                .flatMapLatest { id -> if (id == null) flowOf(false) else library.isFavorite(id) }
-                .collect { setState { copy(favorite = it) } }
+                .flatMapLatest { id -> if (id == null) flowOf(null to false) else library.isFavorite(id).map { id to it } }
+                .collect { (id, favorite) -> setState { copy(favorite = favorite, favoriteSongId = id) } }
         }
     }
 

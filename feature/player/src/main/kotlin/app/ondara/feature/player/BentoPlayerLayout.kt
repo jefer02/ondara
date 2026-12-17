@@ -1,5 +1,6 @@
 package app.ondara.feature.player
 
+import app.ondara.core.designsystem.component.likeBurst
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -68,7 +69,8 @@ internal fun BentoPlayerLayout(
                         }
                         if (!song.isLocal) {
                             OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
-                                "Favorito", { onEvent(PlayerEvent.ToggleFavorite) }, tint = colors.onBlock, haptic = true)
+                                "Favorito", { onEvent(PlayerEvent.ToggleFavorite) }, tint = colors.onBlock, haptic = true,
+                                glyphModifier = Modifier.likeBurst(state.favorite, colors.onBlock, state.favoriteSongId))
                         }
                     }
                 }

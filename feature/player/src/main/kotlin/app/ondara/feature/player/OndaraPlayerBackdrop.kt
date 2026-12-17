@@ -16,6 +16,13 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import app.ondara.core.designsystem.component.motionBudget
+import app.ondara.core.designsystem.component.rememberAmbientClock
+import app.ondara.core.designsystem.component.rememberSmoothedAmplitude
+import kotlin.math.cos
+import kotlin.math.sin
 import app.ondara.core.designsystem.theme.ColorMath
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.ui.SoftBlurArtwork
@@ -33,6 +40,7 @@ import app.ondara.core.ui.SoftBlurArtwork
 @Composable
 internal fun OndaraPlayerBackdrop(
     url: String?, base: Color, blurDisabled: Boolean, coverHeightPx: () -> Int, modifier: Modifier = Modifier,
+    playing: Boolean = false,
 ) {
     val motion = OndaraTheme.motion
     val enabled = url != null && !blurDisabled && !OndaraTheme.blurDisabled && !motion.reduced
@@ -43,9 +51,32 @@ internal fun OndaraPlayerBackdrop(
             ondaraBackdropScrim(base, listOf(artwork.dominant, artwork.vibrant, artwork.top))
         }
         val saturation = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(BACKDROP_SATURATION) }) }
-        Crossfade(url, Modifier.fillMaxSize(), motion.backdropFade(), label = "Fondo de la portada") {
+        // Fondo vivo (FULL y sonando): la portada desenfocada respira despacio (ciclo de 9 s, deriva de 13 y 11 s) y
+        // un resplandor del color vivo de la portada sigue la amplitud suavizada. Solo transformaciones de capa y un
+        // pincel cacheado por tamaño: ni desenfoques nuevos ni asignaciones por fotograma. En pausa se congela.
+        val budget = OndaraTheme.motionBudget
+        val alive = budget.continuous && playing
+        val clock = rememberAmbientClock(alive)
+        val level = rememberSmoothedAmplitude(alive && budget.audioReactive)
+        Crossfade(url, Modifier.fillMaxSize().graphicsLayer {
+            if (!budget.continuous) return@graphicsLayer
+            val t = clock.floatValue
+            val breath = sin(t * TAU / BREATH_S)
+            val s = 1.08f + .035f * breath + .02f * level.floatValue
+            scaleX = s
+            scaleY = s
+            translationX = size.width * .018f * sin(t * TAU / 13f)
+            translationY = size.height * .012f * cos(t * TAU / 11f)
+        }, motion.backdropFade(), label = "Fondo de la portada") {
             SoftBlurArtwork(it, Modifier.fillMaxSize(), colorFilter = saturation)
         }
+        if (budget.audioReactive) Box(Modifier.fillMaxSize().drawWithCache {
+            val glow = Brush.radialGradient(
+                listOf(artwork.vibrant, Color.Transparent),
+                Offset(size.width / 2, size.height * .72f), size.maxDimension * .6f,
+            )
+            onDrawBehind { drawRect(glow, alpha = .45f * level.floatValue) }
+        })
         Box(Modifier.fillMaxSize().drawWithCache {
             // El velo empieza donde termina la portada, también al aparecer o desaparecer la siguiente canción.
             val start = (coverHeightPx() / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -79,6 +110,8 @@ internal fun ondaraBackdropScrim(base: Color, colors: List<Color>): Float {
     return 1f
 }
 
+private const val TAU = 6.2831855f
+private const val BREATH_S = 9f
 internal const val BACKDROP_MIN_SCRIM = 0.55f
 internal const val BACKDROP_TEXT_ALPHA = 0.55f
 private const val SCRIM_STEP = 0.01f

@@ -2,6 +2,7 @@
 // Origen: ui/player/flagship/TransportIcons.kt, SongInfoRow.kt, StreamFormatBadge.kt, PlayerControls.kt, MiniLyricsTicker.kt y PlayerBottomCardStack.kt
 package app.ondara.feature.player
 
+import app.ondara.core.designsystem.component.likeBurst
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -58,7 +59,8 @@ internal fun OndaraSongInfo(
         }
         if (!song.isLocal) OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
             if (state.favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta", { onEvent(PlayerEvent.ToggleFavorite) },
-            tint = Color.White.copy(alpha = if (state.favorite) 1f else .85f), size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = if (state.favorite) .3f else .15f))
+            tint = Color.White.copy(alpha = if (state.favorite) 1f else .85f), size = 18.dp, containerSize = 34.dp, container = Color.White.copy(alpha = if (state.favorite) .3f else .15f),
+            glyphModifier = Modifier.likeBurst(state.favorite, Color.White, state.favoriteSongId))
         val reduced = OndaraTheme.motion.reduced
         val turn = animateFloatAsState(if (menuOpen) 1f else 0f, if (reduced) snap() else spring(.55f, 380f), label = "Opciones")
         val background = animateColorAsState(Color.White.copy(alpha = if (menuOpen) .32f else .15f),
