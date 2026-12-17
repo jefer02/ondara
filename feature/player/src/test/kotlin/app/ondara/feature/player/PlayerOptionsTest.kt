@@ -115,7 +115,8 @@ class PlayerOptionsTest(private val layout: PlayerLayout) {
         compose.runOnUiThread {
             val actions = SongActionsViewModel(
                 fake<LibraryRepository>(calls, "playlists" to flowOf(listOf(Playlist("lista", "Lista de prueba"))),
-                    "isFavorite" to flowOf(false), "toggleFavorite" to true, "addToPlaylist" to Unit),
+                    "isFavorite" to flowOf(false), "toggleFavorite" to true, "addToPlaylist" to Unit,
+                    "favorites" to flowOf(emptyList<Song>())),
                 fake<DownloadRepository>(calls, "download" to flowOf(null), "enqueue" to Unit),
                 fake<PlayerController>(calls, "playNext" to Unit, "addToQueue" to Unit, "startRadio" to Unit),
                 fake<SettingsRepository>(calls, "getSettings" to MutableStateFlow(UserSettings())),
@@ -203,7 +204,7 @@ class PlayerOptionsTest(private val layout: PlayerLayout) {
             settle()
         }
         fun checkAll(layout: PlayerLayout) {
-            select("Añadir a favoritos")
+            select("Añadir a Tus me gusta")
             compose.runOnIdle { assertEquals("toggleFavorite", calls.last()) }
             select("Descargar")
             compose.runOnIdle { assertEquals("enqueue", calls.last()) }
