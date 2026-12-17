@@ -1,6 +1,8 @@
 package app.ondara.core.data
 
+import androidx.room.Room
 import app.ondara.core.database.LibraryDao
+import app.ondara.core.database.OndaraDatabase
 import app.ondara.core.database.PlaylistEntity
 import app.ondara.core.database.SpotifyDao
 import app.ondara.core.model.AccountsState
@@ -14,9 +16,15 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class SpotifySyncTest {
     @Test
     fun `a failed Spotify playlist keeps its previous tracks while other playlists import`() = runTest {
@@ -29,6 +37,7 @@ class SpotifySyncTest {
         coEvery { spotify.playlistTracks("owned") } returns emptyList()
         coEvery { spotify.savedTracks() } throws SpotifyApiException(503, "No disponible")
         coEvery { spotify.savedAlbums() } returns emptyList()
+        coEvery { spotify.followedArtists() } returns emptyList()
         val accounts = mockk<AccountStore>()
         coEvery { accounts.awaitLoaded() } returns Unit
         every { accounts.state } returns MutableStateFlow(AccountsState(spotify = SpotifyAccount("user", "Usuario")))
@@ -39,16 +48,21 @@ class SpotifySyncTest {
         )
         val matches = mockk<SpotifyDao>(relaxUnitFun = true)
         coEvery { matches.tracks("sp_owned") } returns emptyList()
-        val repository = SyncRepositoryImpl(mockk(), mockk(), spotify, accounts, library, matches, mockk(), mockk())
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), OndaraDatabase::class.java).build()
+        try {
+            val repository = SyncRepositoryImpl(mockk(), mockk(), spotify, accounts, library, matches, mockk(), mockk(), db)
 
-        repository.runSync()
+            repository.runSync()
 
-        coVerify(exactly = 0) { library.deletePlaylist(any()) }
-        coVerify(exactly = 0) { matches.clearTracks("sp_blocked") }
-        coVerify(exactly = 0) { matches.clearTracks("sp_liked") }
-        coVerify { library.upsertPlaylist(match { it.id == "sp_owned" }) }
-        assertTrue(repository.progress.value.error.orEmpty().contains("Importación parcial"))
-        assertTrue(repository.progress.value.error.orEmpty().contains("Seguida: Acceso denegado"))
+            coVerify(exactly = 0) { library.deletePlaylist(any()) }
+            coVerify(exactly = 0) { matches.clearTracks("sp_blocked") }
+            coVerify(exactly = 0) { matches.clearTracks("sp_liked") }
+            coVerify { library.upsertPlaylist(match { it.id == "sp_owned" }) }
+            assertTrue(repository.progress.value.error.orEmpty().contains("Importación parcial"))
+            assertTrue(repository.progress.value.error.orEmpty().contains("Playlist 1: no se pudo leer"))
+        } finally {
+            db.close()
+        }
     }
 
     @Test
@@ -63,6 +77,7 @@ class SpotifySyncTest {
         coEvery { spotify.playlistTracks(any()) } returns emptyList()
         coEvery { spotify.savedTracks() } returns emptyList()
         coEvery { spotify.savedAlbums() } returns emptyList()
+        coEvery { spotify.followedArtists() } returns emptyList()
         val accounts = mockk<AccountStore>()
         coEvery { accounts.awaitLoaded() } returns Unit
         every { accounts.state } returns MutableStateFlow(AccountsState(spotify = SpotifyAccount("user", "Usuario")))
@@ -72,16 +87,21 @@ class SpotifySyncTest {
         )
         val matches = mockk<SpotifyDao>(relaxUnitFun = true)
         coEvery { matches.tracks(any()) } returns emptyList()
-        val repository = SyncRepositoryImpl(
-            mockk(), mockk(), spotify, accounts, library, matches, mockk(relaxed = true), mockk(relaxed = true),
-        )
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), OndaraDatabase::class.java).build()
+        try {
+            val repository = SyncRepositoryImpl(
+                mockk(), mockk(), spotify, accounts, library, matches, mockk(relaxed = true), mockk(relaxed = true), db,
+            )
 
-        repository.runSync()
+            repository.runSync()
 
-        coVerify(exactly = 0) { spotify.playlistTracks(djId) }
-        coVerify(exactly = 0) { library.upsertPlaylist(match { it.id == "sp_$djId" }) }
-        coVerify { library.deletePlaylist("sp_$djId") }
-        coVerify { library.upsertPlaylist(match { it.id == "sp_owned" }) }
-        coVerify { library.upsertPlaylist(match { it.id == "sp_mine-dj" }) }
+            coVerify(exactly = 0) { spotify.playlistTracks(djId) }
+            coVerify(exactly = 0) { library.upsertPlaylist(match { it.id == "sp_$djId" }) }
+            coVerify { library.deletePlaylist("sp_$djId") }
+            coVerify { library.upsertPlaylist(match { it.id == "sp_owned" }) }
+            coVerify { library.upsertPlaylist(match { it.id == "sp_mine-dj" }) }
+        } finally {
+            db.close()
+        }
     }
 }

@@ -1,9 +1,13 @@
 package app.ondara.core.designsystem.component
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Stable
@@ -19,7 +23,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.lerp
-import app.ondara.core.designsystem.theme.OndaraMotion
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -28,6 +31,9 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlin.math.sign
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -175,6 +181,7 @@ fun ScreenScaffold(
     subtitle: String? = null,
     listState: LazyListState = rememberLazyListState(),
     actions: @Composable RowScope.() -> Unit = {},
+    keepCupertinoActionsOnScroll: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val type = OndaraTheme.type
@@ -189,6 +196,9 @@ fun ScreenScaffold(
     val scrimRange = with(density) { 20.dp.toPx() }
     val offset by remember(listState) {
         derivedStateOf { if (listState.firstVisibleItemIndex > 0) Float.MAX_VALUE else listState.firstVisibleItemScrollOffset.toFloat() }
+    }
+    val compactCupertino by remember(listState, cupertino) {
+        derivedStateOf { cupertino && offset >= titleHeight * CupertinoCollapseStart }
     }
     val chrome = LocalChromeState.current
     val brandBackground = OndaraTheme.brandBackground
@@ -231,7 +241,9 @@ fun ScreenScaffold(
                     if (cupertino) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(title, Modifier.weight(1f).semantics { heading() }, style = type.largeTitle, maxLines = 2)
-                            actions()
+                            if (keepCupertinoActionsOnScroll) {
+                                Spacer(Modifier.width(OndaraTheme.spacing.touch))
+                            } else actions()
                         }
                     } else {
                         Text(
@@ -250,10 +262,19 @@ fun ScreenScaffold(
             content()
         }
         if (cupertino) {
-            val compact by remember(listState) {
-                derivedStateOf { offset >= titleHeight * CupertinoCollapseStart }
+            val actionInset = if (keepCupertinoActionsOnScroll) OndaraTheme.spacing.screen else 0.dp
+            if (compactCupertino) {
+                CupertinoCompactHeader(title, haze, status, actionInset) { offset / collapseRange }
             }
-            if (compact) CupertinoCompactHeader(title, haze, status) { offset / collapseRange }
+            if (keepCupertinoActionsOnScroll) {
+                val top = status + if (compactCupertino) 0.dp else OndaraTheme.spacing.sm
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(top = top, end = actionInset)
+                        .height(CupertinoCompactHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
             return@Box
         }
         Box(Modifier.fillMaxWidth().height(status + TopBarHeight)) {
@@ -312,7 +333,9 @@ private const val CupertinoCollapseStart = 0.55f
 private const val CupertinoCollapseSpan = 0.25f
 
 @Composable
-private fun CupertinoCompactHeader(title: String, haze: HazeState?, status: Dp, collapse: () -> Float) {
+private fun CupertinoCompactHeader(
+    title: String, haze: HazeState?, status: Dp, actionInset: Dp, collapse: () -> Float,
+) {
     CompositionLocalProvider(LocalHazeState provides haze) {
         GlassSurface(
             Modifier.fillMaxWidth().height(status + CupertinoCompactHeight)
@@ -321,7 +344,7 @@ private fun CupertinoCompactHeader(title: String, haze: HazeState?, status: Dp, 
         ) {
             Box(Modifier.fillMaxSize().padding(top = status), contentAlignment = Alignment.Center) {
                 Text(
-                    title, Modifier.padding(horizontal = OndaraTheme.spacing.touch).semantics { heading() },
+                    title, Modifier.padding(horizontal = OndaraTheme.spacing.touch + actionInset).semantics { heading() },
                     style = OndaraTheme.type.headline, maxLines = 1, textAlign = TextAlign.Center,
                 )
                 Hairline(Modifier.align(Alignment.BottomCenter))
@@ -359,9 +382,10 @@ fun OndaraNavigation(
     search: NavItem? = null,
     collapsed: Boolean = false,
     onExpand: () -> Unit = {},
+    style: NavStyle = OndaraTheme.spec.navigation,
 ) {
     val all = remember(items, search) { if (search != null) items + search else items }
-    when (OndaraTheme.spec.navigation) {
+    when (style) {
         NavStyle.FLOATING_GLASS_PILL -> GlassPillNav(items, selected, onSelect, modifier, search, collapsed, onExpand)
         NavStyle.BOTTOM_BAR -> BottomBarNav(all, selected, onSelect, modifier)
         NavStyle.SIDE_RAIL -> SideRailNav(all, selected, onSelect, modifier)
@@ -384,14 +408,19 @@ private fun GlassPillNav(
     val opaque = OndaraTheme.brandBackground
     val darkBrand = opaque && OndaraTheme.targetColors.isDark
     val surface = if (opaque) BrandElevation.RESIZABLE.surfaceColor else colors.surface
-    val navSpring: FiniteAnimationSpec<Float> = if (motion.reduced) tween(OndaraMotion.REDUCED_MS) else spring(0.8f, motion.stiffness)
+    val navSpring = motion.tabSelection<Float>()
     val searchSelected = selected == items.size
     // Con la búsqueda activa (o en una pantalla de detalle) la píldora recuerda la última pestaña.
     var lastTab by rememberSaveable { mutableIntStateOf(0) }
     if (selected in items.indices) lastTab = selected
     val t by animateFloatAsState(if (collapsed) 1f else 0f, navSpring, label = "navCollapse")
-    val indicator by animateFloatAsState(lastTab.toFloat(), navSpring, label = "navIndicator")
-    val indicatorAlpha by animateFloatAsState(if (selected in items.indices) 1f else 0f, motion.fade(motion.fastMs), label = "navIndicatorAlpha")
+    val lite = OndaraTheme.lite
+    val indicator = updateTransition(lastTab, label = "Resaltado de pestaña")
+    val lead by indicator.animateFloat(transitionSpec = { motion.tabSelection() }, label = "Borde delantero") { it.toFloat() }
+    val trail by indicator.animateFloat(transitionSpec = { motion.tabSelection(leading = lite) }, label = "Borde trasero") { it.toFloat() }
+    val indicatorAlpha by animateFloatAsState(
+        if (selected in items.indices) 1f else 0f, motion.navigationFade(), label = "Opacidad del resaltado",
+    )
     BoxWithConstraints(
         modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = NavPillMargin).padding(bottom = NavPillMargin),
     ) {
@@ -445,9 +474,15 @@ private fun GlassPillNav(
                     Modifier
                         .padding(vertical = inner)
                         .graphicsLayer {
-                            val from = indicator.toInt().coerceIn(items.indices)
-                            val to = (from + 1).coerceAtMost(items.lastIndex)
-                            translationX = (inner + lerp(starts[from], starts[to], indicator - from)).toPx()
+                            val left = minOf(lead, trail).coerceIn(0f, items.lastIndex.toFloat())
+                            val right = maxOf(lead, trail).coerceIn(0f, items.lastIndex.toFloat())
+                            val l = left.toInt()
+                            val r = right.toInt()
+                            val start = lerp(starts[l], starts[l + 1], left - l)
+                            val end = lerp(starts[r + 1], starts[(r + 2).coerceAtMost(items.size)], right - r)
+                            translationX = (inner + start).toPx()
+                            transformOrigin = TransformOrigin(0f, .5f)
+                            scaleX = ((end - start) / slot).coerceAtLeast(0f)
                             alpha = indicatorAlpha * (1f - t).coerceIn(0f, 1f)
                         }
                         .width(slot)
@@ -565,12 +600,20 @@ private fun BottomBarNav(items: List<NavItem>, selected: Int, onSelect: (Int) ->
                             this.selected = i == selected
                             contentDescription = item.label
                         }
-                        .then(if (cupertino) Modifier.fillMaxHeight() else Modifier),
+                        .fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val iconTint = if (cupertino && i != selected) CupertinoTabIconGray else tint
-                    Icon(item.icon, null, tint = iconTint)
+                    val focus by animateFloatAsState(if (i == selected) 1f else 0f, OndaraTheme.motion.fade(OndaraTheme.motion.fastMs), label = "tabFocus")
+                    val reduced = OndaraTheme.motion.reduced
+                    Icon(item.icon, null, Modifier.graphicsLayer {
+                        if (!reduced) {
+                            translationY = -2.dp.toPx() * focus
+                            scaleX = 1f + .08f * focus
+                            scaleY = scaleX
+                        }
+                    }, tint = iconTint)
                     Spacer(Modifier.height(3.dp))
                     NavigationLabel(item.label, color = tint, compact = cupertino)
                 }
@@ -613,71 +656,81 @@ private fun SideRailNav(items: List<NavItem>, selected: Int, onSelect: (Int) -> 
 }
 
 val RailWidth = 60.dp
+val LocalPictureInPicture = staticCompositionLocalOf { false }
 
 /**
  * Hoja inferior propia: entra con el spring del tema y se cierra arrastrando hacia abajo
  * (con háptico al soltar pasado el umbral).
  */
 @Composable
-fun OndaraSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun OndaraSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    scrollContent: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (LocalPictureInPicture.current) return
     val motion = OndaraTheme.motion
+    val lite = OndaraTheme.lite
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    val offset = remember { Animatable(1f) } // fracción de la altura: 1 = oculta
+    val offset = remember { Animatable(1f) }
     val drag = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { offset.animateTo(0f, motion.spring()) }
+    LaunchedEffect(motion, lite) { offset.animateTo(0f, motion.sheet(lite)) }
     fun close() {
         scope.launch {
-            offset.animateTo(1f, motion.fade(motion.fastMs))
+            offset.animateTo(1f, motion.sheet(lite))
             onDismiss()
         }
     }
     Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = 1f }
-                .background(Color.Black.copy(alpha = 0.5f * (1f - offset.value.coerceIn(0f, 1f))))
-                .pointerInput(Unit) { detectTapGestures { close() } },
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .drawBehind { drawRect(Color.Black, alpha = 0.5f * (1f - offset.value.coerceIn(0f, 1f))) }
+                .pointerInput(Unit) { detectTapGestures { close() } }
+                .safeDrawingPadding().imePadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
+            val viewport = maxHeight
             Surface(
-                modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, (offset.value * 1200f + drag.value).roundToInt()) }
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (drag.value > 140.dp.toPx()) {
-                                    haptics.edge()
-                                    close()
-                                } else {
-                                    scope.launch { drag.animateTo(0f, motion.spring()) }
-                                }
-                            },
-                        ) { change, amount ->
-                            change.consume()
-                            scope.launch { drag.snapTo((drag.value + amount).coerceAtLeast(0f)) }
-                        }
-                    },
+                modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = viewport)
+                    .graphicsLayer { alpha = if (lite && !motion.reduced) 1f - offset.value.coerceIn(0f, 1f) else 1f }
+                    .offset { IntOffset(0, ((if (lite || motion.reduced) 0f else offset.value * viewport.toPx()) + drag.value).roundToInt()) }
+                    .pointerInput(Unit) { detectTapGestures { } },
                 shape = RoundedCornerShape(topStart = OndaraTheme.shapes.mediumRadius + 8.dp, topEnd = OndaraTheme.shapes.mediumRadius + 8.dp),
                 color = OndaraTheme.colors.surface,
             ) {
-                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = OndaraTheme.spacing.lg)) {
+                Column(Modifier.fillMaxWidth().padding(bottom = OndaraTheme.spacing.lg)) {
                     Box(
-                        Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 6.dp)
-                            .size(40.dp, 4.dp).clip(CircleShape).background(OndaraTheme.colors.outline),
-                    )
+                        Modifier.fillMaxWidth().height(OndaraTheme.spacing.touch).pointerInput(viewport) {
+                            detectVerticalDragGestures(
+                                onDragCancel = { scope.launch { drag.animateTo(0f, motion.sheet(lite)) } },
+                                onDragEnd = {
+                                    if (drag.value > minOf(140.dp, viewport / 3).toPx()) {
+                                        haptics.edge()
+                                        close()
+                                    } else scope.launch { drag.animateTo(0f, motion.sheet(lite)) }
+                                },
+                            ) { change, amount ->
+                                change.consume()
+                                scope.launch { drag.snapTo((drag.value + amount).coerceAtLeast(0f)) }
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(40.dp, 4.dp).clip(CircleShape).background(OndaraTheme.colors.outline))
+                    }
                     if (title != null) {
                         Text(
                             title,
-                            Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.md).semantics { heading() },
+                            Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm).semantics { heading() },
                             style = OndaraTheme.type.title,
                             maxLines = 2,
                         )
                     }
-                    content()
+                    val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+                    Column(Modifier.fillMaxWidth().weight(1f, fill = false).then(scroll), content = content)
                 }
             }
         }
@@ -700,18 +753,19 @@ fun GlassOverlaySheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val motion = OndaraTheme.motion
+    val lite = OndaraTheme.lite
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     val drag = remember { Animatable(0f) }
     var rendered by remember { mutableStateOf(false) }
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, motion, lite) {
         if (visible) {
             rendered = true
             drag.snapTo(0f)
-            progress.animateTo(1f, motion.spring())
+            progress.animateTo(1f, motion.sheet(lite))
         } else {
-            progress.animateTo(0f, motion.fade(motion.fastMs))
+            progress.animateTo(0f, motion.sheet(lite))
             rendered = false
         }
     }
@@ -719,7 +773,7 @@ fun GlassOverlaySheet(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f * progress.value.coerceIn(0f, 1f)))
+            .drawBehind { drawRect(Color.Black, alpha = 0.42f * progress.value.coerceIn(0f, 1f)) }
             .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -732,7 +786,7 @@ fun GlassOverlaySheet(
                 .fillMaxWidth()
                 .graphicsLayer {
                     val p = progress.value
-                    val s = 0.72f + 0.28f * p
+                    val s = if (lite || motion.reduced) 1f else 0.72f + 0.28f * p
                     scaleX = s
                     scaleY = s
                     alpha = p.coerceIn(0f, 1f)
@@ -747,7 +801,7 @@ fun GlassOverlaySheet(
                                 haptics.edge()
                                 onDismiss()
                             } else {
-                                scope.launch { drag.animateTo(0f, motion.spring()) }
+                                scope.launch { drag.animateTo(0f, motion.sheet(lite)) }
                             }
                         },
                     ) { change, amount ->
@@ -783,17 +837,22 @@ fun OndaraDialog(
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val motion = OndaraTheme.motion
-    val scale = remember { Animatable(0.9f) }
-    LaunchedEffect(Unit) { scale.animateTo(1f, motion.bouncy()) }
+    if (LocalPictureInPicture.current) return
+    val lite = OndaraTheme.lite
+    val progress = remember { Animatable(if (motion.reduced) 1f else 0f) }
+    LaunchedEffect(motion, lite) { progress.animateTo(1f, motion.sheet(lite)) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier.padding(OndaraTheme.spacing.xxl).widthIn(max = 420.dp).graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
+            modifier.padding(OndaraTheme.spacing.md).widthIn(max = 420.dp).graphicsLayer {
+                val p = if (motion.reduced) 1f else progress.value.coerceIn(0f, 1f)
+                val scale = if (lite) 1f else .9f + .1f * p
+                scaleX = scale
+                scaleY = scale
+                alpha = p
             },
             shape = OndaraTheme.shapes.large,
         ) {
-            Column(Modifier.padding(OndaraTheme.spacing.xl)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(OndaraTheme.spacing.lg)) {
                 Text(title, Modifier.semantics { heading() }, style = OndaraTheme.type.title)
                 if (text != null) {
                     Spacer(Modifier.height(OndaraTheme.spacing.sm))
@@ -802,7 +861,11 @@ fun OndaraDialog(
                 Spacer(Modifier.height(OndaraTheme.spacing.lg))
                 content()
                 Spacer(Modifier.height(OndaraTheme.spacing.lg))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md, Alignment.End)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs),
+                ) {
                     OndaraButton(dismissText, onDismiss, style = ButtonStyle.GHOST)
                     OndaraButton(confirmText, onConfirm, enabled = confirmEnabled)
                 }

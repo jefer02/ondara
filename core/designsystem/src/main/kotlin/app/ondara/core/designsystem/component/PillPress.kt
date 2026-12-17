@@ -3,8 +3,6 @@
 package app.ondara.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -13,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.Role
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -27,11 +24,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.launch
 
-private val TiltSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 420f,
-)
-
 private fun Modifier.press3D(
     maxTilt: Float,
     pressedScale: Float,
@@ -39,8 +31,10 @@ private fun Modifier.press3D(
 
     origin: TransformOrigin = TransformOrigin.Center,
 ): Modifier = composed {
-    if (!enabled) return@composed this
+    val motion = OndaraTheme.motion
+    if (!enabled || motion.reduced || OndaraTheme.lite) return@composed this
 
+    val tiltSpring = motion.pillTilt()
     val scope = rememberCoroutineScope()
     val press = remember { Animatable(0f) }
 
@@ -48,7 +42,7 @@ private fun Modifier.press3D(
     var boundsSize by remember { mutableStateOf(IntSize.Zero) }
 
     this
-        .pointerInput(Unit) {
+        .pointerInput(motion) {
             awaitPointerEventScope {
                 while (true) {
                     val down = awaitPointerEvent(PointerEventPass.Initial)
@@ -63,13 +57,13 @@ private fun Modifier.press3D(
                         )
                         boundsSize = bounds
                     }
-                    scope.launch { press.animateTo(1f, TiltSpring) }
+                    scope.launch { press.animateTo(1f, tiltSpring) }
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.none { it.pressed }) break
                     }
-                    scope.launch { press.animateTo(0f, TiltSpring) }
+                    scope.launch { press.animateTo(0f, tiltSpring) }
                 }
             }
         }
@@ -93,7 +87,8 @@ internal fun Modifier.pillTilt(enabled: Boolean) = press3D(maxTilt = 4f, pressed
 
 internal fun Modifier.tabPress(onClick: () -> Unit): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
-    val reduced = OndaraTheme.motion.reduced
+    val motion = OndaraTheme.motion
+    val reduced = motion.reduced
     val scale = remember { Animatable(1f) }
     LaunchedEffect(interaction, reduced) {
         scale.snapTo(1f)
@@ -103,13 +98,13 @@ internal fun Modifier.tabPress(onClick: () -> Unit): Modifier = composed {
             when (event) {
                 is PressInteraction.Press -> {
                     pressed++
-                    launch { scale.animateTo(0.85f, spring(dampingRatio = 1f, stiffness = 1600f)) }
+                    launch { scale.animateTo(0.85f, motion.tabPressIn()) }
                 }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     pressed = (pressed - 1).coerceAtLeast(0)
                     if (pressed == 0) launch {
-                        if (scale.value > 0.88f) scale.animateTo(0.85f, tween(70))
-                        scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 520f))
+                        if (scale.value > 0.88f) scale.animateTo(0.85f, motion.tabPressCommit())
+                        scale.animateTo(1f, motion.tabPressOut())
                     }
                 }
             }

@@ -8,14 +8,12 @@ import app.ondara.core.domain.audio.EffectsConfig
 import app.ondara.core.domain.audio.EffectsEngine
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.CopyOnWriteArraySet
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Configuración compartida por los dos ExoPlayer (el principal y el del crossfade). Cada reproductor tiene
- * su propio [OndaraEffectsProcessor] (estado de filtros propio) y todos leen de aquí. O(p) por cambio,
- * con p procesadores vivos (2).
+ * su propio [OndaraEffectsProcessor] (estado de filtros propio) y todos leen de aquí. O(1) por cambio.
  */
 @Singleton
 class EffectsHub @Inject constructor() {
@@ -25,46 +23,8 @@ class EffectsHub @Inject constructor() {
     /** El interruptor general en el momento de configurar: decide si el procesador entra en la cadena. */
     val wantsProcessor: Boolean get() = config.enabled
 
-    private val meterClients = java.util.concurrent.atomic.AtomicInteger()
-
-    @Volatile private var peaks = FloatArray(3)
-
-    @Volatile private var measuredAt = 0L
-
-    fun monitorMixer(active: Boolean) {
-        if (active) meterClients.incrementAndGet() else meterClients.decrementAndGet()
-    }
-
-    fun mixerPeaks() = if (android.os.SystemClock.elapsedRealtime() - measuredAt < 250) peaks else FloatArray(3)
-
-    internal fun measure(samples: FloatArray, count: Int, channels: Int) {
-        if (meterClients.get() <= 0) return
-        var center = 0f
-        var side = 0f
-        var master = 0f
-        var i = 0
-        while (i < count) {
-            val l = samples[i]
-            val r = if (channels == 1) l else samples[i + 1]
-            center = maxOf(center, kotlin.math.abs((l + r) * 0.5f))
-            side = maxOf(side, kotlin.math.abs((l - r) * 0.5f))
-            for (c in 0 until channels) master = maxOf(master, kotlin.math.abs(samples[i + c]))
-            i += channels
-        }
-        peaks = floatArrayOf(center, side, master)
-        measuredAt = android.os.SystemClock.elapsedRealtime()
-    }
-
-    private val engines = CopyOnWriteArraySet<EffectsEngine>()
-
     fun update(config: EffectsConfig) {
         this.config = config
-        engines.forEach { it.setConfig(config) }
-    }
-
-    internal fun register(engine: EffectsEngine) {
-        engines += engine
-        engine.setConfig(config)
     }
 }
 
@@ -86,7 +46,8 @@ class EffectsHub @Inject constructor() {
  */
 @UnstableApi
 class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor() {
-    private val engine = EffectsEngine().also(hub::register)
+    private val engine = EffectsEngine()
+    private var activeConfig: EffectsConfig? = null
     private var scratch = FloatArray(0)
     private val dither = Pcm16.Dither()
 
@@ -96,7 +57,7 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
         // más de 8 canales) simplemente pasa sin efectos. Lanzar aquí rompe la reproducción de toda la cola.
         val supported = encoding == C.ENCODING_PCM_16BIT || encoding == C.ENCODING_PCM_FLOAT
         if (!supported || !hub.wantsProcessor || inputAudioFormat.channelCount !in 1..MAX_CHANNELS) return AudioProcessor.AudioFormat.NOT_SET
-        engine.setConfig(hub.config)
+        syncConfig()
         engine.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
         // La salida conserva la codificación de entrada: los procesadores que Media3 pone después
         // (saltar silencios, velocidad) solo aceptan PCM de 16 bits. El cálculo interno sigue en float.
@@ -116,8 +77,8 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
         } else {
             for (i in 0 until samples) scratch[i] = ordered.getFloat()
         }
+        syncConfig()
         engine.process(scratch, samples / channels)
-        hub.measure(scratch, samples - samples % channels, channels)
         if (app.ondara.core.domain.audio.AudioTap.wanted) {
             app.ondara.core.domain.audio.AudioTap.write(hashCode(), scratch, samples / channels, channels, inputAudioFormat.sampleRate)
         }
@@ -130,7 +91,16 @@ class OndaraEffectsProcessor(private val hub: EffectsHub) : BaseAudioProcessor()
         output.flip()
     }
 
+    private fun syncConfig() {
+        val next = hub.config
+        if (next !== activeConfig) {
+            activeConfig = next
+            engine.setConfig(next)
+        }
+    }
+
     override fun onFlush() {
+        syncConfig()
         engine.reset()
     }
 

@@ -3,6 +3,10 @@ package app.ondara.core.datastore
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.EqualizerSettings
 import app.ondara.core.model.UserSettings
+import app.ondara.core.model.MixerChannel
+import app.ondara.core.model.MixerLayout
+import app.ondara.core.model.MixerPreset
+import app.ondara.core.model.SoundMixerSettings
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -74,6 +78,68 @@ class SerializerTest {
         val backup = Json.decodeFromString<UserSettings>("""{"themeId":"mono","playerLayout":"BENTO"}""")
         val migrated = PlayerLayoutMigration.migrate(backup)
         assertEquals(UserSettings(themeId = "mono", playerLayoutByTheme = mapOf("mono" to "BENTO")), migrated)
+    }
+
+    @Test
+    fun `un preajuste conserva su grafo y cargarlo conserva el interruptor`() = runTest {
+        val layout = MixerLayout(channels = listOf(MixerChannel(0, input = true, gainDb = -4f)))
+        val original = UserSettings(soundMixer = SoundMixerSettings(
+            enabled = false,
+            presets = listOf(MixerPreset("mix-1", "Noche", layout)),
+        ))
+        val out = ByteArrayOutputStream()
+        UserSettingsSerializer.writeTo(original, out)
+        val restored = UserSettingsSerializer.readFrom(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(original, restored)
+        val loaded = restored.soundMixer.load("mix-1")
+        assertEquals(layout, loaded.layout)
+        assertEquals("mix-1", loaded.selectedPreset)
+        assertFalse(loaded.enabled)
+    }
+
+    @Test
+    fun `los campos antiguos de auto mix conservan sus posiciones y no activan el fundido`() = runTest {
+        val oldAuto = byteArrayOf(0xB8.toByte(), 0x03, 0x01)
+        val oldGenre = byteArrayOf(0xC2.toByte(), 0x03, 0x03) + "pop".encodeToByteArray()
+        val oldImport = byteArrayOf(0xC8.toByte(), 0x03, 0x01)
+        val old = UserSettingsSerializer.readFrom(ByteArrayInputStream(oldAuto + oldGenre + oldImport))
+        assertEquals(SoundMixerSettings(), old.soundMixer)
+        assertEquals(UserSettings().crossfadeSeconds, old.crossfadeSeconds)
+        assertTrue(old.importBannerDismissed)
+    }
+
+    @Test
+    fun `las transiciones automaticas se activan una vez y conservan la eleccion posterior`() = runTest {
+        assertEquals(5, UserSettingsSerializer.defaultValue.crossfadeSeconds)
+        assertEquals("auto", UserSettingsSerializer.defaultValue.transitionStyle)
+        val old = UserSettings(crossfadeSeconds = 0, transitionStyle = "manual")
+        val migrated = TransitionDefaultMigration.migrate(old)
+        assertEquals(5, migrated.crossfadeSeconds)
+        assertEquals("auto", migrated.transitionStyle)
+        assertTrue(migrated.transitionDefaultMigrated)
+
+        val choice = migrated.copy(crossfadeSeconds = 0)
+        val out = ByteArrayOutputStream()
+        UserSettingsSerializer.writeTo(choice, out)
+        val restored = UserSettingsSerializer.readFrom(ByteArrayInputStream(out.toByteArray()))
+        assertFalse(TransitionDefaultMigration.shouldMigrate(restored))
+        assertEquals(choice, TransitionDefaultMigration.migrate(restored))
+    }
+
+    @Test
+    fun `el mezclador se habilita una vez y conserva la eleccion posterior en disco`() = runTest {
+        assertTrue(UserSettingsSerializer.defaultValue.soundMixer.enabled)
+        val old = UserSettings(soundMixer = SoundMixerSettings(enabled = false, selectedPreset = "noche"))
+        val migrated = SoundMixerDefaultMigration.migrate(old)
+        assertEquals(old.soundMixer.copy(enabled = true), migrated.soundMixer)
+        assertTrue(migrated.soundMixerDefaultMigrated)
+
+        val choice = migrated.copy(soundMixer = migrated.soundMixer.copy(enabled = false))
+        val out = ByteArrayOutputStream()
+        UserSettingsSerializer.writeTo(choice, out)
+        val restored = UserSettingsSerializer.readFrom(ByteArrayInputStream(out.toByteArray()))
+        assertFalse(SoundMixerDefaultMigration.shouldMigrate(restored))
+        assertEquals(choice, SoundMixerDefaultMigration.migrate(restored))
     }
 
     /** Protobuf anterior: id de tema en el campo 1 y layout global, si existe, en el 26. */

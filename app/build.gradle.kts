@@ -42,9 +42,11 @@ android {
         // tirones. Para conectar el depurador de Android Studio: `-Pondara.debuggable=true`.
         debug {
             applicationIdSuffix = ".debug"
+            versionNameSuffix = "-prueba.2"
             isDebuggable = providers.gradleProperty("ondara.debuggable").orNull.toBoolean()
             isJniDebuggable = isDebuggable
             buildConfigField("boolean", "CHECK_UPDATES", "false")
+            buildConfigField("boolean", "PLAYBACK_TRACE", "true")
         }
         release {
             // R8 queda desactivado hasta poder validar las reglas keep (NewPipe/Rhino, Ktor) en un dispositivo.
@@ -52,6 +54,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
             buildConfigField("boolean", "CHECK_UPDATES", "true")
+            buildConfigField("boolean", "PLAYBACK_TRACE", "false")
         }
         // Variante que mide :benchmark (release no depurable + perfilable).
         create("benchmark") {
@@ -61,7 +64,12 @@ android {
             isDebuggable = false
         }
     }
-    packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/INDEX.LIST", "META-INF/*.kotlin_module") } }
+    packaging {
+        resources {
+            excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/INDEX.LIST", "META-INF/*.kotlin_module")
+            merges += "META-INF/services/org.acra.collector.Collector"
+        }
+    }
 }
 
 dependencies {
@@ -70,6 +78,7 @@ dependencies {
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 
     implementation(project(":core:model"))

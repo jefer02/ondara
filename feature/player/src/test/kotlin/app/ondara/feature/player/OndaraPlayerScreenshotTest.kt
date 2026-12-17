@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ThemeJson
 import app.ondara.core.designsystem.theme.withAppearance
@@ -58,20 +61,22 @@ class OndaraPlayerScreenshotTest(private val appearance: String, private val cov
         val settings = UserSettings(
             themeId = "ondara",
         )
+        val next = song.copy(id = "otra", title = "Mar abierto")
         val state = PlayerUiState(
-            player = PlayerState(queue = listOf(song), currentIndex = 0, isPlaying = true, durationMs = 214_000),
+            player = PlayerState(queue = listOf(song, next), currentIndex = 0, isPlaying = true, durationMs = 214_000),
             settings = settings, streamInfo = app.ondara.core.model.AudioQualityInfo("Opus", 128000),
         )
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/ondara.json").readText())
             .withAppearance(appearance)
         val events = mutableListOf<PlayerEvent>()
+        var collapsed = false
         val position = MutableStateFlow(55_000L)
         compose.setContent {
             OndaraTheme(spec, reduceMotion = true, animateColors = false) {
                 SharedTransitionLayout {
                     val shared = this
                     AnimatedVisibility(visible = true) {
-                        FullPlayer(state, events::add, position, {}, {},
+                        FullPlayer(state, events::add, position, { collapsed = true }, {},
                             LyricsSlots(full = { _, _ -> }, currentLine = {}, preview = {}, syncedLine = { "Y volvemos a cantar" }),
                             shared, this, Modifier, active = true)
                     }
@@ -87,9 +92,17 @@ class OndaraPlayerScreenshotTest(private val appearance: String, private val cov
         compose.onNodeWithText("OPUS", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("0:55").assertIsDisplayed()
         compose.onNodeWithContentDescription("Abrir letra").assertIsDisplayed()
+        val nextSong = compose.onNodeWithContentDescription("Siguiente canción: Mar abierto", substring = true)
+        nextSong.assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/player_ondara_${appearance}_$cover.png")
         compose.onNodeWithContentDescription("Pausar").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, events.count { it == PlayerEvent.TogglePlay }) }
+        nextSong.performClick()
+        compose.onNodeWithContentDescription("Cerrar cola").assertIsDisplayed().performClick()
+        compose.onRoot().performTouchInput {
+            swipe(Offset(center.x, height * .22f), Offset(center.x, height * .5f))
+        }
+        compose.runOnIdle { org.junit.Assert.assertTrue(collapsed) }
     }
 
     companion object {

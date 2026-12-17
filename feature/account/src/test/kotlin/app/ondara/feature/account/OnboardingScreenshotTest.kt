@@ -8,10 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ThemeJson
+import app.ondara.core.ui.ProfileBadge
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
 import java.nio.ByteBuffer
@@ -49,15 +52,16 @@ class OnboardingScreenshotTest {
     private val card = CardInfo("", null, "12890763516000", "unido el 2 dic 2026")
 
     @Test fun perfilVacio() {
-        show { ProfilePage(card, effects = false, onUsernameChange = {}, onPhotoClick = {}, onNext = {}) }
+        show { ProfilePage(card, effects = false, badge = ProfileBadge(), onUsernameChange = {}, onPhotoClick = {}, onNext = {}) }
         compose.onNodeWithText("¡Creemos tu perfil!").assertIsDisplayed()
-        compose.onNodeWithText("{username}").assertIsDisplayed()
+        compose.onNodeWithText("Tu perfil").assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/onboarding_perfil_vacio.png")
     }
 
     @Test fun perfilConNombre() {
-        show { ProfilePage(card.copy(username = "jefer"), effects = false, onUsernameChange = {}, onPhotoClick = {}, onNext = {}) }
-        compose.onNodeWithText("TARJETA DE jefer", substring = true, useUnmergedTree = true)
+        show { ProfilePage(card.copy(username = "jefer"), effects = false, badge = ProfileBadge(), onUsernameChange = {}, onPhotoClick = {}, onNext = {}) }
+        compose.onNodeWithText("PERFIL · #${card.cardNumber}").assertIsDisplayed()
+        compose.onAllNodesWithText("jefer").onLast().assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/onboarding_perfil.png")
     }
 

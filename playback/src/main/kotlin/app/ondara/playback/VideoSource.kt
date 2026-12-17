@@ -33,7 +33,7 @@ class YouTubeCanvasProvider(
         if (!allowed()) return null
         val event = PerfLog.event(song.id)
         val start = PerfLog.now()
-        val video = findVideo(song)
+        val video = findMusicVideo(resolver, song)
         PerfLog.record(song.id, "resolucion_video", event, PerfLog.now() - start)
         video ?: return null
         val stream = video.streamFor(maxHeight()) ?: return null
@@ -44,31 +44,31 @@ class YouTubeCanvasProvider(
             song.artistLine, video.expiresAtMs,
         )
     }
+}
 
-    /** Vídeo musical de [song] (el propio id o el oficial encontrado por búsqueda). Lo reutiliza el modo vídeo. */
-    internal suspend fun findVideo(song: Song): ResolvedVideo? = coroutineScope {
-        val direct = async { resolveCandidate(song, song.id) }
-        val official = async {
-            resolver.searchVideos("${song.title} ${song.artistLine}")
-                .filter { it.videoId != song.id && canvasArtistMatches(song, it.author) }
-                .map { it to VideoSearchScore.score(song, it) }.filter { it.second > 0 }.sortedByDescending { it.second }
-                .distinctBy { it.first.videoId }.firstNotNullOfOrNull { resolveCandidate(song, it.first.videoId) }
-        }
-        try {
-            select {
-                official.onAwait { it ?: direct.await() }
-                direct.onAwait { it ?: official.await() }
-            }
-        } finally {
-            direct.cancel()
-            official.cancel()
-        }
+/** Vídeo musical de [song] (el propio id o el oficial encontrado por búsqueda). Lo reutiliza el modo vídeo. */
+internal suspend fun findMusicVideo(resolver: StreamResolver, song: Song): ResolvedVideo? = coroutineScope {
+    val direct = async { resolveCandidate(resolver, song, song.id) }
+    val official = async {
+        resolver.searchVideos("${song.title} ${song.artistLine}")
+            .filter { it.videoId != song.id && canvasArtistMatches(song, it.author) }
+            .map { it to VideoSearchScore.score(song, it) }.filter { it.second > 0 }.sortedByDescending { it.second }
+            .distinctBy { it.first.videoId }.firstNotNullOfOrNull { resolveCandidate(resolver, song, it.first.videoId) }
     }
+    try {
+        select {
+            official.onAwait { it ?: direct.await() }
+            direct.onAwait { it ?: official.await() }
+        }
+    } finally {
+        direct.cancel()
+        official.cancel()
+    }
+}
 
-    private suspend fun resolveCandidate(song: Song, id: String): ResolvedVideo? = resolver.resolveVideo(id, song.id)?.takeIf { video ->
-        video.hasVideo && !video.isArtTrack && video.durationSec > 0 &&
-            (video.author?.let { canvasArtistMatches(song, it) } ?: (id != song.id))
-    }
+private suspend fun resolveCandidate(resolver: StreamResolver, song: Song, id: String): ResolvedVideo? = resolver.resolveVideo(id, song.id)?.takeIf { video ->
+    video.hasVideo && !video.isArtTrack && video.durationSec > 0 &&
+        (video.author?.let { canvasArtistMatches(song, it) } ?: (id != song.id))
 }
 
 object VideoSearchScore {

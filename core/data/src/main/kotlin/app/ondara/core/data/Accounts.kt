@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.SpotifyAuthorizationResult
 import app.ondara.core.model.AccountsState
 import app.ondara.core.model.SpotifyAccount
 import app.ondara.core.model.YouTubeAccount
@@ -224,12 +225,12 @@ class AccountRepositoryImpl @Inject constructor(
         if (store.vault.youtube.isEmpty()) spotifyData.clearYouTubeMirror()
     }
 
-    override suspend fun spotifyAuthorizationUrl(): String = session.pkce.beginAuthorization()
+    override suspend fun spotifyAuthorizationUrl(autoSync: Boolean): String = session.pkce.beginAuthorization(autoSync)
 
-    override suspend fun completeSpotifyAuthorization(callbackUri: String): SpotifyAccount = withContext(Dispatchers.IO) {
-        session.pkce.completeAuthorization(callbackUri)
+    override suspend fun completeSpotifyAuthorization(callbackUri: String): SpotifyAuthorizationResult = withContext(Dispatchers.IO) {
+        val autoSync = session.pkce.completeAuthorization(callbackUri)
         store.update { it.copy(spotify = SpotifyAccount(PENDING_ID, "Spotify", experimental = false)) }
-        describeSpotify(experimental = false)
+        SpotifyAuthorizationResult(describeSpotify(experimental = false), autoSync)
     }
 
     override suspend fun connectSpotifyWithCookie(spDc: String): SpotifyAccount = withContext(Dispatchers.IO) {

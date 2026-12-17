@@ -22,7 +22,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.ondara.core.designsystem.component.progressiveBottomBlur
@@ -52,7 +53,7 @@ internal fun CinematicPlayerLayout(
     var wave by remember { mutableStateOf(0L to 0L) }
     val haptics = rememberHaptics()
     val gestures = rememberUpdatedState(onEvent)
-    val compact = LocalConfiguration.current.screenHeightDp.dp < spacing.touch * 10
+    val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < spacing.touch * 10
     BackHandler(panel.isNotEmpty()) { panel = "" }
     val covered = panel == "Cola" || panel == "Letra"
     LaunchedEffect(covered) { onEvent(PlayerEvent.CanvasCovered(covered)) }
@@ -62,7 +63,7 @@ internal fun CinematicPlayerLayout(
             gestures.value(PlayerEvent.SeekBy(delta)); wave = System.nanoTime() to delta
         })
     }) {
-        val videoMode = state.videoMode.requested && state.videoMode !is app.ondara.core.domain.VideoModeState.Unavailable
+        val videoMode = state.showMusicVideo
         Box(Modifier.fillMaxSize().progressiveBottomBlur()) {
             // En modo vídeo el clip de fondo se retira: el vídeo vive en su cuadro y detrás solo queda la
             // portada desenfocada y oscurecida (dos vídeos a la vez distraían).
@@ -74,12 +75,13 @@ internal fun CinematicPlayerLayout(
                 dither = OndaraTheme.spec.ditherArtwork && state.settings.ditherVideo,
             )
         }
-        VideoModeLifecycle(onEvent)
         Box(Modifier.fillMaxSize()) {
             CinematicScrim(compact)
             SeekWaves(wave, foreground)
         }
-        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate) {
+        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate,
+            onPullDown = onCollapse.takeIf { panel.isEmpty() && !videoFullscreen },
+        ) {
             Column(Modifier.fillMaxSize()
                 .statusBarsPadding().navigationBarsPadding().padding(horizontal = spacing.screen)) {
                 Row(Modifier.fillMaxWidth().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
@@ -95,18 +97,16 @@ internal fun CinematicPlayerLayout(
                 }
                 // Modo vídeo: el clip va en un cuadro 16:9 centrado en el hueco libre entre el encabezado y los
                 // controles (ampliable a pantalla completa).
-                Spacer(Modifier.weight(1f).fillMaxWidth())
-                if (videoMode) {
-                    VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
-                    Spacer(Modifier.weight(1f).fillMaxWidth())
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (videoMode) VideoModeCard(state, onEvent, videoFullscreen, { videoFullscreen = true })
                 }
-                if (!compact && song.canShowLyrics && !state.videoMode.requested && state.settings.playerLyrics) {
+                if (!compact && song.canShowLyrics && !videoMode && state.settings.playerLyrics) {
                     CinematicLyricBox(lyrics.currentLine, foreground)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = spacing.md), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
                         PlayerMetadata(song, Modifier.weight(1f).padding(end = spacing.md)
-                            .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), foreground)
+                            .playerSharedBounds(this, KEY_TITLE, visibilityScope), foreground)
                     }
                     if (!song.isLocal) OndaraIconButton(
                         if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
@@ -121,18 +121,19 @@ internal fun CinematicPlayerLayout(
                 Progress(state.player, positionFlow, { onEvent(PlayerEvent.SeekFraction(it)) }, foreground = foreground, quality = state.streamInfo, onSignalPath = { onNavigate(Nav.SignalPath) })
                 with(sharedScope) {
                     PlayerTransport(state.player, onEvent,
-                        Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope), foreground)
+                        Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope), foreground)
                 }
-                if (!compact) {
-                    PlayerScrollHint(foreground)
-                    PlayerBottomActions(song, { panel = it }, foreground) { onNavigate(Nav.AudioEffects) }
-                    Spacer(Modifier.height(spacing.lg))
-                }
+                if (!compact) PlayerScrollHint(foreground)
+                PlayerBottomActions(
+                    song, { panel = it }, foreground,
+                    onLyrics = if (song.canShowLyrics) ({ panel = "Letra" }) else null,
+                ) { onNavigate(Nav.AudioEffects) }
+                Spacer(Modifier.height(spacing.lg))
             }
         }
         if (videoFullscreen) VideoFullscreen(state, onEvent) { videoFullscreen = false }
-        if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
+        PlayerPanelOverlay(panel == "Cola") { QueuePanel(state.player, onEvent) { panel = "" } }
+        PlayerLyricsOverlay(panel == "Letra" && song.canShowLyrics, lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics,

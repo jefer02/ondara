@@ -13,7 +13,7 @@ import kotlin.math.pow
  * - **Hilos**: [setConfig] puede llamarse desde cualquier hilo (referencia `@Volatile`); [process] solo desde el
  *   hilo de audio, que consume la configuración pendiente al inicio de cada búfer.
  */
-class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
+class EffectsEngine(private val maxBands: Int = MAX_BANDS, private val limitOutput: Boolean = true) {
     @Volatile private var pending: EffectsConfig? = EffectsConfig()
     private var config = EffectsConfig()
     private var sampleRate = 48_000
@@ -64,7 +64,7 @@ class EffectsEngine(private val maxBands: Int = MAX_BANDS) {
         crossfeed = Crossfeed(sampleRate.toDouble())
         spatial = OndaraSpatial(sampleRate.toDouble())
         stage = StereoStage(sampleRate)
-        limiter = SoftLimiter(sampleRate, channels)
+        limiter = if (limitOutput) SoftLimiter(sampleRate, channels) else null
         lab = LabDsp(sampleRate, channels)
         dry = DoubleArray(channels)
         frameBuffer = DoubleArray(channels)

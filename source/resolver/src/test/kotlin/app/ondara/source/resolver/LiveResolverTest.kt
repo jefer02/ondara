@@ -29,6 +29,31 @@ class LiveResolverTest {
     @Test
     fun `innertube resolves a playable url`() = assertPlayable(InnerTubeClientStrategy(innerTube))
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["m7TDmAsgVfA", "6geljA2OZSY", "hHXPlvynWIQ", "aqs0aXBBC8g"])
+    fun `la pista continua despues del prefijo precargado`(id: String) = runBlocking {
+        // Misma cadena y sondeo que la app: solo NewPipe (los clientes directos dan 403 tras el primer fragmento).
+        val resolver = StreamResolver(
+            listOf(NewPipeStrategy(okHttp)), ResolvedStreamCache(),
+            timeoutMs = 25_000, validate = StreamProbe(okHttp)::validate,
+        )
+        fun readTail(stream: app.ondara.core.model.ResolvedStream): Int {
+            val offset = 256L * 1024
+            val length = requireNotNull(stream.contentLength)
+            val request = Request.Builder().url(stream.url).header("Range", "bytes=$offset-${length - 1}").build()
+            return okHttp.newCall(request).execute().use { response ->
+                if (response.code == 206) {
+                    org.junit.jupiter.api.Assertions.assertEquals(length - offset, response.body.byteStream().copyTo(java.io.OutputStream.nullOutputStream()))
+                }
+                println("$id ${stream.source} HTTP ${response.code}")
+                response.code
+            }
+        }
+        val stream = resolver.resolve(id, AudioQuality.NORMAL)
+        val status = readTail(stream)
+        assertTrue(status == 206, "HTTP $status desde ${stream.source}")
+    }
+
     @Test
     fun `catalog endpoints answer`() = runBlocking {
         assertTrue(innerTube.home(0).isNotEmpty())

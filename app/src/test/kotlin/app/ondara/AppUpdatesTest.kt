@@ -30,6 +30,17 @@ class AppUpdatesTest {
         assertNull(parseAppUpdate(release(url = "https://example.com/app.apk"), 1000))
     }
 
+    @Test fun manualCheckDistinguishesAvailableCurrentAndFailed() {
+        assertEquals(UpdateCheck.Available(parseAppUpdate(release(), 1000)!!), parseUpdateCheck(200, release(), 1000))
+        assertEquals(UpdateCheck.Current, parseUpdateCheck(200, release(), 2000))
+        assertEquals(UpdateCheck.Current, parseUpdateCheck(404, null, 2000))
+        for (code in listOf(403, 429, 500)) {
+            assertEquals(UpdateCheck.Failed, parseUpdateCheck(code, release(), 1000))
+        }
+        assertEquals(UpdateCheck.Failed, parseUpdateCheck(200, null, 1000))
+        assertEquals(UpdateCheck.Failed, parseUpdateCheck(200, "invalid JSON", 1000))
+    }
+
     @Test fun checksumOfTheApkIsFound() {
         val hash = "a".repeat(64)
         val sums = "${"b".repeat(64)}  otro.apk\n$hash  Ondara-0.2.0.apk\n"
@@ -37,5 +48,23 @@ class AppUpdatesTest {
         assertEquals(hash, expectedSha256("${hash.uppercase()} *Ondara-0.2.0.apk", "Ondara-0.2.0.apk"))
         assertNull(expectedSha256("nohash  Ondara-0.2.0.apk", "Ondara-0.2.0.apk"))
         assertNull(expectedSha256(sums, "Ondara-0.3.0.apk"))
+    }
+
+    @Test fun releaseBodyBulletsBecomeUpdateNotes() {
+        val body = "## Novedades\n\n- **Reloj**: controles\n* Portada `nueva`\nTexto suelto\n\n**Full Changelog**: enlace"
+        assertEquals(listOf("Reloj: controles", "Portada nueva"), releaseHighlights(body))
+        assertEquals(emptyList<String>(), releaseHighlights(null))
+        val notes = """{"tag_name":"v0.2.0","body":"- Uno","assets":[{"name":"Ondara-0.2.0.apk","browser_download_url":"https://github.com/jefer02/ondara/releases/download/v0.2.0/Ondara-0.2.0.apk"}]}"""
+        assertEquals(listOf("Uno"), parseAppUpdate(notes, 1000)?.notes)
+    }
+
+    @Test fun whatsNewShowsOnlyVersionsAfterTheLastSeen() {
+        assertEquals(listOf("0.3.11"), pendingNotes(3010, 3011).map { it.version })
+        assertEquals(listOf("0.3.11", "0.3.10"), pendingNotes(3009, 3011).map { it.version })
+        assertEquals(emptyList<String>(), pendingNotes(3011, 3011).map { it.version })
+    }
+
+    @Test fun newestReleaseNotesMatchTheAppVersion() {
+        assertEquals(BuildConfig.VERSION_NAME.substringBefore('-'), RELEASE_NOTES.first().version)
     }
 }

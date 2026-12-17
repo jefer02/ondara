@@ -6,8 +6,8 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -29,28 +29,20 @@ import app.ondara.core.model.SyncProgress
 import app.ondara.core.ui.*
 
 @Composable
-fun AccountSheetContent(
+internal fun ConnectedAccounts(
     onNavigate: (Nav) -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: AccountViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
     CollectEffects(viewModel.effects) { effect ->
-        if (effect is AccountEffect.Navigate) { onDismiss(); onNavigate(effect.nav) }
+        if (effect is AccountEffect.Navigate) onNavigate(effect.nav)
     }
     val event = viewModel::onEvent
     Column(
-        modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState()).padding(OndaraTheme.spacing.screen),
+        modifier.fillMaxWidth().clip(OndaraTheme.shapes.large).background(OndaraTheme.colors.surface).padding(OndaraTheme.spacing.screen),
         verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md)) {
-            Avatar(ProfileBadge(state.settings), size = 64.dp)
-            Column {
-                Text(state.settings.profileName.ifBlank { "Tu perfil" }, style = OndaraTheme.type.title)
-                OndaraButton("Ver perfil", { event(AccountEvent.Navigate(Nav.Profile)) }, style = ButtonStyle.GHOST)
-            }
-        }
         Text("Cuentas conectadas", style = OndaraTheme.type.headline)
         Row { Icon(OndaraIcons.YouTube, null); Text("YouTube Music") }
         Text(state.accounts.activeYouTube?.let { "Conectado como ${it.name}" } ?: "Sin conectar")
@@ -88,15 +80,6 @@ fun AccountSheetContent(
             OndaraSwitch(state.settings.syncLikes, { event(AccountEvent.Likes(it)) }, Modifier.semantics { contentDescription = "Sincronizar Me gusta con YouTube Music" })
         }
         ErrorMessage(state.error)
-        listOf("Temas" to Nav.Themes, "Ajustes" to Nav.Settings, "Descargas" to Nav.Downloads, "Acerca de" to Nav.About).forEach { (title, nav) ->
-            OndaraButton(title, { event(AccountEvent.Navigate(nav)) }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.GHOST)
-        }
-        if (OndaraTheme.mochyChrome) {
-            listOf("Novedades" to Nav.News, "Radio" to Nav.Radio).forEach { (title, nav) ->
-                OndaraButton(title, { event(AccountEvent.Navigate(nav)) }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.GHOST)
-            }
-        }
-        AuthorFooter("Ondara · por ${OndaraAuthor.NAME}", onClick = { event(AccountEvent.Navigate(Nav.About)) })
     }
     if (state.removal != null) OndaraDialog(
         "Cerrar sesión", { event(AccountEvent.AskRemove(null)) }, "Desconectar", { event(AccountEvent.Remove) },
@@ -181,6 +164,7 @@ private fun ImportSuccess(
 fun SpotifyConnectScreen(
     onNavigate: (Nav) -> Unit,
     modifier: Modifier = Modifier,
+    forImport: Boolean = false,
     viewModel: SpotifyConnectViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -195,8 +179,11 @@ fun SpotifyConnectScreen(
         }
     }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.accounts.spotify, state.busy, forImport) {
+        if (forImport && state.accounts.spotify != null && !state.busy) event(AccountEvent.Navigate(Nav.Back))
+    }
     if (state.spotifyWebLogin && state.accounts.spotify == null) {
-        SpotifyWebLogin(state.busy, event, modifier, onAlternative = {
+        SpotifyWebLogin(state.busy, event, modifier, autoSync = !forImport, onAlternative = {
             event(AccountEvent.CloseSpotifyLogin)
             showAdvanced = true
         })
@@ -228,7 +215,7 @@ fun SpotifyConnectScreen(
                         if (showAdvanced) "Ocultar conexión con Client ID" else "Conexión con Client ID",
                         { showAdvanced = !showAdvanced }, style = ButtonStyle.GHOST,
                     )
-                    if (showAdvanced) SpotifyClientIdSettings(state, event)
+                    if (showAdvanced) SpotifyClientIdSettings(state, !forImport, event)
                 }
                 ErrorMessage(state.error)
             }
@@ -237,9 +224,9 @@ fun SpotifyConnectScreen(
 }
 
 @Composable
-private fun SpotifyClientIdSettings(state: AccountUiState, event: (AccountEvent) -> Unit) {
+private fun SpotifyClientIdSettings(state: AccountUiState, autoSync: Boolean, event: (AccountEvent) -> Unit) {
     Text("En Spotify for Developers, crea una app con Web API y añade ondara://spotify-callback como Redirect URI.")
     OndaraButton("Abrir Spotify for Developers", { event(AccountEvent.Developers) }, style = ButtonStyle.GHOST)
     OndaraTextField(state.settings.spotifyClientId, { event(AccountEvent.ClientId(it)) }, placeholder = "Client ID")
-    OndaraButton("Conectar con Client ID", { event(AccountEvent.Authorize) }, enabled = !state.busy)
+    OndaraButton("Conectar con Client ID", { event(AccountEvent.Authorize(autoSync)) }, enabled = !state.busy)
 }

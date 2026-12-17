@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -22,7 +21,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.ondara.core.designsystem.component.MeshGradientBackground
 import app.ondara.core.designsystem.component.twoToneDither
@@ -48,27 +46,33 @@ internal fun CanvasBackground(
     state: CanvasState, surfaces: CanvasSurfaces, artworkUrl: String?,
     onSurface: (slot: Int, surface: Any?) -> Unit, enabled: Boolean, modifier: Modifier = Modifier, dither: Boolean = false,
 ) {
-    val motion = OndaraTheme.motion
     val colors = OndaraTheme.colors
-    val duration = motion.slowMs.coerceIn(300, 400)
     ArtworkBackdrop(artworkUrl, modifier.then(if (dither) Modifier.twoToneDither(colors.onBlock, colors.blockLight) else Modifier)) {
-        when {
-            !enabled -> Unit
-            OndaraTheme.tier != PerformanceTier.FULL -> {
-                // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
-                val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame
-                val cover = animateFloatAsState(if (visible) 0f else 1f, motion.fade(duration), label = "canvas portada")
-                CanvasTexture(0, surfaces, onSurface, Modifier.fillMaxSize())
-                Artwork(
-                    artworkUrl, Modifier.fillMaxSize().graphicsLayer { alpha = cover.value },
-                    shape = RectangleShape, playing = true, sizePx = 1080,
-                )
-            }
-            else -> repeat(2) { slot ->
-                val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
-                val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
-                CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
-            }
+        if (enabled) CanvasLayers(state, surfaces, artworkUrl, onSurface)
+    }
+}
+
+@Composable
+internal fun CanvasLayers(
+    state: CanvasState, surfaces: CanvasSurfaces, artworkUrl: String?, onSurface: (Int, Any?) -> Unit,
+) {
+    val motion = OndaraTheme.motion
+    val duration = motion.slowMs.coerceIn(300, 400)
+    when {
+        OndaraTheme.tier != PerformanceTier.FULL -> {
+            // Una ranura, sin animar el alfa del vídeo: una capa de portada encima se desvanece al primer fotograma.
+            val visible = state is CanvasState.Ready && 0 in surfaces.firstFrame
+            val cover = animateFloatAsState(if (visible) 0f else 1f, motion.fade(duration), label = "canvas portada")
+            CanvasTexture(0, surfaces, onSurface, Modifier.fillMaxSize())
+            Artwork(
+                artworkUrl, Modifier.fillMaxSize().graphicsLayer { alpha = cover.value },
+                shape = RectangleShape, playing = true, sizePx = 1080,
+            )
+        }
+        else -> repeat(2) { slot ->
+            val visible = state is CanvasState.Ready && slot == surfaces.active && slot in surfaces.firstFrame
+            val opacity = animateFloatAsState(if (visible) 1f else 0f, motion.fade(duration), label = "canvas $slot")
+            CanvasTexture(slot, surfaces, onSurface, Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value })
         }
     }
 }
@@ -89,17 +93,10 @@ internal fun canvasAllowed(): Boolean = !rememberReduceMotion()
  */
 @Composable
 internal fun ArtworkBackdrop(artworkUrl: String?, modifier: Modifier = Modifier, sharpContent: @Composable BoxScope.() -> Unit = {}) {
-    val blur = OndaraTheme.blurEffects
+    val reduced = OndaraTheme.motion.reduced
     Box(modifier.clipToBounds()) {
         MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize())
-        if (blur) {
-            Artwork(
-                artworkUrl,
-                Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }.blur(48.dp),
-                shape = RectangleShape, playing = true, sizePx = 96,
-            )
-        } else {
-            // Sin blur en tiempo real (Android < 12 o modo ligero): desenfoque calculado una vez en CPU.
+        if (!reduced) {
             SoftBlurArtwork(artworkUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f })
         }
         Box(

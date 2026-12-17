@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Medidas locales con reloj monótono. Android instala el destino al arrancar. */
 object PerfLog {
-    @Volatile var sink: (String) -> Unit = {}
+    @Volatile var sink: ((String) -> Unit)? = null
     private val sequence = AtomicLong()
 
     @Volatile private var current: Event? = null
@@ -21,6 +21,7 @@ object PerfLog {
     fun now() = System.nanoTime() / 1_000_000
 
     fun begin(songId: String, action: String) {
+        if (sink == null) return
         val event = Event(sequence.incrementAndGet(), songId, now())
         current = event
         record(songId, action, event)
@@ -29,6 +30,6 @@ object PerfLog {
     fun event(songId: String?) = current?.takeIf { it.songId == songId }
 
     fun record(songId: String, stage: String, event: Event? = event(songId), durationMs: Long? = null) {
-        sink("evento=${event?.id ?: "-"} cancion=$songId etapa=$stage desdeToqueMs=${event?.let { now() - it.start } ?: "-"} duracionMs=${durationMs ?: "-"}")
+        sink?.invoke("evento=${event?.id ?: "-"} etapa=$stage desdeToqueMs=${event?.let { now() - it.start } ?: "-"} duracionMs=${durationMs ?: "-"}")
     }
 }

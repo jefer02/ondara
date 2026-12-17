@@ -4,13 +4,11 @@ package app.ondara.core.designsystem.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +73,7 @@ import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.LocalTextStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.designsystem.theme.RevealTravel
 
 enum class ButtonStyle { FILLED, TONAL, GHOST }
 
@@ -405,7 +405,7 @@ fun Skeleton(modifier: Modifier = Modifier, shape: Shape = OndaraTheme.shapes.sm
     }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val phase by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "phase",
+        0f, 1f, infiniteRepeatable(OndaraTheme.motion.skeletonSweep(), RepeatMode.Restart), label = "phase",
     )
     val shine = colors.onBackground.copy(alpha = 0.08f)
     Box(
@@ -486,15 +486,20 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: String? = 
 @Composable
 fun Modifier.staggeredEntry(index: Int, enabled: Boolean): Modifier {
     val motion = OndaraTheme.motion
-    if (!enabled || motion.reduced) return this
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(index.coerceAtMost(12) * motion.staggerMs.toLong())
-        progress.animateTo(1f, motion.spring())
+    if (!enabled) return this
+    val lite = OndaraTheme.lite
+    val shown = rememberSaveable { mutableStateOf(false) }
+    val progress = remember { Animatable(if (shown.value || motion.reduced) 1f else 0f) }
+    LaunchedEffect(motion, lite) {
+        shown.value = true
+        if (motion.reduced) progress.snapTo(1f)
+        else if (progress.value < 1f) progress.animateTo(1f, motion.reveal(index, lite))
     }
+    if (motion.reduced) return this
     return graphicsLayer {
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
         alpha = progress.value.coerceIn(0f, 1f)
-        translationY = (1f - progress.value) * 24.dp.toPx()
+        translationY = if (lite) 0f else (1f - progress.value) * RevealTravel.toPx()
     }
 }
 

@@ -1,6 +1,8 @@
 package app.ondara.feature.player
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -73,14 +75,14 @@ internal fun PlayerTransport(
                 playModifier, tint = foreground, size = tokens.playGlyph, haptic = true,
             )
             OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) },
-                tint = if (player.hasNext) foreground else tokens.muted, size = tokens.skipGlyph,
-                enabled = player.hasNext, disabledAlpha = tokens.foreground.alpha)
+                tint = if (player.canSkipNext) foreground else tokens.muted, size = tokens.skipGlyph,
+                enabled = player.canSkipNext, disabledAlpha = tokens.foreground.alpha)
         } else {
             OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) }, tint = foreground)
             PlayPauseButton(player.isPlayingOrBuffering, { onEvent(PlayerEvent.TogglePlay) }, playModifier,
                 size = OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
                 container = colors.accent, content = colors.onAccent)
-            OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.hasNext)
+            OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.canSkipNext)
         }
         OndaraIconButton(if (player.repeatMode == RepeatMode.ONE) OndaraIcons.RepeatOne else OndaraIcons.Repeat,
             "Repetir", { onEvent(PlayerEvent.CycleRepeat) },
@@ -110,10 +112,15 @@ internal fun PlayerBottomActions(
         OndaraIconButton(OndaraIcons.Timer, "Temporizador", { onPanel("Temporizador") }, tint = foreground)
         if (!song.isLocal) {
             OndaraIconButton(OndaraIcons.Share, "Compartir canción", {
-                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                val chooser = Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.id}")
-                }, "Compartir canción"))
+                }, "Compartir canción")
+                try {
+                    context.startActivity(chooser)
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No hay una aplicación para compartir la canción", Toast.LENGTH_SHORT).show()
+                }
             }, tint = foreground)
         }
         if (onLyrics != null) OndaraIconButton(OndaraIcons.Lyrics, "Abrir letra", onLyrics, tint = foreground)
@@ -128,7 +135,7 @@ internal fun PlayerSongMenu(
     streamInfo: StreamInfo?,
     onDismiss: () -> Unit,
     onNavigate: (Nav) -> Unit,
-    lyricsShown: Boolean? = null,
+    lyricsShown: Boolean?,
     onNotInterested: (() -> Unit)? = null,
     onToggleLyrics: () -> Unit = {},
 ) {

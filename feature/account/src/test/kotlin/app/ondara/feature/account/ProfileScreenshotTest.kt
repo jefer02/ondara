@@ -56,7 +56,8 @@ class ProfileScreenshotTest(private val themeId: String) {
             }
         }
         compose.mainClock.advanceTimeBy(1_500)
-        compose.onAllNodesWithText("Minutos este mes").onFirst().assertIsDisplayed()
+        val minutesLabel = if (themeId == "ondara") "Escucha este mes" else "Minutos este mes"
+        compose.onAllNodesWithText(minutesLabel).onFirst().assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/profile_$themeId.png")
     }
 

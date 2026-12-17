@@ -125,7 +125,7 @@ fun OndaraTheme(
     }
     val reduced = reduceMotion || tier == PerformanceTier.MINIMAL
     val motion = remember(spec.motion, reduced) { spec.motion.resolve(reduced) }
-    val colors = if (animateColors && tier != PerformanceTier.MINIMAL) animated(target, if (spec.colors.dynamic) 800 else motion.mediumMs) else target
+    val colors = if (animateColors && !motion.reduced) animated(target, if (spec.colors.dynamic) 800 else motion.mediumMs) else target
     val typography = remember(spec.typography, spec.usesCupertinoChrome) {
         spec.typography.resolve(cupertino = spec.usesCupertinoChrome)
     }

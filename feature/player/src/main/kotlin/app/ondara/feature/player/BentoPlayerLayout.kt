@@ -33,11 +33,14 @@ internal fun BentoPlayerLayout(
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     var panel by remember { mutableStateOf("") }
+    var fullscreen by remember { mutableStateOf(false) }
     BackHandler(panel.isNotEmpty()) { panel = "" }
     Box(Modifier.fillMaxSize().background(colors.background)) {
         // Bento es mate: sin desenfoque, solo el oscurecido inferior suave del color de la portada.
         ProgressiveBottomScrim(strength = 0.4f)
-        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate) {
+        PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate,
+            onPullDown = onCollapse.takeIf { panel.isEmpty() },
+        ) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(spacing.screen),
                 verticalArrangement = Arrangement.spacedBy(spacing.md)) {
                 Row(Modifier.fillMaxWidth().then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
@@ -45,9 +48,14 @@ internal fun BentoPlayerLayout(
                     Text(state.player.context?.title ?: "Reproduciendo", Modifier.weight(1f), style = OndaraTheme.type.caption, maxLines = 1)
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { panel = "Menú" })
                 }
-                with(sharedScope) {
+                VideoModeToggle(state, onEvent, colors.onBackground)
+                if (state.showMusicVideo) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        VideoModeCard(state, onEvent, fullscreen, { fullscreen = true })
+                    }
+                } else with(sharedScope) {
                     Artwork(song.thumbnailUrl, Modifier.fillMaxWidth().weight(1f).bentoEntry(0, true)
-                        .sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
+                        .sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
                         shape = OndaraTheme.shapes.large, playing = true, sizePx = 720)
                 }
                 if (state.settings.playerLyrics && song.canShowLyrics) PlayerLyricLine(lyrics.currentLine, colors.onBackground)
@@ -56,7 +64,7 @@ internal fun BentoPlayerLayout(
                     Row(Modifier.padding(spacing.lg), verticalAlignment = Alignment.CenterVertically) {
                         with(sharedScope) {
                             PlayerMetadata(song, Modifier.weight(1f)
-                                .sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope), colors.onBlock)
+                                .playerSharedBounds(this, KEY_TITLE, visibilityScope), colors.onBlock)
                         }
                         if (!song.isLocal) {
                             OndaraIconButton(if (state.favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart,
@@ -72,15 +80,19 @@ internal fun BentoPlayerLayout(
                     shape = OndaraTheme.shapes.large, color = colors.blockMuted, contentColor = colors.onBlockMuted, hairline = false) {
                     with(sharedScope) {
                         PlayerTransport(state.player, onEvent,
-                            Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope), colors.onBlockMuted)
+                            Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope), colors.onBlockMuted)
                     }
                 }
                 PlayerScrollHint(colors.onMuted)
-                PlayerBottomActions(song, { panel = it }) { onNavigate(Nav.AudioEffects) }
+                PlayerBottomActions(
+                    song, { panel = it },
+                    onLyrics = if (song.canShowLyrics) ({ panel = "Letra" }) else null,
+                ) { onNavigate(Nav.AudioEffects) }
             }
         }
-        if (panel == "Cola") QueuePanel(state.player, onEvent) { panel = "" }
-        if (panel == "Letra" && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { panel = "" }
+        if (fullscreen) VideoFullscreen(state, onEvent) { fullscreen = false }
+        PlayerPanelOverlay(panel == "Cola") { QueuePanel(state.player, onEvent) { panel = "" } }
+        PlayerLyricsOverlay(panel == "Letra" && song.canShowLyrics, lyrics) { panel = "" }
     }
     if (panel == "Temporizador") PlayerTimer(state.player, onEvent) { panel = "" }
     if (panel == "Menú") PlayerSongMenu(song, state.streamInfo, { panel = "" }, onNavigate, state.settings.playerLyrics) { onEvent(PlayerEvent.TogglePlayerLyrics) }

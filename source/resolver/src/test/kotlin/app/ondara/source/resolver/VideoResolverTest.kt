@@ -215,6 +215,23 @@ class VideoResolverTest {
     }
 
     @Test
+    fun `las entradas de vídeo y canción del mismo id se invalidan por separado`() = runTest {
+        val strategy = object : StreamStrategy {
+            override val name = "audio"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) = Result.success(
+                ResolvedStream(videoId, "https://x/audio", "audio/mp4", 128_000, Long.MAX_VALUE, null, null, name),
+            )
+        }
+        val resolver = resolver(strategy, Fake("yt"))
+        val audio = resolver.resolve("v1", AudioQuality.HIGH)
+        val video = resolver.resolveVideo("v1")
+        assertNotNull(video)
+        resolver.invalidateVideo("v1")
+        assertNull(resolver.cachedVideo("v1"))
+        assertEquals(audio, resolver.cached("v1", AudioQuality.HIGH))
+    }
+
+    @Test
     fun `first video strategy that works wins and is cached`() = runTest {
         val a = Fake("a", fail = true)
         val b = Fake("b")

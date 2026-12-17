@@ -5,14 +5,17 @@ import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -81,6 +84,12 @@ class AppSmokeTest {
 
     private fun shot(name: String) = compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
 
+    private fun assertHomeDisplayed() {
+        compose.onNodeWithContentDescription("Abrir perfil").assertIsDisplayed()
+        // El carrusel de reproducción aleatoria precede al contenido del catálogo en Inicio.
+        compose.onNode(hasText("Reproducciones aleatorias")).assertIsDisplayed()
+    }
+
     /**
      * Desplaza la lista vertical de la pantalla hasta que [matcher] esté compuesto: primero hacia abajo y luego
      * hacia arriba. No usa `performScrollToNode`, que necesita fotogramas y se bloquea con el reloj en pausa.
@@ -103,13 +112,21 @@ class AppSmokeTest {
         // Primer arranque: onboarding a pantalla completa, sin barra de pestañas.
         compose.onNodeWithText("Omitir").assertIsDisplayed()
         shot("onboarding")
-        compose.onNodeWithText("Omitir").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Luna")
+        compose.onNodeWithText("Siguiente").performClick()
+        settle(4_600)
+        compose.onNodeWithText("¿Traes tu música?").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Omitir configuración").performClick()
         settle(2_000)
-        compose.onNodeWithText("Tu música, en otra frecuencia.", substring = true).assertIsDisplayed()
-        compose.onAllNodesWithText("Inicio").onFirst().assertIsDisplayed()
+        assertHomeDisplayed()
         shot("home_ondara")
 
-        compose.onNodeWithContentDescription("Ondara").performClick()
+        compose.onNodeWithContentDescription("Abrir perfil").performClick()
+        settle()
+        compose.onNodeWithText("Hola, Luna").assertIsDisplayed()
+        shot("profile_ondara")
+        scrollUntilComposed(hasText("Audio y ajustes rápidos"))
+        compose.onNodeWithText("Audio y ajustes rápidos").performClick()
         settle()
         compose.onNodeWithText("Ecualizador y efectos").assertIsDisplayed()
         shot("hub_ondara")
@@ -121,23 +138,20 @@ class AppSmokeTest {
 
         compose.onNodeWithContentDescription("Biblioteca").performClick()
         settle()
-        // «Tus me gusta» viene fijada por defecto, así que la biblioteca nunca arranca vacía.
-        compose.onNodeWithText("Tus me gusta").assertIsDisplayed()
+        compose.onNodeWithText("Historial").assertIsDisplayed()
         shot("library_ondara")
 
-        // El avatar (con punto: sin cuentas) abre la hoja de Cuenta; de ahí se llega al perfil y a Ajustes.
+        // Biblioteca conserva el acceso al perfil.
         compose.onNodeWithContentDescription("Cuenta, sin cuentas conectadas").performClick()
         settle()
-        compose.onNodeWithText("Ver perfil").assertIsDisplayed()
-        shot("account_sheet")
-        compose.onNodeWithText("Ver perfil").performClick()
         settle(1_800)
-        shot("profile_ondara")
+        compose.onNodeWithText("Hola, Luna").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
         settle()
 
         compose.onNodeWithContentDescription("Cuenta, sin cuentas conectadas").performClick()
         settle()
+        scrollUntilComposed(hasText("Ajustes"))
         compose.onNodeWithText("Ajustes").performClick()
         settle()
         compose.onNodeWithText("Calidad de streaming").assertIsDisplayed()
@@ -160,7 +174,9 @@ class AppSmokeTest {
         settle()
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
         settle()
-        compose.onNodeWithText("Tus me gusta").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
+        settle()
+        compose.onNodeWithText("Historial").assertIsDisplayed()
         compose.onAllNodesWithText("Biblioteca").onFirst().assertIsDisplayed()
     }
 
@@ -171,28 +187,39 @@ class AppSmokeTest {
         compose.onNodeWithText("Omitir").performClick()
         settle(2_000)
         val tabs = listOf(
-            "Inicio" to "Tu música, en otra frecuencia.",
-            "Ondara" to "Ecualizador y efectos",
-            "Biblioteca" to "Tus me gusta",
+            "Inicio" to null,
+            "Perfil" to "Tu perfil",
+            "Biblioteca" to "Historial",
             "Buscar" to "Artistas, canciones, letras y más",
         )
         tabs.forEach { (tab, marker) ->
             compose.onNodeWithContentDescription(tab).performClick()
             settle()
-            compose.onAllNodesWithText(marker, substring = true).onFirst().assertIsDisplayed()
-            for (screen in listOf("Ajustes", "Temas")) {
-                compose.onNodeWithContentDescription("Cuenta, sin cuentas conectadas").performClick()
-                settle()
-                compose.onNodeWithText(screen).performClick()
+            if (marker == null) assertHomeDisplayed()
+            else compose.onAllNodesWithText(marker, substring = true).onFirst().assertIsDisplayed()
+            for (screen in listOf("Ajustes", "Apariencia")) {
+                if (tab != "Perfil") {
+                    val action = if (tab == "Inicio") "Abrir perfil" else "Cuenta, sin cuentas conectadas"
+                    compose.onNodeWithContentDescription(action).performClick()
+                    settle()
+                }
+                scrollUntilComposed(hasText(screen))
+                compose.onNodeWithText(screen).performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 compose.onAllNodesWithContentDescription(tab).assertCountEquals(0)
                 compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 settle()
-                compose.onAllNodesWithText(marker, substring = true).onFirst().assertIsDisplayed()
+                if (tab != "Perfil") {
+                    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                    settle()
+                }
+                if (tab == "Perfil") scrollUntilComposed(hasText("Tu perfil", substring = true))
+                if (marker == null) assertHomeDisplayed()
+                else compose.onAllNodesWithText(marker, substring = true).onFirst().assertIsDisplayed()
             }
             compose.onNodeWithContentDescription("Inicio").performClick()
             settle()
-            compose.onNodeWithText("Tu música, en otra frecuencia.", substring = true).assertIsDisplayed()
+            assertHomeDisplayed()
         }
     }
 

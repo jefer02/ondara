@@ -12,6 +12,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -25,6 +26,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -43,15 +45,21 @@ import androidx.media3.extractor.FlacStreamMetadata
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererConfiguration
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import androidx.media3.exoplayer.source.SampleStream
 import app.ondara.core.data.SettingsCache
 import app.ondara.core.domain.PerfLog
+import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.provider.MusicProvider
 import app.ondara.core.domain.provider.ServerRepository
 import app.ondara.core.domain.provider.StreamCandidate
+import app.ondara.core.domain.audio.MixerRoute
 import app.ondara.core.domain.provider.pickCandidate
 import app.ondara.core.domain.provider.toStreamingTier
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.domain.audio.engine.allowsMixer
 import app.ondara.playback.audio.EffectsHub
 import app.ondara.playback.audio.FlacReference
 import app.ondara.playback.audio.OndaraEffectsProcessor
@@ -72,6 +80,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.Optional
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -92,6 +101,7 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
             .setTitle(title)
             .setArtist(artistLine)
             .setAlbumTitle(album?.title)
+            .setDurationMs(durationSec.takeIf { it > 0 }?.times(1000L))
             .setArtworkUri(thumbnailUrl?.let(Uri::parse))
             .setIsPlayable(true)
             .setIsBrowsable(false)
@@ -101,7 +111,7 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     .build()
 
 private fun Song.playbackUri(): Uri {
-    if (!isLocal) return "$SONG_SCHEME://song/$id".toUri()
+    if (!isLocal) return Uri.Builder().scheme(SONG_SCHEME).authority("song").appendPath(id).build()
     val value = id.removePrefix(Song.LOCAL_PREFIX)
     return (if (value.startsWith("content://")) value else Uri.decode(value)).toUri().takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: Uri.EMPTY
 }
@@ -131,15 +141,22 @@ class PlaybackCaches @Inject constructor(@ApplicationContext context: Context) {
  */
 @OptIn(UnstableApi::class)
 @Singleton
-class AmplitudeMeter @Inject constructor() : TeeAudioProcessor.AudioBufferSink {
+class AmplitudeMeter @Inject constructor() {
     val amplitude = MutableStateFlow(0f)
-    private var encoding = C.ENCODING_PCM_16BIT
 
-    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-        this.encoding = encoding
-    }
+    internal fun tap(ownsOutput: () -> Boolean): TeeAudioProcessor = TeeAudioProcessor(object : TeeAudioProcessor.AudioBufferSink {
+        private var encoding = C.ENCODING_PCM_16BIT
 
-    override fun handleBuffer(buffer: ByteBuffer) {
+        override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+            this.encoding = encoding
+        }
+
+        override fun handleBuffer(buffer: ByteBuffer) {
+            if (ownsOutput()) measure(buffer, encoding)
+        }
+    })
+
+    private fun measure(buffer: ByteBuffer, encoding: Int) {
         var sum = 0.0
         var count = 0
         when (encoding) {
@@ -183,27 +200,35 @@ class PlayerFactory @Inject constructor(
     private val settings: SettingsCache,
     private val meter: AmplitudeMeter,
     private val effects: EffectsHub,
+    private val soundMixers: SoundMixerFactory,
     private val servers: ServerRepository,
     private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
     private val isoStreamFactory: Optional<IsoStreamFactory>,
 ) {
-    internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream)
+    internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream) {
+        val cacheId = catalogStreamCacheId(stream.url)
+    }
 
     /** Versión elegida de una canción de servidor/extensión (lo que el servidor declara). */
     internal data class ProviderSelection(val quality: AudioQuality, val candidate: StreamCandidate)
 
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val catalogVideos = LruCache<String, Song>(512)
+
+    internal fun rememberCatalogVideo(song: Song) {
+        if (!song.isLocal && !song.id.startsWith(SERVER_PREFIX) && song.isMusicVideo()) catalogVideos.put(song.id, song)
+    }
+
     private val selections = LruCache<String, StreamSelection>(128)
     private val providerSelections = LruCache<String, ProviderSelection>(128)
 
+    internal fun isUnmetered(): Boolean =
+        connectivity?.let { manager -> manager.activeNetwork?.let(manager::getNetworkCapabilities) }
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+
     internal fun effectiveStreamQuality(): AudioQuality {
         val preferences = settings.value
-        val capabilities = connectivity?.let { manager -> manager.activeNetwork?.let(manager::getNetworkCapabilities) }
-        return if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true) {
-            preferences.streamQuality
-        } else {
-            preferences.streamQualityMobile
-        }
+        return if (isUnmetered()) preferences.streamQuality else preferences.streamQualityMobile
     }
 
     internal fun streamSelection(id: String): StreamSelection? = selections.get(id)
@@ -218,25 +243,37 @@ class PlayerFactory @Inject constructor(
     private fun keyQuality(id: String, quality: AudioQuality) = if (id.startsWith(SERVER_PREFIX)) quality else quality.forYouTube()
 
     /**
-     * Caché de streaming con clave `id@calidad`: cambiar de calidad (Wi‑Fi ↔ datos) nunca mezcla bytes de
-     * dos pistas distintas, y la clave se conoce **antes** de resolver la URL, así que un prefijo
-     * precargado se lee sin tocar la red. O(1).
+     * La caché de catálogo usa la huella de la fuente resuelta y la calidad. Así la precarga y la
+     * reproducción comparten bytes solo cuando usan el mismo enlace. O(1) por consulta de caché.
      */
-    private fun streamingFactory(upstream: DataSource.Factory, quality: () -> AudioQuality = ::effectiveStreamQuality) =
+    private fun streamingFactory(upstream: DataSource.Factory, quality: AudioQuality) =
         CacheDataSource.Factory()
             .setCache(caches.streaming).setUpstreamDataSourceFactory(upstream)
-            .setCacheKeyFactory { spec -> (spec.key ?: spec.uri.toString()).let { key -> streamKey(key, keyQuality(key, quality())) } }
+            .setCacheKeyFactory { spec -> (spec.key ?: spec.uri.toString()).let { key -> streamKey(key, keyQuality(key, quality)) } }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-    /**
-     * Descarga completa (clave = id) o streaming (clave = id@calidad) con resolución en el primer hueco.
-     * Los documentos `content://` los abre `DefaultDataSource`.
-     */
+    /** Las descargas completas y documentos locales se abren antes de resolver fuentes de catálogo. */
     fun dataSourceFactory(): DataSource.Factory {
-        val network = ResolvingDataSource.Factory(OkHttpDataSource.Factory(okHttp), ::resolve)
-        val remote = DefaultDataSource.Factory(context, streamingFactory(network))
-        val uncached = DefaultDataSource.Factory(context, network)
+        val http = OkHttpDataSource.Factory(okHttp)
         return DataSource.Factory {
+            val quality = effectiveStreamQuality()
+            val providers = ResolvingDataSource.Factory(http) { spec ->
+                val id = spec.streamSongId()
+                if (id != null && id.startsWith(SERVER_PREFIX)) resolveProvider(spec, id, quality) else spec
+            }
+            val streaming = streamingFactory(providers, quality)
+            var pinned: Pair<String, StreamSelection>? = null
+            val catalog = ResolvingDataSource.Factory(streaming) { spec ->
+                val id = spec.streamSongId()
+                if (id == null || id.startsWith(SERVER_PREFIX)) spec else {
+                    val selection = pinned?.takeIf { it.first == id }?.second ?: selectCatalog(id, quality).also {
+                        pinned = id to it
+                    }
+                    spec.forCatalogStream(selection)
+                }
+            }
+            val remote = DefaultDataSource.Factory(context, catalog)
+            val uncached = DefaultDataSource.Factory(context, providers)
             val cached = downloadOrStream(caches.downloads, remote.createDataSource())
             FirstByteSource(RoutingDataSource(cached, uncached.createDataSource()) { spec ->
                 spec.key?.let(::providerFor)?.capabilities?.cacheAllowed == false
@@ -245,19 +282,24 @@ class PlayerFactory @Inject constructor(
     }
 
     /**
-     * O(b) con b ≤ 256 KiB. CacheWriter comparte los bytes por id entre ambos ExoPlayer del
-     * crossfade; DefaultPreloadManager asociaría sus fuentes y su búfer a un único reproductor.
+     * O(b) con b ≤ 256 KiB. CacheWriter comparte los bytes de la misma fuente con los lectores
+     * que reproduzcan o analicen la pista.
      */
-    suspend fun prefetch(id: String, requested: AudioQuality) {
+    suspend fun prefetch(id: String, requested: AudioQuality, maxBytes: Long) {
         if (settings.value.offlineMode) return
-        // Servidores/extensiones: sin precarga de bytes (puede ser FLAC de decenas de MB; basta con resolver al sonar).
-        if (id.startsWith(SERVER_PREFIX)) return
+        // Media3 se encarga de precargar muestras del servidor; aquí solo adelantamos la resolución.
+        if (id.startsWith(SERVER_PREFIX)) {
+            providerFor(id)?.let { selectProvider(it, id, requested) }
+            return
+        }
         val quality = requested.forYouTube()
         if (caches.downloads.completeLength(id) > 0) return
-        val stream = resolver.resolve(id, quality)
-        val bytes = minOf(256L * 1024, stream.contentLength?.takeIf { it > 0 } ?: Long.MAX_VALUE)
-        val spec = DataSpec.Builder().setUri(stream.url).setKey(id).setLength(bytes).build()
-        streamingFactory(OkHttpDataSource.Factory(okHttp)) { quality }.warm(spec)
+        val stream = resolver.resolve(id, quality, catalogVideos.get(id))
+        val bytes = minOf(maxBytes, stream.contentLength?.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val selection = StreamSelection(quality, stream)
+        val spec = DataSpec.Builder().setUri(stream.url).setKey(selection.cacheId).setLength(bytes)
+            .setHttpRequestHeaders(stream.headers).build()
+        streamingFactory(OkHttpDataSource.Factory(okHttp), quality).warm(spec)
     }
 
     /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
@@ -269,26 +311,22 @@ class PlayerFactory @Inject constructor(
             return
         }
         val quality = requested.forYouTube()
-        val failed = selections.get(id)?.stream ?: resolver.cached(id, quality)
-        resolver.resolveAfterFailure(id, quality, failed)
-        caches.streaming.removeResource(streamKey(id, quality))
+        val failed = selections.remove(id) ?: resolver.cached(id, quality)?.let { StreamSelection(quality, it) }
+        if (failed != null) caches.streaming.removeResource(streamKey(failed.cacheId, failed.quality))
+        resolver.resolveAfterFailure(id, quality, failed?.stream, catalogVideos.get(id))
     }
 
-    /** Solo se llama cuando falta un tramo en ambas cachés: resuelve la URL conservando la clave. */
-    private fun resolve(spec: DataSpec): DataSpec {
-        if (spec.uri.scheme != SONG_SCHEME) return spec
+    private fun selectCatalog(id: String, requested: AudioQuality): StreamSelection {
         if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
-        val id = spec.key ?: spec.uri.lastPathSegment ?: return spec
-        if (id.startsWith(SERVER_PREFIX)) return resolveProvider(spec, id, effectiveStreamQuality())
-        val quality = effectiveStreamQuality().forYouTube()
+        val quality = requested.forYouTube()
+        PerfLog.event(id)?.once("inicio_resolucion")
         val stream = try {
-            resolver.cached(id, quality) ?: runBlocking { resolver.resolve(id, quality) }
+            resolver.cached(id, quality) ?: runBlocking { resolver.resolve(id, quality, catalogVideos.get(id)) }
         } catch (e: Exception) {
-            // ExoPlayer solo sabe recuperarse de IOException en el hilo de carga.
-            throw java.io.IOException(e.message, e)
+            throw IOException("No se pudo resolver la fuente de audio", e)
         }
-        selections.put(id, StreamSelection(quality, stream))
-        return spec.withUri(stream.url.toUri())
+        PerfLog.event(id)?.once("candidato_elegido")
+        return StreamSelection(quality, stream).also { selections.put(id, it) }
     }
 
     /**
@@ -299,33 +337,55 @@ class PlayerFactory @Inject constructor(
     private fun resolveProvider(spec: DataSpec, id: String, quality: AudioQuality): DataSpec {
         if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
         val provider = providerFor(id) ?: throw java.io.IOException("El servidor de esta canción ya no está configurado")
-        val chosen = providerSelections.get(id)?.takeIf { it.quality == quality }?.candidate ?: try {
-            runBlocking { pickCandidate(provider.streamCandidates(id), quality.toStreamingTier()) }
+        val chosen = try {
+            runBlocking { selectProvider(provider, id, quality) }
         } catch (e: Exception) {
-            throw java.io.IOException(e.message, e)
+            throw IOException("No se pudo resolver la fuente de audio", e)
         } ?: throw java.io.IOException("${provider.displayName} no ofrece ninguna versión reproducible")
-        providerSelections.put(id, ProviderSelection(quality, chosen))
         return spec.buildUpon().setUri(chosen.url.toUri()).setHttpRequestHeaders(spec.httpRequestHeaders + chosen.headers).build()
     }
 
-    fun create(handleAudioFocus: Boolean): ExoPlayer {
+    private suspend fun selectProvider(provider: MusicProvider, id: String, quality: AudioQuality): StreamCandidate? =
+        providerSelections.get(id)?.takeIf { it.quality == quality }?.candidate
+            ?: pickCandidate(provider.streamCandidates(id), quality.toStreamingTier())?.also {
+                providerSelections.put(id, ProviderSelection(quality, it))
+            }
+
+    fun create(handleAudioFocus: Boolean): ExoPlayer = create(handleAudioFocus, null)
+
+    internal fun setMixerServiceActive(active: Boolean) = soundMixers.setServiceActive(active)
+
+    @OptIn(ExperimentalApi::class)
+    internal fun create(
+        handleAudioFocus: Boolean,
+        transition: MixTransition?,
+        ownsOutput: () -> Boolean = { handleAudioFocus },
+    ): ExoPlayer {
+        val soundMixer = if (handleAudioFocus) soundMixers.create({ routes.cleanAudioRequested }, ownsOutput) else null
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
                 // La ruta de alta resolución solo se usa cuando el EQ no procesa (o con bit a bit): sin su
                 // procesador. TeeAudioProcessor es pasivo (copia las muestras al medidor sin alterarlas).
                 fun sink(highResolution: Boolean) = DefaultAudioSink.Builder(context)
                     .setAudioProcessors(
-                        if (highResolution) arrayOf(TeeAudioProcessor(meter)) else arrayOf(TeeAudioProcessor(meter), OndaraEffectsProcessor(effects)),
+                        if (highResolution) arrayOf(meter.tap(ownsOutput)) else arrayOf(meter.tap(ownsOutput), OndaraEffectsProcessor(effects)),
                     )
                     .setEnableFloatOutput(highResolution)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
                 val direct = if (handleAudioFocus) usbDirectSink() else null
                 // Solo el reproductor principal decide y publica la ruta de las salidas internas.
-                val internal = if (handleAudioFocus) routes.internalRoute() else null
+                val internal = if (handleAudioFocus) routes.internalRoute(ownsOutput) else null
                 return DeviceAudioSink(
-                    sink(true), sink(false), direct, { handleAudioFocus && routes.directRequested },
+                    sink(true), sink(false), direct, { ownsOutput() && routes.directRequested },
                     internal = internal?.let { route -> route::plan },
+                    soundMixer = soundMixer,
+                    cleanMixerRoute = { MixerRoute.BIT_PERFECT.takeIf { routes.bitPerfectRequested } },
+                    mix = transition?.let {
+                        SinkMix(it, { routes.cleanAudioRequested || routes.routeDecision.value?.mode?.allowsMixer == false }) { active ->
+                            if (ownsOutput()) routes.publishMixing(active)
+                        }
+                    },
                 ) {
                     !routes.cleanAudioRequested && (effects.wantsProcessor || settings.value.skipSilence ||
                         settings.value.audioLab.rate != 1f || settings.value.audioLab.pitch != 1f)
@@ -338,27 +398,41 @@ class PlayerFactory @Inject constructor(
                 enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: android.os.Handler,
                 eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
             ) {
+                val first = out.size
                 super.buildAudioRenderers(
                     context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out,
                 )
                 val index = out.indexOfFirst { it is MediaCodecAudioRenderer }
                 if (index >= 0) out[index] = LosslessFloatAudioRenderer(
                     context, IntegerPcmCodecAdapterFactory(codecAdapterFactory), mediaCodecSelector,
-                    enableDecoderFallback, eventHandler, eventListener, audioSink, { handleAudioFocus && routes.directRequested },
+                    enableDecoderFallback, eventHandler, eventListener, audioSink, { ownsOutput() && routes.directRequested },
                 )
+                if ((soundMixer != null || transition != null) && audioSink is DeviceAudioSink) {
+                    for (rendererIndex in first until out.size) {
+                        val renderer = out[rendererIndex]
+                        if (renderer.trackType == C.TRACK_TYPE_AUDIO) out[rendererIndex] = SinkRenderer(renderer, audioSink)
+                    }
+                }
             }
         }
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         return ExoPlayer.Builder(context, renderers)
+            .experimentalSetDynamicSchedulingEnabled(soundMixer != null)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 600, 2_000).build())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory(), app.ondara.playback.audio.OndaraExtractorsFactory()))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory(), app.ondara.playback.audio.OndaraExtractorsFactory())
+                    .setLoadErrorHandlingPolicy(AudioLoadErrors()),
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 handleAudioFocus,
             )
             .setHandleAudioBecomingNoisy(handleAudioFocus)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
+            .build().apply {
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+            }
     }
 
     private fun usbDirectSink(): UsbDirectAudioSink {
@@ -382,7 +456,26 @@ class PlayerFactory @Inject constructor(
     }
 }
 
+/** La clave que Media3 pasa al upstream incluye la calidad; la URI conserva el id original. */
+@OptIn(UnstableApi::class)
+internal fun DataSpec.streamSongId(): String? = uri.takeIf { it.scheme == SONG_SCHEME }?.lastPathSegment
+
 internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}"
+
+/** Identifica los bytes del enlace sin guardar parámetros firmados en claves de disco. */
+internal fun catalogStreamCacheId(url: String): String =
+    "catalog/" + MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8)).toHexString()
+
+/** Resuelve URI y clave antes de abrir la caché, conservando el rango original de Media3. */
+@OptIn(UnstableApi::class)
+internal fun DataSpec.forCatalogStream(selection: PlayerFactory.StreamSelection): DataSpec {
+    val stream = selection.stream
+    val resolved = withAdditionalHeaders(stream.headers).buildUpon().setUri(stream.url).setKey(selection.cacheId)
+    // Algunos CDN rechazan bytes=N- al continuar tras el prefijo precargado.
+    val remaining = stream.contentLength?.minus(position)
+    if (length == C.LENGTH_UNSET.toLong() && remaining != null && remaining > 0) resolved.setLength(remaining)
+    return resolved.build()
+}
 
 /**
  * Solo los códecs sin pérdida (FLAC, ALAC, PCM) se decodifican en float, para conservar 24 bits. Opus, AAC, MP3 y
@@ -431,6 +524,39 @@ private class LosslessFloatAudioRenderer(
     private companion object {
         val PLATFORM_FLOAT_FLAC_DECODERS = setOf("c2.android.flac.decoder", "OMX.google.flac.decoder")
         val LOSSLESS_MIMES = setOf(MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC, MimeTypes.AUDIO_RAW, "audio/x-flac")
+    }
+}
+
+/** Registra los mismos periodos para MediaCodec y FFmpeg y propaga los avisos del mezclador. */
+@OptIn(UnstableApi::class)
+private class SinkRenderer(renderer: Renderer, private val sink: DeviceAudioSink) : ForwardingRenderer(renderer) {
+    override fun enable(
+        configuration: RendererConfiguration, formats: Array<out Format>, stream: SampleStream,
+        positionUs: Long, joining: Boolean, mayRenderStartOfStream: Boolean,
+        startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaPeriodId,
+    ) {
+        sink.registerMixStream(offsetUs, mediaPeriodId.periodUid)
+        super.enable(configuration, formats, stream, positionUs, joining, mayRenderStartOfStream, startPositionUs, offsetUs, mediaPeriodId)
+    }
+
+    override fun replaceStream(
+        formats: Array<out Format>, stream: SampleStream, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaPeriodId,
+    ) {
+        sink.registerMixStream(offsetUs, mediaPeriodId.periodUid)
+        super.replaceStream(formats, stream, startPositionUs, offsetUs, mediaPeriodId)
+    }
+
+    override fun handleMessage(messageType: Int, message: Any?) {
+        super.handleMessage(messageType, message)
+        if (messageType == Renderer.MSG_SET_WAKEUP_LISTENER && message is Renderer.WakeupListener) {
+            sink.setMixerWakeupListener(message)
+        }
+    }
+
+    override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long): Long {
+        // Mientras mezcla, un rechazo del sink no implica que AudioTrack esté lleno.
+        if (sink.waitingForMixer) return Renderer.DEFAULT_DURATION_TO_PROGRESS_US
+        return super.getDurationToProgressUs(positionUs, elapsedRealtimeUs)
     }
 }
 

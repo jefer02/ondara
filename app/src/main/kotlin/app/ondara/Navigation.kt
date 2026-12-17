@@ -1,10 +1,12 @@
 package app.ondara
 
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.LaunchedEffect
@@ -25,7 +27,7 @@ import app.ondara.feature.album.AlbumScreen
 import app.ondara.feature.library.LibraryCategoryScreen
 import app.ondara.feature.news.NewsScreen
 import app.ondara.feature.player.PlayerSettingsScreen
-import app.ondara.feature.player.PlayerTutorial
+import app.ondara.feature.player.PlayerTutorialRoute
 import app.ondara.feature.settings.AudioLab
 import app.ondara.feature.settings.AudioEffectsScreen
 import app.ondara.feature.settings.AudioPassScreen
@@ -35,6 +37,7 @@ import app.ondara.feature.settings.ProviderOrderScreen
 import app.ondara.feature.settings.stage.StageScreen
 import app.ondara.feature.settings.mixer.MixerScreen
 import app.ondara.feature.settings.CrossmixSettingsScreen
+import app.ondara.feature.settings.ImportMusicScreen
 import app.ondara.feature.settings.AudioEngineScreen
 import app.ondara.feature.settings.SignalPathScreen
 import app.ondara.feature.settings.ServersScreen
@@ -78,7 +81,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object ShowcaseRoute
 
-@Serializable data object LoginRoute
+@Serializable data class LoginRoute(val autoSync: Boolean = true)
 
 @Serializable data object NewsRoute
 
@@ -88,11 +91,13 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object OnboardingRoute
 
-@Serializable data object SpotifyConnectRoute
+@Serializable data class SpotifyConnectRoute(val forImport: Boolean = false)
 
 @Serializable data object UnmatchedRoute
 
 @Serializable data object AboutRoute
+
+@Serializable data object LastCrashRoute
 
 @Serializable data object PlayerSettingsRoute
 
@@ -120,6 +125,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object CrossmixSettingsRoute
 
+@Serializable data class ImportMusicRoute(val source: String)
+
 @Serializable data object AudioEngineRoute
 
 @Serializable data object SignalPathRoute
@@ -135,40 +142,68 @@ fun OndaraNavHost(
     navController: NavHostController, onNavigate: (Nav) -> Unit, homeScrollRequest: Int, onOnboardingFinished: () -> Unit,
 ) {
     val motion = OndaraTheme.motion
-    val duration = if (motion.reduced) 150 else motion.mediumMs
+    val slide = motion.navigationSlide<androidx.compose.ui.unit.IntOffset>()
+    val fade = motion.navigationFade<Float>()
+    val lite = OndaraTheme.lite
+    val enter = motion.navigationFade<Float>(entering = true)
+    val tabEnter = if (motion.reduced) EnterTransition.None else fadeIn(enter)
     NavHost(
         navController = navController,
         startDestination = HomeRoute,
         enterTransition = {
-            if (motion.reduced) fadeIn(tween(duration)) else fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { it / 10 }
+            when {
+                motion.reduced -> EnterTransition.None
+                lite -> fadeIn(enter)
+                else -> fadeIn(enter) + slideInHorizontally(slide) { it / 8 }
+            }
         },
-        exitTransition = { fadeOut(tween(duration / 2)) },
-        popEnterTransition = { fadeIn(tween(duration)) },
+        exitTransition = {
+            when {
+                motion.reduced -> ExitTransition.None
+                lite || targetState.destination.isPrimaryTab() -> fadeOut(fade)
+                initialState.destination.isPrimaryTab() -> fadeOut(fade) + scaleOut(motion.detailRecede(), targetScale = .92f)
+                else -> fadeOut(fade) + slideOutHorizontally(slide) { -it / 8 }
+            }
+        },
+        popEnterTransition = {
+            when {
+                motion.reduced -> EnterTransition.None
+                lite -> fadeIn(enter)
+                targetState.destination.isPrimaryTab() -> fadeIn(motion.detailReturn(), initialAlpha = .45f) +
+                    scaleIn(motion.detailReturn(), initialScale = .92f)
+                else -> fadeIn(enter) + slideInHorizontally(slide) { -it / 8 }
+            }
+        },
         popExitTransition = {
-            if (motion.reduced) fadeOut(tween(duration)) else fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { it / 10 } + scaleOut(tween(duration), 0.97f)
+            when {
+                motion.reduced -> ExitTransition.None
+                lite || initialState.destination.isPrimaryTab() -> fadeOut(fade)
+                else -> fadeOut(fade) + slideOutHorizontally(slide) { it / 8 }
+            }
         },
     ) {
-        composable<HomeRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { HomeScreen(onNavigate, scrollRequest = homeScrollRequest) }
-        composable<HubRoute> {
+        composable<HomeRoute>(enterTransition = { tabEnter }) { HomeScreen(onNavigate, scrollRequest = homeScrollRequest) }
+        composable<HubRoute>(enterTransition = { tabEnter }) {
             if (OndaraTheme.mochyChrome) {
                 app.ondara.feature.settings.OndaraHub(onNavigate)
             } else {
                 LaunchedEffect(Unit) { navController.popBackStack(HomeRoute, inclusive = false) }
             }
         }
-        composable<SearchRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { SearchScreen(onNavigate) }
-        composable<LibraryRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { LibraryScreen(onNavigate) }
-        composable<NewsRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { NewsScreen(onNavigate) }
-        composable<RadioRoute>(enterTransition = { fadeIn(tween(duration)) + scaleIn(tween(duration), 0.98f) }) { RadioScreen(onNavigate) }
+        composable<SearchRoute>(enterTransition = { tabEnter }) { SearchScreen(onNavigate) }
+        composable<LibraryRoute>(enterTransition = { tabEnter }) { LibraryScreen(onNavigate) }
+        composable<NewsRoute>(enterTransition = { tabEnter }) { NewsScreen(onNavigate) }
+        composable<RadioRoute>(enterTransition = { tabEnter }) { RadioScreen(onNavigate) }
         composable<LibraryCategoryRoute> { LibraryCategoryScreen(it.toRoute<LibraryCategoryRoute>().category, onNavigate) }
         composable<ProfileRoute> { ProfileScreen(onNavigate) }
         composable<OnboardingRoute> {
-            OnboardingScreen(onFinished = onOnboardingFinished, onNavigate = onNavigate, tutorial = { done -> PlayerTutorial(done) })
+            OnboardingScreen(onFinished = onOnboardingFinished, onNavigate = onNavigate, tutorial = { done -> PlayerTutorialRoute(done) })
         }
-        composable<TutorialRoute> { PlayerTutorial(onDone = { onNavigate(Nav.Back) }) }
-        composable<SpotifyConnectRoute> { SpotifyConnectScreen(onNavigate) }
+        composable<TutorialRoute> { PlayerTutorialRoute(onDone = { onNavigate(Nav.Back) }) }
+        composable<SpotifyConnectRoute> { SpotifyConnectScreen(onNavigate, forImport = it.toRoute<SpotifyConnectRoute>().forImport) }
         composable<UnmatchedRoute> { UnmatchedScreen(onNavigate) }
         composable<AboutRoute> { AboutScreen(onNavigate) }
+        composable<LastCrashRoute> { LastCrashScreen(onNavigate) }
         composable<PlayerSettingsRoute> { PlayerSettingsScreen(onNavigate) }
         composable<AudioEffectsRoute> { AudioLab(onNavigate) }
         composable<AudioLabSpeedRoute> { AudioLab(onNavigate, effectsPage = true) }
@@ -182,6 +217,7 @@ fun OndaraNavHost(
         composable<StageRoute> { StageScreen(onNavigate) }
         composable<MixerRoute> { MixerScreen(onNavigate) }
         composable<CrossmixSettingsRoute> { CrossmixSettingsScreen(onNavigate) }
+        composable<ImportMusicRoute> { ImportMusicScreen(it.toRoute<ImportMusicRoute>().source, onNavigate) }
         composable<AudioEngineRoute> { AudioEngineScreen(onNavigate) }
         composable<SignalPathRoute> { SignalPathScreen(onNavigate) }
         composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onNavigate) }
@@ -195,6 +231,10 @@ fun OndaraNavHost(
         composable<ThemesRoute> { ThemesScreen(onNavigate) }
         composable<ThemeEditorRoute> { ThemeEditorScreen(onNavigate) }
         composable<ShowcaseRoute> { ShowcaseScreen(onBack = { onNavigate(Nav.Back) }) }
-        composable<LoginRoute> { LoginScreen(onNavigate) }
+        composable<LoginRoute> { LoginScreen(onNavigate, autoSync = it.toRoute<LoginRoute>().autoSync) }
     }
 }
+
+private fun androidx.navigation.NavDestination.isPrimaryTab(): Boolean =
+    hasRoute<HomeRoute>() || hasRoute<LibraryRoute>() || hasRoute<SearchRoute>() ||
+        hasRoute<NewsRoute>() || hasRoute<RadioRoute>() || hasRoute<HubRoute>()

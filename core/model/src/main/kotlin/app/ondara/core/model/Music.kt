@@ -9,6 +9,10 @@ data class ArtistRef(val id: String?, val name: String)
 @Serializable
 data class AlbumRef(val id: String, val title: String)
 
+/** Texto para compartir una playlist local o virtual. O(n) en las canciones. */
+fun playlistShareText(title: String, songs: List<Song>): String =
+    songs.joinToString(separator = "\n", prefix = "$title\n") { "${it.title} · ${it.artistLine}" }
+
 @Serializable
 enum class MusicVideoType { SONG, OFFICIAL_VIDEO, USER_VIDEO, PODCAST, UNKNOWN }
 

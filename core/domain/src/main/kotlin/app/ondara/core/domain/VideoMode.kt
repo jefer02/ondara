@@ -11,12 +11,12 @@ sealed interface VideoModeState {
     data class Loading(val songId: String) : VideoModeState
     data class Playing(val songId: String) : VideoModeState
 
-    /** La canción actual no tiene vídeo: fondo normal y aviso breve; el modo sigue pedido. */
+    /** La canción actual no tiene vídeo: fondo normal; el modo sigue pedido. */
     data class Unavailable(val songId: String) : VideoModeState
     data class Error(val songId: String, val message: String) : VideoModeState
 
-    /** El usuario quiere vídeo (para seguir en modo vídeo al cambiar de canción). */
-    val requested: Boolean get() = this !is Off
+    /** El usuario sigue en modo vídeo al cambiar de canción, salvo si la carga falló. */
+    val requested: Boolean get() = this !is Off && this !is Error
 }
 
 sealed interface VideoModeEvent {
@@ -46,8 +46,8 @@ data class VideoModeTransition(val state: VideoModeState, val effects: List<Vide
  * - Loading/Playing → Toggle → Off (+Release).
  * - Loading(id) → FirstFrame(id) → Playing(id) (crossfade en la UI). Un FirstFrame de otra canción se ignora.
  * - Cualquier estado pedido → SongChanged con vídeo → Loading(nuevo) (+Release +Load); sin vídeo →
- *   Unavailable (+Release +Notify), que vuelve a Loading en cuanto otra canción tenga vídeo.
- * - Loading/Playing(id) → Failed(id) → Error (+Release); el audio nunca se toca.
+ *   Unavailable (+Release), que vuelve a Loading en cuanto otra canción tenga vídeo.
+ * - Loading/Playing(id) → Failed(id) → Error (+Release); el audio sigue y el usuario puede volver a pedir vídeo.
  */
 object VideoModeMachine {
     fun reduce(state: VideoModeState, event: VideoModeEvent): VideoModeTransition = when (event) {
@@ -59,7 +59,7 @@ object VideoModeMachine {
         is VideoModeEvent.Failed -> when {
             state is VideoModeState.Loading && state.songId == event.songId ||
                 state is VideoModeState.Playing && state.songId == event.songId ->
-                VideoModeTransition(VideoModeState.Error(event.songId, event.message), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("No se pudo cargar el vídeo")))
+                VideoModeTransition(VideoModeState.Error(event.songId, event.message), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("No se pudo cargar el vídeo. El audio sigue disponible.")))
             else -> VideoModeTransition(state)
         }
     }
@@ -70,7 +70,7 @@ object VideoModeMachine {
         VideoModeState.Off, is VideoModeState.Unavailable, is VideoModeState.Error -> {
             val id = event.songId
             when {
-                state != VideoModeState.Off -> VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
+                state is VideoModeState.Unavailable -> VideoModeTransition(VideoModeState.Off, listOf(VideoModeEffect.Release))
                 id == null || !event.hasVideo -> VideoModeTransition(state)
                 else -> VideoModeTransition(VideoModeState.Loading(id), listOf(VideoModeEffect.Load(id)))
             }
@@ -85,11 +85,11 @@ object VideoModeMachine {
             is VideoModeState.Playing -> state.songId
             else -> null
         }
-        if (current == id) return VideoModeTransition(state)
+        if (current == id && event.hasVideo) return VideoModeTransition(state)
         return if (event.hasVideo) {
             VideoModeTransition(VideoModeState.Loading(id), listOf(VideoModeEffect.Release, VideoModeEffect.Load(id)))
         } else {
-            VideoModeTransition(VideoModeState.Unavailable(id), listOf(VideoModeEffect.Release, VideoModeEffect.Notify("Esta canción no tiene vídeo")))
+            VideoModeTransition(VideoModeState.Unavailable(id), listOf(VideoModeEffect.Release))
         }
     }
 }
@@ -146,7 +146,7 @@ interface VideoModeController {
     /** La canción actual tiene vídeo (el selector solo se muestra entonces). */
     val available: StateFlow<Boolean>
 
-    /** Aviso breve pendiente ("Esta canción no tiene vídeo"); `null` tras mostrarlo. */
+    /** Aviso de error al cargar el vídeo musical; `null` tras mostrarlo. */
     val notice: StateFlow<String?>
 
     /** Proporción del vídeo (ancho, alto) para el recorte; 0 si se desconoce. */

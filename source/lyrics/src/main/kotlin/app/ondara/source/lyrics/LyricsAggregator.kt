@@ -29,7 +29,7 @@ data class ScoredLyrics(val lyrics: Lyrics, val score: Double)
 /**
  * Lanza todos los proveedores **en paralelo** y elige la mejor letra por puntuación.
  *
- * Es una carrera con salida anticipada: si llega un candidato con puntuación ≥ [goodEnough] se
+ * Es una carrera con salida anticipada: si llega una letra por palabra con puntuación ≥ [goodEnough] se
  * cancela al resto y se devuelve de inmediato; si no, se espera a todos (cada uno con [timeoutMs])
  * y gana el máximo.
  *
@@ -56,18 +56,36 @@ class LyricsAggregator(
             }
         }
         var best: ScoredLyrics? = null
+        var bestWords: ScoredLyrics? = null
         repeat(jobs.size) {
             for (candidate in results.receive()) {
                 val score = LyricsScorer.score(query, candidate) ?: continue
-                if (best == null || score > best!!.score) best = ScoredLyrics(candidate.lyrics, score)
+                if (candidate.lyrics.wordSynced && score > (bestWords?.score ?: -1.0)) {
+                    bestWords = ScoredLyrics(candidate.lyrics, score)
+                }
+                if (preferred(score, candidate.lyrics, best)) best = ScoredLyrics(candidate.lyrics, score)
             }
-            if ((best?.score ?: 0.0) >= goodEnough) {
+            if (best?.let { it.lyrics.wordSynced && it.score >= goodEnough } == true) {
                 coroutineContext.job.cancelChildren()
                 return@coroutineScope best
             }
         }
-        best
+        refineTiming(best, bestWords)
     }
+
+    private fun preferred(score: Double, lyrics: Lyrics, previous: ScoredLyrics?): Boolean {
+        if (previous == null || score > previous.score) return true
+        return score == previous.score && lyrics.wordSynced && !previous.lyrics.wordSynced
+    }
+
+    private fun refineTiming(top: ScoredLyrics?, words: ScoredLyrics?): ScoredLyrics? {
+        if (top == null || top.lyrics.wordSynced || words == null) return top
+        // Algunas fuentes no informan la duración. Si la transcripción coincide, conserva los tiempos más finos.
+        return if (transcript(top.lyrics) == transcript(words.lyrics)) words else top
+    }
+
+    /** O(n) sobre el texto de las dos letras finalistas. */
+    private fun transcript(lyrics: Lyrics): String = LyricsScorer.normalize(lyrics.lines.joinToString(" ") { it.text })
 }
 
 /** Puntuación ponderada de un candidato de letra. */

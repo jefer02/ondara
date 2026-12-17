@@ -3,9 +3,15 @@ package app.ondara.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.ViewConfiguration
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.core.content.IntentCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -20,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -43,19 +50,34 @@ class PlaybackService : MediaLibraryService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: MediaLibrarySession? = null
+    private var wrapperScope: CoroutineScope? = null
+    private val mediaButtons = HeadsetMediaButtons(
+        playPause = { controller.togglePlayPause() },
+        next = { controller.next() },
+        previous = { controller.previous() },
+        play = { controller.setPlaying(true) },
+        pause = { controller.setPlaying(false) },
+    )
 
     override fun onCreate() {
         super.onCreate()
+        controller.onPlaybackServiceCreated()
         // Teclas de volumen y barra del sistema → DAC mientras el driver propio lo tiene (DacVolumePlayer).
         val volumeStates = combine(routes.dacVolume.state, routes.usbDirect) { volume, direct ->
             DacSessionVolume.from(volume, direct.claimed)
         }
-        val player = DacVolumePlayer(controller.player, routes.dacVolume, volumeStates, scope)
-        val builder = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        fun withDac(player: Player): DacVolumePlayer {
+            wrapperScope?.cancel()
+            val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+            wrapperScope = child
+            return DacVolumePlayer(this, player, controller, routes.dacVolume, volumeStates, child)
+        }
+        val builder = MediaLibrarySession.Builder(this, withDac(controller.player), LibraryCallback())
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
         session = builder.build()
+        controller.onPlayerReplaced = { replacement -> session?.setPlayer(withDac(replacement)) }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -67,6 +89,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         // El reproductor es del proceso (lo comparte la UI): solo se libera la sesión.
+        mediaButtons.cancel()
+        controller.onPlayerReplaced = null
         session?.release()
         controller.onPlaybackServiceDestroyed()
         routes.release()
@@ -76,6 +100,26 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
+        /**
+         * Media3 1.11 solo da lectura a los controladores que no considera de confianza, y el puente de Wear OS del
+         * reloj Galaxy entra en ese grupo: sin comandos no muestra título, portada ni botones. Ondara acepta a todos
+         * los controladores con los comandos completos, como hacía Media3 hasta 1.10.
+         */
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS)
+                .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                .build()
+
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            // Media3 también entrega las teclas del sistema a través de su sesión compatible sin isTrusted.
+            return session.player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) && mediaButtons.handle(intent)
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -134,5 +178,57 @@ class PlaybackService : MediaLibraryService() {
         const val HISTORY = "history"
         const val PLAYLISTS = "playlists"
         const val PLAYLIST_PREFIX = "pl:"
+    }
+}
+
+/** Traduce pulsaciones del auricular y teclas de salto al controlador compartido. */
+internal class HeadsetMediaButtons(
+    private val playPause: () -> Unit,
+    private val next: () -> Unit,
+    private val previous: () -> Unit,
+    private val play: () -> Unit,
+    private val pause: () -> Unit,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var taps = 0
+    private val dispatch = Runnable {
+        val count = taps
+        taps = 0
+        when (count) {
+            1 -> playPause()
+            2 -> next()
+            3 -> previous()
+        }
+    }
+
+    fun handle(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_MEDIA_BUTTON) return false
+        val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+        if (event.keyCode != KeyEvent.KEYCODE_HEADSETHOOK && event.keyCode != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            if (taps != 0) {
+                handler.removeCallbacks(dispatch)
+                dispatch.run()
+            }
+            val command = when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY -> play
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> pause
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> next
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> previous
+                else -> return false
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) command()
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            handler.removeCallbacks(dispatch)
+            if (++taps == 3) dispatch.run()
+            else handler.postDelayed(dispatch, ViewConfiguration.getDoubleTapTimeout().toLong())
+        }
+        return true
+    }
+
+    fun cancel() {
+        handler.removeCallbacks(dispatch)
+        taps = 0
     }
 }

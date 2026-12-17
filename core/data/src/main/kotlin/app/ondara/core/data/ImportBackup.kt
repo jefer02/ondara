@@ -1,7 +1,9 @@
 package app.ondara.core.data
 
 import app.ondara.core.database.FavoriteEntity
+import androidx.room.withTransaction
 import app.ondara.core.database.HistoryEntity
+import app.ondara.core.database.OndaraDatabase
 import app.ondara.core.database.LibraryDao
 import app.ondara.core.database.PlaylistEntity
 import app.ondara.core.database.toEntity
@@ -9,7 +11,6 @@ import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.CsvParser
 import app.ondara.core.domain.ImportRepository
 import app.ondara.core.domain.ImportResult
-import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.SearchFilter
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -39,14 +41,16 @@ import javax.inject.Singleton
 @Singleton
 class ImportRepositoryImpl @Inject constructor(
     private val innerTube: InnerTubeClient,
-    private val library: LibraryRepository,
+    private val database: OndaraDatabase,
+    private val dao: LibraryDao,
 ) : ImportRepository {
     override suspend fun importYouTubePlaylist(urlOrId: String): ImportResult = withContext(Dispatchers.IO) {
         val id = playlistIdFrom(urlOrId) ?: throw IllegalArgumentException("No se reconoce el enlace de la playlist")
-        val page = innerTube.playlist(id, maxSongs = 2000)
+        val page = innerTube.playlist(id, maxSongs = Int.MAX_VALUE)
         require(page.songs.isNotEmpty()) { "La playlist está vacía o es privada (inicia sesión para importarla)" }
-        val localId = library.createPlaylist(page.playlist.title.ifBlank { "Importada" }, page.songs)
-        ImportResult(localId, page.songs.size, page.songs.size)
+        val songs = page.songs.distinctBy(Song::id)
+        val localId = save("youtube:$id", page.playlist.title.ifBlank { "Importada" }, songs)
+        ImportResult(localId, songs.size, page.songs.size)
     }
 
     /**
@@ -62,16 +66,30 @@ class ImportRepositoryImpl @Inject constructor(
             tracks.map { track ->
                 async {
                     gate.withPermit {
-                        val result = runCatching { innerTube.search("${track.title} ${track.artist}".trim(), SearchFilter.SONGS) }.getOrNull()
+                        val result = innerTube.search("${track.title} ${track.artist}".trim(), SearchFilter.SONGS)
                         onProgress(done.incrementAndGet(), tracks.size)
-                        result?.items?.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
+                        result.items.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
                     }
                 }
             }.awaitAll()
         }
         val songs = matches.filterNotNull().distinctBy { it.id }
-        val id = library.createPlaylist(name, songs)
+        require(songs.isNotEmpty()) { "No se encontraron canciones del CSV en YouTube Music" }
+        val signature = buildString {
+            append(name.trim().length).append(':').append(name.trim())
+            tracks.forEach { append(it.title.length).append(':').append(it.title).append(it.artist.length).append(':').append(it.artist) }
+        }
+        val id = save("csv:$signature", name, songs)
         ImportResult(id, songs.size, tracks.size)
+    }
+
+    private suspend fun save(identity: String, name: String, songs: List<Song>): String = database.withTransaction {
+        val id = "local_import_" + UUID.nameUUIDFromBytes(identity.encodeToByteArray())
+        val existing = dao.playlistEntity(id)
+        dao.upsertSongs(songs.map { it.toEntity() })
+        dao.upsertPlaylist(existing ?: PlaylistEntity(id, name.trim().ifEmpty { "Importada" }, System.currentTimeMillis()))
+        dao.replacePlaylistSongs(id, songs.map(Song::id))
+        id
     }
 
     companion object {

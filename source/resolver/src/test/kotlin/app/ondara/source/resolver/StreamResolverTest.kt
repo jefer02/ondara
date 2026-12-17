@@ -2,6 +2,12 @@ package app.ondara.source.resolver
 
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.ResolvedStream
+import app.ondara.core.model.Song
+import app.ondara.core.model.MusicVideoType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -109,6 +115,135 @@ class StreamResolverTest {
         assertEquals(2, strategy.calls)
     }
 
+    @Test
+    fun `un candidato rechazado por el CDN deja paso al respaldo y no entra en caché`() = runTest {
+        val resolution = StreamResolver(listOf(Fake("extension"), Fake("youtube")), cache(),
+            clockMs = { testScheduler.currentTime }, validate = { candidate ->
+                if (candidate.source == "extension") throw java.io.IOException("403")
+            })
+        assertEquals("youtube", resolution.resolve("v", AudioQuality.HIGH).source)
+        assertEquals("youtube", resolution.cached("v", AudioQuality.HIGH)?.source)
+    }
+
+    @Test
+    fun `la recuperación descarta el enlace fallido aunque lo devuelva otro proveedor`() = runTest {
+        val rejected = stream("v", "primero")
+        val mirror = object : StreamStrategy {
+            override val name = "espejo"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(rejected.copy(source = name))
+        }
+        val resolution = StreamResolver(listOf(Fake("primero"), mirror, Fake("distinto")), cache(),
+            clockMs = { testScheduler.currentTime })
+        assertEquals(rejected, resolution.resolve("v", AudioQuality.HIGH))
+        assertEquals("distinto", resolution.resolveAfterFailure("v", AudioQuality.HIGH, rejected).source)
+    }
+
+    @Test
+    fun `una respuesta estrictamente de vídeo no gana la carrera de audio`() = runTest {
+        val invalid = formats("vision", stream("v", "vision").copy(mimeType = "video/mp4; codecs=avc1"))
+        val resolver = StreamResolver(listOf(invalid, Fake("respaldo")), cache())
+        assertEquals("respaldo", resolver.resolve("v", AudioQuality.HIGH).source)
+    }
+
+    @Test
+    fun `un rechazo del formato preferido conserva los otros formatos del cliente`() = runTest {
+        val preferred = stream("v", "opus")
+        val alternative = stream("v", "aac").copy(mimeType = "audio/mp4")
+        val resolver = StreamResolver(listOf(formats("yt", preferred, alternative)), cache(), validate = {
+            if (it == preferred) throw RejectedStreamProbe(403)
+        })
+        assertEquals(alternative, resolver.resolve("v", AudioQuality.HIGH))
+    }
+
+    @Test
+    fun `si rechazan todos sus enlaces la estrategia se renueva y los pide una vez más`() = runTest {
+        var fresh = false
+        var refreshes = 0
+        val strategy = object : StreamStrategy {
+            override val name = "newpipe"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(stream(videoId, if (fresh) "nueva" else "vieja"))
+            override suspend fun refresh(): Boolean {
+                refreshes++
+                fresh = true
+                return true
+            }
+        }
+        val resolver = StreamResolver(listOf(strategy), cache(), validate = {
+            if (it.url.endsWith("vieja")) throw RejectedStreamProbe(403)
+        })
+        assertTrue(resolver.resolve("v", AudioQuality.HIGH).url.endsWith("nueva"))
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun `el progresivo queda detrás de la canción equivalente y se usa si es la única opción`() = runTest {
+        val video = Song(id = "v", title = "Vídeo", artists = emptyList(), videoType = MusicVideoType.OFFICIAL_VIDEO)
+        val muxed = stream("v", "yt").copy(mimeType = "video/mp4; codecs=avc1,mp4a.40.2")
+        val strategy = object : StreamStrategy {
+            override val name = "yt"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(if (videoId == "v") muxed else stream(videoId, "yt"))
+        }
+        val resolver = StreamResolver(listOf(strategy), cache(), findCounterpart = { "audio" })
+        assertEquals("audio", resolver.resolve("v", AudioQuality.HIGH, video).videoId)
+        val withoutCounterpart = StreamResolver(listOf(strategy), cache())
+        assertEquals(muxed, withoutCounterpart.resolve("v", AudioQuality.HIGH, video))
+    }
+
+    @Test
+    fun `200 416 y un timeout son ambiguos y no descartan el enlace si es el único`() = kotlinx.coroutines.runBlocking {
+        for (status in listOf(200, 416, null)) {
+            val candidate = stream("v", "yt").copy(contentLength = 100)
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val range = request.header("Range")
+                val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .message("respuesta de prueba").body("".toResponseBody())
+                if (range == "bytes=0-99") {
+                    response.code(206).header("Content-Range", "bytes 0-99/100").build()
+                } else {
+                    assertEquals("bytes=99-99", range)
+                    if (status == null) throw java.net.SocketTimeoutException()
+                    response.code(status).build()
+                }
+            }.build()
+            val resolver = StreamResolver(listOf(formats("yt", candidate)), cache(), validate = StreamProbe(client)::validate)
+            assertEquals(candidate.url, resolver.resolve("v", AudioQuality.HIGH).url)
+        }
+    }
+
+    @Test
+    fun `una respuesta parcial con HTML en el inicio no gana la carrera`() = kotlinx.coroutines.runBlocking {
+        val blocked = stream("v", "vision")
+        val audio = stream("v", "alternativa")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val html = request.url.toString() == blocked.url
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(206).message("prueba")
+                .header("Content-Range", "bytes 0-4095/4096")
+                .body((if (html) "<!doctype html>" else "audio de prueba").toResponseBody()).build()
+        }.build()
+        val resolver = StreamResolver(listOf(formats("vision", blocked), formats("alternativa", audio)), cache(),
+            validate = StreamProbe(client)::validate)
+        assertEquals(audio, resolver.resolve("v", AudioQuality.HIGH))
+    }
+
+    @Test
+    fun `un candidato comprobado gana sobre un rango ambiguo`() = runTest {
+        val resolver = StreamResolver(listOf(Fake("primero"), Fake("segundo")), cache(), validate = {
+            if (it.source == "primero") throw InconclusiveStreamProbe(416)
+        })
+        assertEquals("segundo", resolver.resolve("v", AudioQuality.HIGH).source)
+    }
+
+    private fun formats(label: String, vararg values: ResolvedStream) = object : StreamStrategy {
+        override val name = label
+        override suspend fun resolve(videoId: String, quality: AudioQuality) = Result.success(values.first())
+        override suspend fun candidates(videoId: String, quality: AudioQuality) = Result.success(values.toList())
+    }
+
     private fun cache() = ResolvedStreamCache(capacity = 2, safetyMarginMs = 60_000) { clock }
 
     @Test
@@ -167,13 +302,28 @@ class StreamResolverTest {
     }
 
     @Test
-    fun `el reintento no reutiliza la unica estrategia si ya fallo`() = runTest {
+    fun `el reintento rechaza el mismo enlace caducado`() = runTest {
         val only = Fake("única")
         val resolver = StreamResolver(listOf(only), cache())
         val failed = resolver.resolve("v", AudioQuality.HIGH)
         assertThrows<StreamUnavailableException> { resolver.resolveAfterFailure("v", AudioQuality.HIGH, failed) }
-        assertEquals(1, only.calls)
+        assertEquals(2, only.calls)
         assertNull(resolver.cached("v", AudioQuality.HIGH))
+    }
+
+    @Test
+    fun `renueva con el proveedor original cuando el respaldo falla`() = runTest {
+        var generation = 0
+        val provider = object : StreamStrategy {
+            override val name = "original"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(stream(videoId, name).copy(url = "https://audio.test/${++generation}"))
+        }
+        val resolver = StreamResolver(listOf(provider, Fake("respaldo", fail = true)), cache())
+        val first = resolver.resolve("v", AudioQuality.NORMAL)
+        val renewed = resolver.resolveAfterFailure("v", AudioQuality.NORMAL, first)
+        assertEquals("https://audio.test/2", renewed.url)
+        assertEquals(renewed, resolver.cached("v", AudioQuality.NORMAL))
     }
 
     @Test
@@ -221,7 +371,7 @@ class StreamResolverTest {
     fun `innertube player response is parsed`() {
         val json = Json.parseToJsonElement(
             """
-            {"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abc"},
+            {"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abc","musicVideoType":"MUSIC_VIDEO_TYPE_OMV"},
              "playerConfig":{"audioConfig":{"loudnessDb":3.5}},
              "streamingData":{"adaptiveFormats":[
                {"itag":137,"mimeType":"video/mp4; codecs=\"avc1\"","bitrate":4000000,"url":"https://v"},

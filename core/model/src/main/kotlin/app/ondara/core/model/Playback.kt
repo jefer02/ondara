@@ -39,6 +39,7 @@ data class ResolvedStream(
     /** Nombre de la estrategia que la produjo (diagnóstico y reintentos tras 403). */
     val source: String,
     val itag: Int? = null,
+    val headers: Map<String, String> = emptyMap(),
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
 }
@@ -94,9 +95,11 @@ data class PlayerState(
     val error: String? = null,
     /** Desde dónde se lanzó la cola ("Reproduciendo desde Playlist · Radio de blue"). */
     val context: PlaybackContext? = null,
+    val canExtendQueue: Boolean = false,
 ) {
     val current: Song? get() = queue.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex in 0 until queue.lastIndex
+    val canSkipNext: Boolean get() = hasNext || canExtendQueue || (current != null && repeatMode == RepeatMode.ALL)
 
     /**
      * El botón de play/pausa muestra «Pausar» apenas se pidió reproducir, también mientras la

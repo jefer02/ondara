@@ -9,6 +9,7 @@ import android.hardware.SensorManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -37,8 +38,10 @@ import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,8 +60,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.ondara.core.designsystem.component.Text
+import app.ondara.core.designsystem.component.pressable
 import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.ui.Avatar
+import app.ondara.core.ui.ProfileBadge
 import coil3.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,6 +89,42 @@ internal fun newProfileTag(random: kotlin.random.Random = kotlin.random.Random.D
 
 /** Datos que muestran las tarjetas de ¡Hola!, Todo listo y Perfil. */
 internal data class CardInfo(val username: String, val photo: Any?, val cardNumber: String, val joinedText: String)
+
+/** La misma tarjeta para la vista previa durante el registro y para el perfil guardado. */
+@Composable
+internal fun ProfileIdentity(
+    profile: ProfileBadge,
+    cardNumber: String,
+    since: String?,
+    onPhotoClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OndaraTheme.colors
+    val spacing = OndaraTheme.spacing
+    val type = OndaraTheme.type
+    Column(
+        modifier.fillMaxWidth().clip(OndaraTheme.shapes.large).background(colors.surfaceHigh)
+            .drawBehind { drawRect(colors.onMuted.copy(alpha = 0.65f), size = Size(4.dp.toPx(), size.height)) }
+            .padding(spacing.xl),
+        verticalArrangement = Arrangement.spacedBy(spacing.lg),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("PERFIL · #$cardNumber", Modifier.weight(1f), style = type.code, color = colors.onMuted)
+            Icon(OndaraIcons.Wave, null, tint = colors.onMuted, size = 25.dp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing.lg)) {
+            Avatar(
+                profile,
+                Modifier.pressable(onClickLabel = "Cambiar foto de perfil", onClick = onPhotoClick),
+                size = 64.dp, background = colors.surface, inkColor = colors.onBackground,
+            )
+            Column(Modifier.weight(1f)) {
+                Text(profile.name.ifBlank { "Tu perfil" }, style = type.title, color = colors.onBackground, maxLines = 2)
+                if (since != null) Text(since, style = type.caption, color = colors.onMuted, maxLines = 2)
+            }
+        }
+    }
+}
 
 /**
  * Tarjeta de identidad del perfil: «PERFIL USR#…», foto, nombre, fecha de alta y talón lateral con texto vertical.

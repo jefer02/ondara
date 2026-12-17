@@ -155,21 +155,19 @@ fun SongMenuSheet(
                 streamDetails?.let { Text(it, style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 1) }
             }
         }
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (!song.isLocal) {
-                MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta", { viewModel.toggleFavorite(song) }, active = favorite)
-            }
-            MenuAction(OndaraIcons.Queue, "Reproducir a continuación", { viewModel.playNext(song); onDismiss() })
-            MenuAction(OndaraIcons.Add, "Añadir a la cola", { viewModel.addToQueue(listOf(song)); onDismiss() })
-            if (!song.isLocal) MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.startRadio(song); onDismiss() })
-            MenuAction(OndaraIcons.Playlist, "Añadir a playlist", { choosingPlaylist = true })
-            if (!song.isLocal) DownloadAction(download) { viewModel.toggleDownload(song, download) }
-            song.artists.firstOrNull { it.id != null }?.let { artist ->
-                MenuAction(OndaraIcons.Person, "Ir a ${artist.name}", { onDismiss(); onArtist(artist.id!!) })
-            }
-            song.album?.let { album -> MenuAction(OndaraIcons.Album, "Ir al álbum", { onDismiss(); onAlbum(album.id) }) }
-            extra()
+        if (!song.isLocal) {
+            MenuAction(if (favorite) OndaraIcons.HeartFilled else OndaraIcons.Heart, if (favorite) "Quitar de Tus me gusta" else "Añadir a Tus me gusta", { viewModel.toggleFavorite(song) }, active = favorite)
         }
+        MenuAction(OndaraIcons.Queue, "Reproducir a continuación", { viewModel.playNext(song); onDismiss() })
+        MenuAction(OndaraIcons.Add, "Añadir a la cola", { viewModel.addToQueue(listOf(song)); onDismiss() })
+        if (!song.isLocal) MenuAction(OndaraIcons.Radio, "Iniciar radio", { viewModel.startRadio(song); onDismiss() })
+        MenuAction(OndaraIcons.Playlist, "Añadir a playlist", { choosingPlaylist = true })
+        if (!song.isLocal) DownloadAction(download) { viewModel.toggleDownload(song, download) }
+        song.artists.firstOrNull { it.id != null }?.let { artist ->
+            MenuAction(OndaraIcons.Person, "Ir a ${artist.name}", { onDismiss(); onArtist(artist.id!!) })
+        }
+        song.album?.let { album -> MenuAction(OndaraIcons.Album, "Ir al álbum", { onDismiss(); onAlbum(album.id) }) }
+        extra()
     }
 }
 
@@ -206,7 +204,7 @@ fun PlaylistPickerSheet(songs: List<Song>, onDismiss: () -> Unit, viewModel: Son
         }
         return
     }
-    OndaraSheet(onDismiss, title = "Añadir a playlist") {
+    OndaraSheet(onDismiss, title = "Añadir a playlist", scrollContent = false) {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             val spotify = OndaraTheme.spotifyChrome
             if (songs.any { !it.isLocal }) {

@@ -30,6 +30,11 @@ internal fun CrossmixContent(settings: UserSettings, update: ((UserSettings) -> 
     ScreenScaffold("Transiciones", onBack = { onNavigate(Nav.Back) }) {
         item { SettingRow("Sin fundido", subtitle = if (seconds == 0) "Activo · reproducción sin pausas" else "Reproducción sin pausas",
             onClick = { update { it.copy(crossfadeSeconds = 0) } }) }
+        if (mode == CrossmixMode.AUTO_CROSSFADE) item {
+            EngineToggle("Conservar la continuidad del álbum", settings.automaticGaplessAlbums) { enabled ->
+                update { it.copy(automaticGaplessAlbums = enabled) }
+            }
+        }
         item {
             TransitionModeGrid(mode, Modifier.padding(horizontal = OndaraTheme.spacing.screen)) { card, opened ->
                 val auto = card == CrossmixMode.AUTO_CROSSFADE
@@ -43,7 +48,7 @@ internal fun CrossmixContent(settings: UserSettings, update: ((UserSettings) -> 
                     TransitionPicture(if (auto) TransitionStyle.Auto else if (crossmix) TransitionStyle.CrossMix else TransitionStyle.Manual,
                         if (mode == card) 0.22f + seconds / 24f else 0.45f, mode == card)
                 }) {
-                    Text("Solapamiento · $seconds s", style = OndaraTheme.type.caption)
+                    Text(if (auto) "Solapamiento · 5 s" else "Solapamiento · $seconds s", style = OndaraTheme.type.caption)
                     if (!auto) OndaraValueSlider(seconds.toFloat().coerceIn(range), { value -> update { it.copy(crossfadeSeconds = value.roundToInt()) } },
                         range, steps = (range.endInclusive - range.start).toInt(), description = "Duración del fundido")
                 }

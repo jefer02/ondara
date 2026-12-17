@@ -188,6 +188,7 @@ class OndaraLightScreenshotTest {
             }
         }
         compose.onNodeWithText("Buenos días, Luna · Tu música, en otra frecuencia.").assertIsDisplayed()
+        compose.scrollHomeTo("picks")
         compose.onNodeWithText("Mix Descubrir").assertIsDisplayed()
         compose.onNodeWithText("Escuchado recientemente").assertIsDisplayed()
         compose.onNodeWithContentDescription("Pausar").assertIsDisplayed()

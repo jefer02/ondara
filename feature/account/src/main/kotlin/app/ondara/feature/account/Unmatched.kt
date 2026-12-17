@@ -90,7 +90,7 @@ fun UnmatchedScreen(
         }
     }
     state.selected?.let { track ->
-        OndaraSheet({ event(UnmatchedEvent.Dismiss) }, title = track.title) {
+        OndaraSheet({ event(UnmatchedEvent.Dismiss) }, title = track.title, scrollContent = false) {
             ErrorMessage(state.error)
             if (state.loading) Skeleton(Modifier.fillMaxWidth().height(OndaraTheme.spacing.touch))
             if (!state.loading && state.candidates.isEmpty()) Text("No se encontraron candidatos. Inténtalo de nuevo más tarde.")

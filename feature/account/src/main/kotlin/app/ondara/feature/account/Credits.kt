@@ -80,11 +80,17 @@ internal fun OndaraLogo(modifier: Modifier = Modifier, size: Dp = 88.dp) {
 }
 
 @Composable
-fun AboutScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
+internal fun rememberAppVersion(): String {
     val context = LocalContext.current
-    val version = remember {
+    return remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
     }
+}
+
+@Composable
+fun AboutScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val version = rememberAppVersion()
     val spacing = OndaraTheme.spacing
     ScreenScaffold("Acerca de Ondara", modifier, onBack = { onNavigate(Nav.Back) }) {
         item(key = "marca", contentType = "cabecera") {

@@ -120,7 +120,11 @@ fun Modifier.pressable(
     val pressed by interaction.collectIsPressedAsState()
     val motion = OndaraTheme.motion
     val haptics = rememberHaptics()
-    val scale by animateFloatAsState(if (pressed) motion.pressScale else 1f, motion.bouncy(motion.pressDamping, motion.pressStiffness), label = "press")
+    val scale by animateFloatAsState(
+        if (pressed && !motion.reduced) motion.pressScale else 1f,
+        motion.pressFeedback(pressed),
+        label = "Pulsación",
+    )
     this
         .graphicsLayer {
             scaleX = scale

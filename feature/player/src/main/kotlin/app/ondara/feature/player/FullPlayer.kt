@@ -1,14 +1,9 @@
 package app.ondara.feature.player
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -41,17 +36,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ondara.core.designsystem.component.LocalPictureInPicture
 import app.ondara.core.designsystem.component.ProgressiveBottomScrim
 import app.ondara.core.designsystem.component.progressiveBottomBlur
 import app.ondara.core.designsystem.component.Label
@@ -67,13 +61,14 @@ import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
 import app.ondara.core.designsystem.theme.LocalContentColor
 import app.ondara.core.designsystem.theme.OndaraTheme
-import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.designsystem.theme.PlayerLayout
+import app.ondara.core.domain.canResolveVideoClip
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.badgeFor
 import app.ondara.core.model.Song
 import app.ondara.core.ui.Artwork
+import app.ondara.core.ui.SoftBlurArtwork
 import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.PlaylistPickerSheet
@@ -97,9 +92,11 @@ internal fun FullPlayer(
 ) {
     val player = state.player
     val song = player.current ?: return
+    if (active && !LocalPictureInPicture.current) VideoModeLifecycle(onEvent)
     val layout = resolvePlayerLayout(state.settings, OndaraTheme.spec)
     val cupertino = OndaraTheme.cupertinoChrome && layout == PlayerLayout.IMMERSIVE
-    val canvasEnabled = active && layout == PlayerLayout.CINEMATIC &&
+    val supportsClip = layout == PlayerLayout.CINEMATIC || (layout == PlayerLayout.MOCHY && song.canResolveVideoClip())
+    val canvasEnabled = active && !LocalPictureInPicture.current && !state.showMusicVideo && supportsClip &&
         state.settings.videoBackground && canvasAllowed()
     DisposableEffect(canvasEnabled) {
         onEvent(PlayerEvent.CanvasActive(canvasEnabled))
@@ -112,9 +109,10 @@ internal fun FullPlayer(
     if (layout == PlayerLayout.MOCHY) {
         with(sharedScope) {
             OndaraPlayerLayout(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, dragModifier,
-                artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope),
-                titleModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
-                playModifier = Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope))
+                artworkModifier = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform()),
+                titleModifier = Modifier.playerSharedBounds(this, KEY_TITLE, visibilityScope),
+                playModifier = Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope),
+                showBlur = active && !isTransitionActive, canvasEnabled = canvasEnabled)
         }
         return
     }
@@ -132,6 +130,7 @@ internal fun FullPlayer(
     var showLyrics by rememberSaveable(layout) { mutableStateOf(false) }
     var showQueue by rememberSaveable(layout) { mutableStateOf(false) }
     var showTimer by remember(layout) { mutableStateOf(false) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
     var showMenu by remember(layout) { mutableStateOf(false) }
     var pickerSong by remember(layout) { mutableStateOf<Song?>(null) }
 
@@ -146,7 +145,9 @@ internal fun FullPlayer(
             Box(Modifier.fillMaxSize().progressiveBottomBlur()) { PlayerBackdrop(layout, song) }
             ProgressiveBottomScrim()
         }
-        PlayerDetails(song, lyrics, { showLyrics = true }, onNavigate) {
+        PlayerDetails(song, lyrics, { showLyrics = true }, onNavigate,
+            onPullDown = onCollapse.takeIf { !showLyrics && !showQueue && !showMenu && !showTimer },
+        ) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 // Barra superior (también es la zona de arrastre para colapsar).
                 Row(Modifier.fillMaxWidth().then(dragModifier).padding(horizontal = spacing.sm, vertical = spacing.xs),
@@ -159,9 +160,12 @@ internal fun FullPlayer(
                     OndaraIconButton(OndaraIcons.More, "Más opciones", { showMenu = true }, tint = chrome)
                 }
 
+                VideoModeToggle(state, onEvent, foreground)
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    with(sharedScope) {
-                        val shared = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope)
+                    if (state.showMusicVideo) {
+                        VideoModeCard(state, onEvent, fullscreen, { fullscreen = true })
+                    } else with(sharedScope) {
+                        val shared = Modifier.sharedElement(rememberSharedContentState(KEY_ARTWORK), visibilityScope, boundsTransform = coverBoundsTransform())
                         when (layout) {
                             PlayerLayout.ARTWORK_HERO -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 28)
                             PlayerLayout.IMMERSIVE -> HeroArtwork(song, player.isPlaying, shared, edgePadding = 20, cupertino = cupertino)
@@ -179,7 +183,7 @@ internal fun FullPlayer(
                 Row(Modifier.fillMaxWidth().padding(horizontal = spacing.xxl), verticalAlignment = Alignment.CenterVertically) {
                     with(sharedScope) {
                         PlayerMetadata(
-                            song, Modifier.weight(1f).sharedBounds(rememberSharedContentState(KEY_TITLE), visibilityScope),
+                            song, Modifier.weight(1f).playerSharedBounds(this, KEY_TITLE, visibilityScope),
                             foreground, secondary = if (cupertino) muted else foreground,
                         )
                     }
@@ -214,14 +218,14 @@ internal fun FullPlayer(
 
                 with(sharedScope) {
                     PlayerTransport(
-                        player, onEvent, Modifier.sharedBounds(rememberSharedContentState(KEY_PLAY), visibilityScope),
+                        player, onEvent, Modifier.playerSharedBounds(this, KEY_PLAY, visibilityScope),
                         foreground = foreground, cupertino = cupertino,
                     )
                 }
                 PlayerScrollHint(if (cupertino) foreground else muted)
                 PlayerBottomActions(
                     song, foreground = if (cupertino) muted else foreground,
-                    onLyrics = if (cupertino && song.canShowLyrics) ({ showLyrics = true }) else null,
+                    onLyrics = if (song.canShowLyrics) ({ showLyrics = true }) else null,
                     onEffects = { onNavigate(Nav.AudioEffects) },
                     onPanel = { panel ->
                         when (panel) {
@@ -233,16 +237,13 @@ internal fun FullPlayer(
                 Spacer(Modifier.height(spacing.lg))
             }
         }
-        AnimatedVisibility(
-            showQueue,
-            enter = slideInVertically(OndaraTheme.motion.spring()) { it } + fadeIn(),
-            exit = slideOutVertically(OndaraTheme.motion.spring()) { it } + fadeOut(),
-        ) {
+        PlayerPanelOverlay(showQueue) {
             QueuePanel(player, onEvent) { showQueue = false }
         }
-        if (showLyrics && song.canShowLyrics) PlayerLyricsOverlay(lyrics) { showLyrics = false }
+        PlayerLyricsOverlay(showLyrics && song.canShowLyrics, lyrics) { showLyrics = false }
     }
 
+    if (fullscreen) VideoFullscreen(state, onEvent) { fullscreen = false }
     if (showTimer) {
         OndaraSheet({ showTimer = false }, title = "Temporizador de sueño") {
             player.sleepTimerEndsAtMs?.let { end ->
@@ -263,10 +264,10 @@ internal fun FullPlayer(
 private fun PlayerBackdrop(layout: PlayerLayout, song: Song) {
     val colors = OndaraTheme.colors
     when (layout) {
-        PlayerLayout.ARTWORK_HERO -> if (!OndaraTheme.spec.accentPulse) MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize()) else NeonGlow()
+        PlayerLayout.ARTWORK_HERO -> if (!OndaraTheme.spec.accentPulse || OndaraTheme.lite || OndaraTheme.motion.reduced) MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize()) else NeonGlow()
         PlayerLayout.IMMERSIVE -> {
-            if (OndaraTheme.blurEffects && song.thumbnailUrl != null) {
-                Artwork(song.thumbnailUrl, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }.blur(90.dp), shape = RectangleShape, sizePx = 240)
+            if (OndaraTheme.blurEffects && !OndaraTheme.motion.reduced && song.thumbnailUrl != null) {
+                SoftBlurArtwork(song.thumbnailUrl, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.7f)))
             } else {
                 MeshGradientBackground(OndaraTheme.artwork, Modifier.fillMaxSize(), dim = 0.35f)
@@ -302,11 +303,11 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
     val motion = OndaraTheme.motion
     val tokens = OndaraTheme.cupertinoPlayer
     val scale by animateFloatAsState(
-        if (playing) 1f else if (cupertino) tokens.pausedScale else 0.82f,
+        if (playing || motion.reduced) 1f else if (cupertino) tokens.pausedScale else 0.82f,
         if (cupertino) motion.spring() else motion.bouncy(0.7f, 260f),
         label = "breathe",
     )
-    val pulse = OndaraTheme.spec.accentPulse
+    val pulse = OndaraTheme.spec.accentPulse && !OndaraTheme.lite && !motion.reduced
     val amplitude = LocalAudioAmplitude.current
     val accent = OndaraTheme.colors.accent
     val shape = if (cupertino) tokens.artworkShape else OndaraTheme.shapes.artwork
@@ -336,8 +337,7 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
 /** Disco de vinilo que gira mientras suena; al pausar frena con inercia. */
 @Composable
 private fun VinylArtwork(song: Song, playing: Boolean, modifier: Modifier) {
-    // Portada animada: gira también en el modo ligero (solo la apaga "quitar animaciones" del sistema).
-    val reduced = rememberReduceMotion()
+    val reduced = OndaraTheme.motion.reduced
     var rotation by remember { mutableFloatStateOf(0f) }
     val speed by animateFloatAsState(if (playing && !reduced) 1f else 0f, OndaraTheme.motion.gentle(), label = "vinylSpeed")
     // Solo gira (y pide fotogramas) mientras tiene velocidad: parado no despierta el reloj de fotogramas.

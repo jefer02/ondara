@@ -40,6 +40,7 @@ data class ThemeSpec(
     val cupertinoChrome: Boolean = false,
     /** Interfaz de Mochy en el tema Ondara: barra de pestañas, reproductor, inicio y búsqueda (v8). */
     val mochyChrome: Boolean = false,
+    val lyricsEffects: LyricsEffectsTokens = LyricsEffectsTokens(),
     /** Interfaz inspirada en Spotify: inicio, búsqueda, biblioteca, detalles y mini-reproductor. */
     val spotifyChrome: Boolean = false,
 ) {
@@ -47,6 +48,16 @@ data class ThemeSpec(
     internal val usesMochyChrome: Boolean get() = mochyChrome && !custom
     internal val usesSpotifyChrome: Boolean get() = spotifyChrome && !custom
 }
+
+/** Intensidades 0..1 y duración en milisegundos para el verso activo. */
+@Serializable
+data class LyricsEffectsTokens(
+    val edge: Float = 0f,
+    val flash: Float = 0f,
+    val wave: Float = 0f,
+    val flashMs: Int = 160,
+    val waveMs: Int = 380,
+)
 
 /** `BENTO` es el reproductor en bloques de Tinta; `CINEMATIC` muestra un clip o la portada de fondo. */
 enum class PlayerLayout(val displayName: String) {

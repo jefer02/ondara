@@ -32,7 +32,10 @@ import app.ondara.core.ui.Nav
 /** Inicio de sesión oficial aislado de las cuentas que ya están guardadas cifradas en la app. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun LoginScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: LoginViewModel = hiltViewModel()) {
+fun LoginScreen(
+    onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, autoSync: Boolean = true,
+    viewModel: LoginViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     CollectEffects(viewModel.effects) {
         CookieManager.getInstance().apply {
@@ -62,6 +65,9 @@ fun LoginScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewMo
                     WebView(context).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
                         val cookies = CookieManager.getInstance()
                         cookies.setAcceptThirdPartyCookies(this, true)
                         webViewClient = object : WebViewClient() {
@@ -70,7 +76,7 @@ fun LoginScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewMo
                                 if (uri.scheme != "https" || uri.host != "music.youtube.com") return
                                 val cookie = cookies.getCookie(MUSIC).orEmpty()
                                 if (cookie.split(';').any { it.trim().startsWith("SAPISID=") && it.substringAfter('=').isNotBlank() }) {
-                                    viewModel.onEvent(LoginEvent.SessionFound(cookie))
+                                    viewModel.onEvent(LoginEvent.SessionFound(cookie, autoSync))
                                 }
                             }
                         }
@@ -80,7 +86,11 @@ fun LoginScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewMo
                         }
                     }
                 },
-                onRelease = { it.stopLoading(); it.destroy() },
+                onRelease = {
+                    it.stopLoading()
+                    it.destroy()
+                    CookieManager.getInstance().apply { removeAllCookies { flush() } }
+                },
             )
         }
     }

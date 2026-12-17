@@ -71,8 +71,6 @@ sealed interface AudioEffectsEffect {
 class AudioEffectsViewModel @Inject constructor(
     private val controller: AudioEffectsController,
 ) : MviViewModel<AudioEffectsUiState, AudioEffectsEvent, AudioEffectsEffect>(AudioEffectsUiState()) {
-    fun mixerPeaks() = controller.mixerPeaks()
-    fun monitorMixer(active: Boolean) = controller.monitorMixer(active)
 
     private val query = MutableStateFlow("")
 

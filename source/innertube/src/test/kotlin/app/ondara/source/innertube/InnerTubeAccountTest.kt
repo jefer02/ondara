@@ -50,6 +50,21 @@ class InnerTubeAccountTest {
     // ---- Parseo --------------------------------------------------------------------------------
 
     @Test
+    fun `home keeps the first page when the continuation fails`() = runTest {
+        var requestedContinuation = false
+        val client = client(cookie = "") { request ->
+            if (request.url.parameters["continuation"] == null) {
+                json(fixtureText("home"))
+            } else {
+                requestedContinuation = true
+                json("{}", HttpStatusCode.BadRequest)
+            }
+        }
+        assertEquals(InnerTubeParser.shelves(fixture("home")), client.home())
+        assertTrue(requestedContinuation)
+    }
+
+    @Test
     fun `new releases yield titled shelves with albums and videos`() {
         val shelves = InnerTubeParser.newReleases(fixture("new_releases"))
         assertTrue(shelves.size >= 2)
@@ -106,6 +121,26 @@ class InnerTubeAccountTest {
         val (modern, modernToken) = InnerTubeParser.libraryPlaylists(fixture("library_playlists_continuation_items"))
         assertEquals("Vallenato", modern.first().title)
         assertNull(modernToken)
+    }
+
+    @Test
+    fun `la biblioteca convierte el grid de álbumes y la continuación de artistas`() {
+        val albums = Json.parseToJsonElement(
+            """{"contents":{"gridRenderer":{"items":[{"musicTwoRowItemRenderer":{
+                "title":{"runs":[{"text":"Luz"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_fixture","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}
+            }}]}}}""",
+        ).jsonObject
+        val artists = Json.parseToJsonElement(
+            """{"continuationContents":{"musicShelfContinuation":{"contents":[{"musicResponsiveListItemRenderer":{
+                "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Aurora"}]}}}],
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"UC_fixture","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}
+            }}],"continuations":[{"nextContinuationData":{"continuation":"pagina2"}}]}}}""",
+        ).jsonObject
+        assertEquals("MPREb_fixture", (InnerTubeParser.libraryItems(albums).first.single() as MusicItem.AlbumItem).album.id)
+        val (items, next) = InnerTubeParser.libraryItems(artists)
+        assertEquals("UC_fixture", (items.single() as MusicItem.ArtistItem).artist.id)
+        assertEquals("pagina2", next)
     }
 
     @Test

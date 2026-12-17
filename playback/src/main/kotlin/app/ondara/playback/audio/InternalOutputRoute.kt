@@ -9,21 +9,31 @@ import androidx.annotation.RequiresApi
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
+import app.ondara.core.domain.audio.MixerRoute
 import app.ondara.core.domain.audio.engine.AudioEngineSettings
 import app.ondara.core.domain.audio.engine.DitherMode
 import app.ondara.core.domain.audio.engine.DsdMode
 import app.ondara.core.domain.audio.engine.InternalOutputs
 import app.ondara.core.domain.audio.engine.InternalProbe
+import app.ondara.core.domain.audio.engine.OutputConfig
 import app.ondara.core.domain.audio.engine.OutputKey
 import app.ondara.core.domain.audio.engine.OutputKind
 import app.ondara.core.domain.audio.engine.PcmFormat
 import app.ondara.core.domain.audio.engine.SampleEncoding
+import app.ondara.core.domain.audio.engine.RequestedMode
+import app.ondara.core.domain.audio.engine.allowsMixer
 import app.ondara.core.dsp.DspChainConfig
 import app.ondara.core.dsp.NativeDspChain
 import app.ondara.core.model.AudioOutputRoute
 import app.ondara.core.model.AudioRouteKind
 
 /** Lo que [DeviceAudioSink] necesita para armar la etapa HQ: la cadena y el formato float que recibe Android. */
+internal data class AndroidAudioPlan(
+    val hq: HqPlan?,
+    val mixerRoute: MixerRoute,
+    val publish: (() -> Boolean)? = null,
+)
+
 internal data class HqPlan(val dsp: DspChainConfig, val outputRateHz: Int)
 
 /**
@@ -41,7 +51,7 @@ internal class InternalOutputRoute(
     private val audio: AudioManager?,
     private val activeRoute: () -> AudioOutputRoute?,
     private val settings: AudioEngineSettings,
-    private val publish: (InternalPlanResult?) -> Unit,
+    private val publish: (InternalPlanResult?) -> Boolean,
 ) {
     /** Resultado publicado (para el monitor de rutas). */
     data class InternalPlanResult(
@@ -53,29 +63,42 @@ internal class InternalOutputRoute(
      * [effectsActive]: EQ, efectos o «saltar silencios» (la etapa no se arma). [sourceBits]: profundidad real si el
      * decodificador entrega float. O(r).
      */
-    fun plan(format: Format, sourceBits: Int?, codec: String?, effectsActive: Boolean): HqPlan? {
+    fun plan(format: Format, sourceBits: Int?, codec: String?, effectsActive: Boolean): AndroidAudioPlan {
         val route = activeRoute()
         val kind = route?.kind?.toOutputKind()
         val input = inputFormat(format, sourceBits)
         if (kind == null || input == null) {
-            publish(null)
-            return null
+            val mixerRoute = when {
+                route?.kind == AudioRouteKind.USB_DAC -> MixerRoute.USB
+                input == null -> MixerRoute.UNSUPPORTED
+                else -> MixerRoute.PCM
+            }
+            return AndroidAudioPlan(null, mixerRoute) { publish(null) }
         }
-        val config = settings.configFor(OutputKey(kind, if (kind == OutputKind.BLUETOOTH) route.name else ""))
+        val key = OutputKey(kind, if (kind == OutputKind.BLUETOOTH) route.name else "")
+        val explicit = settings.configs.value[key]
+        val config = explicit ?: OutputConfig.defaultFor(kind)
         val probe = InternalProbe(
             kind = kind,
             deviceName = route.name,
             deviceRatesHz = route.sampleRatesHz.toSet(),
             mixerRateHz = mixerRate(),
-            directForSource = kind != OutputKind.BLUETOOTH && directSupported(input),
+            // Las salidas internas predeterminadas conservan PCM disponible para el mezclador en caliente.
+            directForSource = explicit?.mode == RequestedMode.DIRECT_AUTO && kind != OutputKind.BLUETOOTH && directSupported(input),
         )
-        val routed = InternalOutputs.route(probe, input, config, effectsActive, NativeDspChain.isAvailable)
+        val routed = InternalOutputs.route(probe, input, config, effectsActive, input.channels <= MAX_DSP_CHANNELS && NativeDspChain.isAvailable)
         // DSD convertido a PCM (DoP por Android): la ruta lo muestra como fuente DSD con su conversión.
         val dsd = format.dopMarker() != null
         val decided = if (dsd) routed.copy(decision = routed.decision.copy(dsd = DsdMode.PCM)) else routed
         val reportSource = if (dsd) input.copy(encoding = SampleEncoding.DOP) else input
-        publish(InternalPlanResult(decided.decision, InternalOutputs.report(decided, codec, reportSource, effectsActive)))
-        if (!decided.dsp) return null
+        val mixerRoute = when {
+            dsd -> MixerRoute.DSD
+            !decided.decision.mode.allowsMixer -> MixerRoute.DIRECT
+            else -> MixerRoute.PCM
+        }
+        val report = InternalOutputs.report(decided, codec, reportSource, effectsActive)
+        val result = InternalPlanResult(decided.decision, report)
+        if (!decided.dsp) return AndroidAudioPlan(null, mixerRoute) { publish(result) }
         val out = decided.decision.outputFormat
         val dsp = DspChainConfig(
             input = input,
@@ -86,7 +109,7 @@ internal class InternalOutputRoute(
             dither = DitherMode.OFF,
             srcQuality = config.srcQuality,
         )
-        return HqPlan(dsp, out.sampleRateHz)
+        return AndroidAudioPlan(HqPlan(dsp, out.sampleRateHz), mixerRoute) { publish(result) }
     }
 
     private fun mixerRate(): Int? = audio?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
@@ -153,6 +176,7 @@ internal class InternalOutputRoute(
             AudioRouteKind.USB_DAC, AudioRouteKind.OTHER -> null
         }
 
-        private const val MAX_CHANNELS = 8
+        private const val MAX_DSP_CHANNELS = 8
+        private const val MAX_CHANNELS = 12
     }
 }

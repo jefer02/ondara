@@ -1,5 +1,9 @@
 package app.ondara.core.data
 
+import android.media.MediaCodecList
+import app.ondara.core.domain.SongEquivalenceIndex
+import app.ondara.core.domain.isMusicVideo
+import app.ondara.core.model.SearchFilter
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.CatalogRepository
@@ -19,9 +23,9 @@ import app.ondara.source.lyrics.LrcLibProvider
 import app.ondara.source.lyrics.LyricsAggregator
 import app.ondara.source.lyrics.PlainTextProvider
 import app.ondara.source.resolver.ExtensionStrategy
-import app.ondara.source.resolver.InnerTubeClientStrategy
 import app.ondara.source.resolver.NewPipeStrategy
 import app.ondara.source.resolver.ResolvedStreamCache
+import app.ondara.source.resolver.StreamProbe
 import app.ondara.source.resolver.StreamResolver
 import app.ondara.source.spotify.PkceAuthProvider
 import app.ondara.source.spotify.SpotifyClient
@@ -113,18 +117,40 @@ abstract class DataModule {
         /** Prioridad de las respuestas dentro de la ventana de gracia. */
         @Provides
         @Singleton
-        fun streamResolver(newPipe: NewPipeStrategy, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache): StreamResolver =
-            StreamResolver(
+        fun streamResolver(
+            newPipe: NewPipeStrategy, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache, okHttp: OkHttpClient,
+        ): StreamResolver {
+            val decoderMimes by lazy {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.asSequence()
+                    .filterNot { it.isEncoder }.flatMap { it.supportedTypes.asSequence() }
+                    .map { it.lowercase() }.toSet()
+            }
+            return StreamResolver(
+                // Solo NewPipe para YouTube. Sin PO token, los clientes directos de InnerTube (IOS, ANDROID) sirven
+                // solo el primer fragmento y responden 403 al resto, y VISIONOS responde UNPLAYABLE: como respaldo
+                // hacían que la canción se cortara a los pocos segundos o saliera «no disponible».
                 strategies = listOf(
                     ExtensionStrategy(http) { settings.value.extensionEndpoint },
-                    InnerTubeClientStrategy(innerTube),
                     newPipe,
                 ),
                 cache = ResolvedStreamCache(capacity = 128),
+                graceMs = 350,
+                // El primer descifrado de NewPipe (base.js + Rhino) tarda más de 15 s en gama baja al abrir la app:
+                // con un plazo menor, la primera canción fallaba aunque el reintento tardara 2 s.
+                timeoutMs = 25_000,
                 // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
                 videoStrategies = listOf(newPipe),
                 youtubeFirst = { settings.value.orderedProviders(listOf("extension", "youtube")).first() == "youtube" },
+                validate = StreamProbe(okHttp)::validate,
+                supportsDecoder = { mime -> mime == "audio/raw" || mime in decoderMimes },
+                findCounterpart = { song ->
+                    if (!song.isMusicVideo()) null else {
+                        val page = innerTube.search("${song.title} ${song.artistLine}", SearchFilter.SONGS)
+                        SongEquivalenceIndex(page.items).equivalent(song)?.id
+                    }
+                },
             )
+        }
 
         @Provides
         @Singleton

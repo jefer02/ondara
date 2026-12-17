@@ -103,12 +103,14 @@ class PlayerLayoutStabilityTest {
     }
 
     @Test
-    fun controlesEstablesYCanvasSeDetieneAlCambiarDeLayout() {
+    @Suppress("LongMethod") // compara geometría y visibilidad a través de la misma transición
+    fun controlesEstablesYCanvasRespetaElLayoutYLaVisibilidad() {
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).copyPixelsToBuffer(ByteBuffer.allocate(16))
         val short = Song("cancion", "Título", listOf(ArtistRef("artista", "Artista")))
         var song by mutableStateOf(short)
         var line by mutableStateOf("Una línea")
         var layout by mutableStateOf(PlayerLayout.CINEMATIC)
+        var active by mutableStateOf(true)
         val events = mutableListOf<PlayerEvent>()
         val spec = ThemeJson.decode(File("../../core/designsystem/src/main/assets/themes/cupertino.json").readText())
         val position = flowOf(0L)
@@ -140,7 +142,7 @@ class PlayerLayoutStabilityTest {
                                         }
                                     }
                                 },
-                            ), shared, this, Modifier, active = true,
+                            ), shared, this, Modifier, active = active,
                         )
                     }
                 }
@@ -173,10 +175,16 @@ class PlayerLayoutStabilityTest {
             compose.mainClock.advanceTimeBy(1_500)
             play.assertIsDisplayed().performClick()
             compose.runOnIdle {
-                assertEquals(PlayerEvent.CanvasActive(false), events.filterIsInstance<PlayerEvent.CanvasActive>().last())
+                // Desde ecd2407, Ondara también muestra clips sin clasificar fuera del layout Cine.
+                val expected = PlayerEvent.CanvasActive(chosen == PlayerLayout.MOCHY)
+                assertEquals(chosen.name, expected, events.filterIsInstance<PlayerEvent.CanvasActive>().last())
                 assertTrue(events.contains(PlayerEvent.TogglePlay))
-                assertEquals(1, events.count { it == PlayerEvent.CanvasActive(true) })
             }
+        }
+        compose.runOnIdle { active = false }
+        compose.mainClock.advanceTimeBy(200)
+        compose.runOnIdle {
+            assertEquals(PlayerEvent.CanvasActive(false), events.filterIsInstance<PlayerEvent.CanvasActive>().last())
         }
     }
 }

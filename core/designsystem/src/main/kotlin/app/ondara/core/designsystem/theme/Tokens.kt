@@ -1,6 +1,9 @@
 package app.ondara.core.designsystem.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
@@ -184,8 +187,8 @@ data class OndaraMotion(
     val pressScale: Float,
     val staggerMs: Int,
     val reduced: Boolean,
-    val pressDamping: Float = .55f,
-    val pressStiffness: Float = 700f,
+    val pressDamping: Float = DefaultPressDamping,
+    val pressStiffness: Float = DefaultPressStiffness,
 ) {
     /** Spring principal del tema. */
     fun <T> spring(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
@@ -200,6 +203,92 @@ data class OndaraMotion(
 
     fun <T> fade(durationMs: Int = mediumMs): FiniteAnimationSpec<T> = tween(if (reduced) REDUCED_MS.coerceAtMost(durationMs) else durationMs)
 
+    fun <T> navigationFade(entering: Boolean = false): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(if (entering) 300 else 200)
+
+    fun <T> navigationSlide(): FiniteAnimationSpec<T> = if (reduced) snap() else spring()
+    fun <T> detailRecede(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(.88f, 150f)
+    fun <T> detailReturn(): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(560, easing = CubicBezierEasing(.4f, 0f, .1f, 1f))
+
+    fun <T> playerSettle(lite: Boolean): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        lite -> tween(480)
+        else -> spring(.96f, 80f)
+    }
+
+    fun <T> sharedCover(lite: Boolean): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        lite -> tween(440)
+        else -> tween(650, delayMillis = 65, easing = CubicBezierEasing(.18f, .72f, .2f, 1f))
+    }
+
+    fun <T> tabPressIn(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(1f, 1600f)
+    fun <T> tabPressCommit(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(70)
+    fun <T> tabPressOut(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(.38f, 520f)
+    fun pressFeedback(pressed: Boolean): FiniteAnimationSpec<Float> = when {
+        reduced -> snap()
+        pressDamping != DefaultPressDamping || pressStiffness != DefaultPressStiffness ->
+            spring(pressDamping, pressStiffness)
+        pressed -> tabPressIn()
+        else -> tabPressOut()
+    }
+
+    fun transportPress(): OndaraMotion = copy(pressScale = .86f, pressDamping = .54f, pressStiffness = 720f)
+
+    fun <T> tabSelection(leading: Boolean = true): FiniteAnimationSpec<T> =
+        if (reduced) snap() else spring(.82f, if (leading) 700f else 320f)
+
+    fun pillLift(pressed: Boolean): FiniteAnimationSpec<Float> =
+        if (reduced) snap() else if (pressed) spring(.55f, 420f) else spring(.7f, 300f)
+
+    fun pillTilt(): FiniteAnimationSpec<Float> = if (reduced) snap() else spring(1f, 420f)
+
+    fun sheet(lite: Boolean): FiniteAnimationSpec<Float> = when {
+        reduced -> snap()
+        lite -> tween(fastMs)
+        else -> spring(1f, 200f, .0005f)
+    }
+
+    fun staggerDelay(index: Int, lite: Boolean): Int =
+        if (reduced || lite) 0 else index.coerceIn(0, 6) * 60
+
+    fun <T> reveal(index: Int, lite: Boolean): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(520, staggerDelay(index, lite), CubicBezierEasing(.2f, 0f, 0f, 1f))
+
+    fun <T> artworkDither(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(300)
+
+    fun <T> backdropFade(): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+
+    fun <T> heroSlide(): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(1150, easing = CubicBezierEasing(.32f, 0f, .15f, 1f))
+
+    fun <T> heroClock(): FiniteAnimationSpec<T> =
+        if (reduced) snap() else tween(HomeCarouselIntervalMs, easing = LinearEasing)
+
+    fun <T> glyphScaleIn(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(.55f, 650f)
+    fun <T> glyphScaleOut(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(110)
+    fun <T> glyphFadeIn(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(130)
+    fun <T> glyphFadeOut(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(90)
+    fun <T> glyphSize(): FiniteAnimationSpec<T> = if (reduced) snap() else spring(.75f, 520f)
+
+    fun lyricsPage(open: Boolean): FiniteAnimationSpec<Float> = when {
+        reduced -> snap()
+        open -> spring(.82f, 230f, .0005f)
+        else -> spring(1f, 280f, .0005f)
+    }
+
+    fun <T> lyricRecenter(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(950, easing = CubicBezierEasing(.42f, 0f, .16f, 1f))
+    fun lyricRise(): FiniteAnimationSpec<Float> =
+        if (reduced) snap() else spring(1f, androidx.compose.animation.core.Spring.StiffnessVeryLow)
+
+    fun <T> lyricFocus(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(600)
+    fun <T> lyricBlur(): FiniteAnimationSpec<T> = if (reduced) snap() else tween(350)
+    fun <T> heroReel(durationMs: Int): FiniteAnimationSpec<T> = tween(durationMs, easing = CubicBezierEasing(.15f, .45f, .20f, 1f))
+    fun <T> diceTurn(): FiniteAnimationSpec<T> = tween(620, easing = LinearEasing)
+    fun <T> skeletonSweep(): androidx.compose.animation.core.DurationBasedAnimationSpec<T> = tween(2000, easing = LinearEasing)
+
     companion object {
         const val REDUCED_MS = 150
     }
@@ -209,3 +298,22 @@ internal fun MotionTokens.resolve(reduced: Boolean) =
     OndaraMotion(stiffness, dampingRatio, fastMs, mediumMs, slowMs, pressScale, staggerMs, reduced)
 
 internal fun MaterialTokens.resolve() = OndaraMaterials(blur.dp, surfaceOpacity, saturation, hairline, noise)
+
+const val HomeCarouselIntervalMs = 4_000
+
+/** Medidas compartidas por la letra y su transición desde el reproductor. */
+object LyricsMotion {
+    const val resumeDelayMs = 3_500L
+    const val nearBlurPx = 5f
+    const val farBlurPx = 12f
+    const val blurStepPx = .5f
+    val pageTravel = 120.dp
+    val waitingDrop = 3.dp
+}
+
+val RevealTravel = 20.dp
+val HeroPageTravel = 12.dp
+const val GlyphRestScale = .6f
+const val ArtworkFadeMs = 450
+private const val DefaultPressDamping = .55f
+private const val DefaultPressStiffness = 700f

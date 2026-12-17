@@ -37,11 +37,11 @@ sealed interface AccountEvent {
     data object Sync : AccountEvent
     data class Likes(val enabled: Boolean) : AccountEvent
     data class ClientId(val value: String) : AccountEvent
-    data object Authorize : AccountEvent
+    data class Authorize(val autoSync: Boolean) : AccountEvent
     data object Developers : AccountEvent
     data object OpenSpotifyLogin : AccountEvent
     data object CloseSpotifyLogin : AccountEvent
-    data class Cookie(val value: String) : AccountEvent
+    data class Cookie(val value: String, val autoSync: Boolean = true) : AccountEvent
     data class Error(val message: String) : AccountEvent
 }
 
@@ -96,27 +96,27 @@ open class ConnectedAccountsViewModel(
                 }
             }
             AccountEvent.Developers -> emit(AccountEffect.OpenUrl("https://developer.spotify.com/dashboard"))
-            AccountEvent.Authorize -> perform {
+            is AccountEvent.Authorize -> perform {
                 val clientId = state.value.settings.spotifyClientId.trim()
                 require(clientId.isNotBlank()) { "Pega primero tu Client ID" }
                 clientIdSave?.cancel()
                 settings.update { it.copy(spotifyClientId = clientId) }
-                emit(AccountEffect.OpenUrl(account.spotifyAuthorizationUrl()))
+                emit(AccountEffect.OpenUrl(account.spotifyAuthorizationUrl(event.autoSync)))
             }
             AccountEvent.OpenSpotifyLogin -> setState { copy(spotifyWebLogin = true, error = null) }
             AccountEvent.CloseSpotifyLogin -> setState { copy(spotifyWebLogin = false) }
-            is AccountEvent.Cookie -> connectCookie(event.value)
+            is AccountEvent.Cookie -> connectCookie(event.value, event.autoSync)
             is AccountEvent.Error -> setState { copy(error = event.message) }
         }
     }
 
-    private fun connectCookie(cookie: String) {
+    private fun connectCookie(cookie: String, autoSync: Boolean) {
         if (!state.value.spotifyWebLogin || connectingCookie || state.value.accounts.spotify != null) return
         connectingCookie = true
         perform {
             try {
                 account.connectSpotifyWithCookie(cookie)
-                sync.syncNow()
+                if (autoSync) sync.syncNow()
             } finally {
                 connectingCookie = false
                 setState { copy(spotifyWebLogin = false) }

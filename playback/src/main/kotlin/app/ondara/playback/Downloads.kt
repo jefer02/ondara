@@ -264,13 +264,14 @@ class DownloadWorker @AssistedInject constructor(
     private suspend fun downloadUrl(id: String, quality: AudioQuality, skipped: String? = null): DownloadSource {
         if (!id.startsWith(SERVER_PREFIX)) {
             val wanted = quality.forYouTube()
-            // Las URLs de InnerTube (cliente IOS) rechazan los rangos que usan las descargas; se
-            // empieza por la estrategia que sí los acepta y se salta la que falló en cada reintento.
-            val stream = resolver.resolveSkipping(id, wanted, skipped ?: "innertube", RESOLVE_TIMEOUT_MS)
+            // Primer intento con la cadena normal; si la URL responde 403/410 se salta la estrategia que la dio.
+            val stream = if (skipped == null) resolver.resolveFresh(id, wanted, RESOLVE_TIMEOUT_MS)
+            else resolver.resolveSkipping(id, wanted, skipped, RESOLVE_TIMEOUT_MS)
             return DownloadSource(
                 stream.url,
                 "${stream.itag}:${stream.mimeType}:${stream.bitrate}",
                 stream.contentLength?.takeIf { it > 0 },
+                stream.headers,
                 source = stream.source,
             )
         }

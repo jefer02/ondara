@@ -1,5 +1,8 @@
 package app.ondara.feature.home
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
@@ -9,7 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,11 +28,19 @@ import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import java.util.Calendar
 import javax.inject.Inject
+import kotlin.random.Random
 
 @androidx.compose.runtime.Immutable
 data class HomeUiState(
@@ -48,19 +61,34 @@ data class HomeUiState(
     /** Lo que suena (héroe del tema Ondara, v8). */
     val nowPlaying: Song? = null,
     val isPlaying: Boolean = false,
+    val history: List<Song> = emptyList(),
+    val mostPlayed: List<Song> = emptyList(),
+    val related: List<Song> = emptyList(),
+    val livePerformances: List<Song> = emptyList(),
+    val randomHistory: List<Song> = emptyList(),
+    val randomFavorites: List<Song> = emptyList(),
+    val randomDownloads: List<Song> = emptyList(),
+    val randomLibrary: List<Song> = emptyList(),
+    val randomRecommendations: List<Song> = emptyList(),
+    val randomRoll: RandomRoll? = null,
+    val randomWinner: Song? = null,
 ) {
     /** Canción del héroe: la que suena o, si no hay, la última escuchada («Continuar»). */
-    val heroSong: Song? get() = nowPlaying ?: recent.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
+    val heroSong: Song? get() = nowPlaying ?: history.firstOrNull()
+        ?: recent.firstNotNullOfOrNull { (it as? MusicItem.SongItem)?.song }
     val beginner: Boolean get() = historyLoaded && settings != null && !hasHistory && !connected
 }
 
 sealed interface HomeEvent {
     data class LoadMood(val mood: MoodCategory) : HomeEvent
+    data object LoadLivePerformances : HomeEvent
     data object Refresh : HomeEvent
     data class Open(val item: MusicItem, val shelf: HomeShelf) : HomeEvent
     data class Navigate(val nav: Nav) : HomeEvent
     data object DismissBanner : HomeEvent
     data object PlayReplay : HomeEvent
+    data object ShareReplay : HomeEvent
+    data class RollDice(val animate: Boolean) : HomeEvent
 
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
     data object HeroPlay : HomeEvent
@@ -71,6 +99,7 @@ sealed interface HomeEvent {
 
 sealed interface HomeEffect {
     data class Navigate(val nav: Nav) : HomeEffect
+    data class Share(val text: String) : HomeEffect
 }
 
 @HiltViewModel
@@ -81,17 +110,68 @@ class HomeViewModel @Inject constructor(
     private val personal: PersonalRepository,
     private val accounts: AccountRepository,
     private val settings: SettingsRepository,
+    private val downloads: DownloadRepository,
     private val startOndaraFlow: StartOndaraFlowUseCase,
 ) : MviViewModel<HomeUiState, HomeEvent, HomeEffect>(HomeUiState()) {
     private var loadJob: Job? = null
     private var flowJob: Job? = null
     private val moodRequests = mutableSetOf<MoodCategory>()
     private val moodSemaphore = kotlinx.coroutines.sync.Semaphore(3)
+    private var liveRequest: Job? = null
 
     init {
+        viewModelScope.launch { library.favorites().collect { setState { copy(randomFavorites = it) } } }
+        viewModelScope.launch {
+            downloads.downloads().collect { items ->
+                setState { copy(randomDownloads = items.filter { it.status == DownloadStatus.COMPLETED }.map { it.song }) }
+            }
+        }
         viewModelScope.launch { library.recentItems().collect { setState { copy(recent = it.distinctBy(MusicItem::key)) } } }
-        viewModelScope.launch { library.history(1).collect { setState { copy(hasHistory = it.isNotEmpty(), historyLoaded = true) } } }
-        viewModelScope.launch { library.playlists().collect { setState { copy(playlists = it.filter { p -> p.source != PlaylistSource.ONDARA }) } } }
+        viewModelScope.launch {
+            library.history().collect { songs ->
+                setState { copy(history = songs.take(4), randomHistory = songs, hasHistory = songs.isNotEmpty(), historyLoaded = true) }
+                val plays = if (songs.isEmpty()) emptyList() else library.playsSince(
+                    System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(90),
+                )
+                val ranking = plays.groupBy(Song::id).values.sortedByDescending { it.size }.take(4).map { it.first() }
+                setState { copy(mostPlayed = ranking) }
+            }
+        }
+        viewModelScope.launch {
+            state.map { it.history.firstOrNull() }.distinctUntilChangedBy { it?.id }.collectLatest { seed ->
+                setState { copy(related = emptyList()) }
+                if (seed == null || seed.isLocal) return@collectLatest
+                val related = try {
+                    catalog.radio(seed.id).filterNot { it.id == seed.id }.distinctBy(Song::id).take(12)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                setState { copy(related = related) }
+            }
+        }
+        viewModelScope.launch {
+            library.playlists().collectLatest { entries ->
+                val playlists = entries.filter { it.source != PlaylistSource.ONDARA }
+                setState { copy(playlists = playlists) }
+                val songFlows = entries.take(6).map { library.playlistSongs(it.id) }
+                if (songFlows.isEmpty()) setState { copy(randomLibrary = emptyList()) }
+                else combine(songFlows) { rows -> rows.flatMap { it.take(30) } }
+                    .collect { tracks -> setState { copy(randomLibrary = tracks) } }
+            }
+        }
+        viewModelScope.launch {
+            state.map { it.randomCatalogCollection() }.distinctUntilChanged().collectLatest { collection ->
+                setState { copy(randomRecommendations = emptyList()) }
+                val tracks = when (collection) {
+                    is MusicItem.AlbumItem -> catalog.album(collection.album.id).firstTracks { it.songs }
+                    is MusicItem.PlaylistItem -> catalog.playlist(collection.playlist.id).firstTracks { it.songs }
+                    else -> emptyList()
+                }
+                setState { copy(randomRecommendations = tracks) }
+            }
+        }
         viewModelScope.launch { accounts.accounts.collect { setState { copy(connected = it.anyConnected) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
         viewModelScope.launch {
@@ -100,6 +180,7 @@ class HomeViewModel @Inject constructor(
         load(false)
     }
 
+    @Suppress("CyclomaticComplexMethod") // el despacho MVI conserva una rama plana por evento
     override fun onEvent(event: HomeEvent) {
         when (event) {
             is HomeEvent.LoadMood -> viewModelScope.launch {
@@ -107,7 +188,19 @@ class HomeViewModel @Inject constructor(
                 val url = moodSemaphore.withPermit { catalog.moodArtwork(event.mood) }
                 setState { copy(moodArtwork = moodArtwork + (event.mood to url)) }
             }
+            HomeEvent.LoadLivePerformances -> if (liveRequest == null) {
+                liveRequest = viewModelScope.launch {
+                    catalog.livePerformances().collect { result ->
+                        when (result) {
+                            is Resource.Success -> setState { copy(livePerformances = result.data) }
+                            is Resource.Error -> setState { copy(livePerformances = result.cached ?: livePerformances) }
+                            Resource.Loading -> Unit
+                        }
+                    }
+                }
+            }
             HomeEvent.Refresh -> load(true)
+            is HomeEvent.RollDice -> rollDice(event.animate)
             is HomeEvent.Navigate -> emit(HomeEffect.Navigate(event.nav))
             is HomeEvent.Open -> open(event.item, event.shelf)
             HomeEvent.DismissBanner -> viewModelScope.launch { settings.update { it.copy(accountsBannerDismissed = true) } }
@@ -117,6 +210,10 @@ class HomeViewModel @Inject constructor(
                 else current.heroSong?.let { player.play(listOf(it), context = PlaybackContext("Inicio", "Continuar")) }
             }
             HomeEvent.PlayReplay -> player.play(state.value.personal.replay, 0, context = PlaybackContext("Replay", "Tu Replay ${state.value.personal.replayYear}"))
+            HomeEvent.ShareReplay -> {
+                val replay = state.value.personal
+                if (replay.replay.isNotEmpty()) emit(HomeEffect.Share(playlistShareText("Tu Replay ${replay.replayYear}", replay.replay)))
+            }
             HomeEvent.StartFlow -> {
                 if (flowJob?.isActive == true) return
                 flowJob = viewModelScope.launch {
@@ -131,6 +228,28 @@ class HomeViewModel @Inject constructor(
                     if (!started) emit(HomeEffect.Navigate(Nav.Radio))
                 }
             }
+        }
+    }
+
+    private suspend fun <T> kotlinx.coroutines.flow.Flow<Resource<T>>.firstTracks(songs: (T) -> List<Song>): List<Song> =
+        when (val result = firstOrNull { it !is Resource.Loading }) {
+            is Resource.Success -> songs(result.data)
+            is Resource.Error -> result.cached?.let(songs).orEmpty()
+            Resource.Loading, null -> emptyList()
+        }
+
+    private fun rollDice(animate: Boolean) {
+        val current = state.value
+        if (current.randomRoll != null) return
+        val pool = current.randomPool()
+        if (pool.isEmpty()) return
+        val queue = pool.shuffled().take(30)
+        val roll = RandomRoll(queue, if (animate) Random.nextInt(3_500, 9_001) else 0)
+        setState { copy(randomRoll = roll) }
+        viewModelScope.launch {
+            delay(roll.durationMs.toLong())
+            player.play(roll.queue, context = PlaybackContext("Inicio", "Reproducciones aleatorias"))
+            setState { copy(randomRoll = null, randomWinner = roll.queue.first()) }
         }
     }
 
@@ -159,24 +278,27 @@ class HomeViewModel @Inject constructor(
                     }
                 }
             }
-            launch {
-                catalog.news(force).collect { res ->
-                    val shelves = when (res) {
-                        is Resource.Success -> res.data
-                        is Resource.Error -> res.cached.orEmpty()
-                        Resource.Loading -> emptyList()
-                    }
-                    val albums = shelves.flatMap { it.items }.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
-                    if (albums.isNotEmpty()) setState { copy(catalogReleases = albums) }
-                }
-            }
-            catalog.home(force).collect { res ->
-                when (res) {
-                    Resource.Loading -> Unit
-                    is Resource.Success -> setState { copy(catalogLoading = false, shelves = res.data.shelves.filter { it.items.isNotEmpty() }) }
-                    is Resource.Error -> setState {
-                        copy(catalogLoading = false, error = res.message, shelves = res.cached?.shelves?.filter { it.items.isNotEmpty() } ?: shelves)
-                    }
+            catalog.home(force).combine(catalog.news(force)) { home, news -> home to news }.collect { (home, news) ->
+                val homeShelves = when (home) {
+                    is Resource.Success -> home.data.shelves
+                    is Resource.Error -> home.cached?.shelves.orEmpty()
+                    Resource.Loading -> emptyList()
+                }.filter { it.items.isNotEmpty() }
+                val discovery = when (news) {
+                    is Resource.Success -> news.data
+                    is Resource.Error -> news.cached.orEmpty()
+                    Resource.Loading -> emptyList()
+                }.filter { it.items.isNotEmpty() }
+                val albums = discovery.flatMap { it.items }.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }
+                setState {
+                    val visibleShelves = homeShelves.ifEmpty { discovery }.ifEmpty { shelves }
+                    copy(
+                        catalogLoading = home is Resource.Loading || news is Resource.Loading,
+                        shelves = visibleShelves,
+                        catalogReleases = albums.ifEmpty { catalogReleases },
+                        error = (home as? Resource.Error)?.message?.takeIf { visibleShelves.isEmpty() }
+                            ?: error.takeUnless { visibleShelves.isNotEmpty() },
+                    )
                 }
             }
         }
@@ -194,18 +316,42 @@ fun HomeScreen(
     onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: HomeViewModel = hiltViewModel(), scrollRequest: Int = 0,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    CollectEffects(viewModel.effects) { if (it is HomeEffect.Navigate) onNavigate(it.nav) }
-    HomeContent(state, viewModel::onEvent, modifier, scrollRequest = scrollRequest)
+    val context = LocalContext.current
+    CollectEffects(viewModel.effects) { effect ->
+        when (effect) {
+            is HomeEffect.Navigate -> onNavigate(effect.nav)
+            is HomeEffect.Share -> {
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, effect.text)
+                try {
+                    context.startActivity(Intent.createChooser(intent, "Compartir playlist"))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No hay una aplicación para compartir la playlist", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    var introFinished by rememberSaveable { mutableStateOf(false) }
+    val ready = state.settings?.let { it.onboardingDone && it.onboardingVersion >= UserSettings.ONBOARDING_V8 } == true
+    val animateIntro = OndaraTheme.mochyChrome && !OndaraTheme.motion.reduced
+    LaunchedEffect(ready, animateIntro) {
+        if (ready && !animateIntro) introFinished = true
+    }
+    HomeContent(
+        state, viewModel::onEvent, modifier, scrollRequest = scrollRequest,
+        onIntroFinished = if (ready && animateIntro && !introFinished) ({ introFinished = true }) else null,
+    )
 }
 
 @Composable
 internal fun HomeContent(
     state: HomeUiState, onEvent: (HomeEvent) -> Unit, modifier: Modifier = Modifier, greetingText: String = greeting(), scrollRequest: Int = 0,
+    onIntroFinished: (() -> Unit)? = null,
 ) {
     val send = onEvent
     val name = state.settings?.profileName.orEmpty().trim()
     val subtitle = greetingText + if (name.isEmpty()) " · Tu música, en otra frecuencia." else ", $name · Tu música, en otra frecuencia."
-    val pickWidth = LocalConfiguration.current.screenWidthDp.dp * 0.7f
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val pickWidth = with(LocalDensity.current) { windowWidth.toDp() * 0.7f }.coerceIn(160.dp, 400.dp)
     val listState = rememberLazyListState()
     var handledScrollRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(scrollRequest) {
@@ -215,7 +361,7 @@ internal fun HomeContent(
         }
     }
     if (OndaraTheme.mochyChrome) {
-        MochyHomeContent(state, send, modifier, listState)
+        MochyHomeContent(state, send, modifier, listState, onIntroFinished)
         return
     }
     if (OndaraTheme.spotifyChrome) {
@@ -225,7 +371,9 @@ internal fun HomeContent(
     ScreenScaffold(
         "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
         actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
+        keepCupertinoActionsOnScroll = true,
     ) {
+        item(key = "gacha", contentType = "hero") { RandomPlayHero(state, send, 340.dp) }
         if (!state.connected && state.settings?.accountsBannerDismissed == false) {
             item(key = "accounts", contentType = "banner") { AccountsBanner(send) }
         }

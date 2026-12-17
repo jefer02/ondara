@@ -5,6 +5,7 @@ import app.ondara.core.model.Lyrics
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.ResolvedStream
+import app.ondara.core.model.MusicVideoType
 import app.ondara.core.model.Song
 import app.ondara.source.resolver.ResolvedStreamCache
 import app.ondara.source.resolver.ResolvedVideo
@@ -28,6 +29,33 @@ class VideoTest {
         "official", VideoStream("https://video", "video/mp4", 640, 360, 100, false), null, "https://audio", false,
         200, Long.MAX_VALUE, "fake",
     )
+
+    @Test
+    fun `videos y videos musicales usan un clip de siete segundos del propio video`() {
+        for (type in listOf(MusicVideoType.OFFICIAL_VIDEO, MusicVideoType.USER_VIDEO, MusicVideoType.UNKNOWN)) {
+            val selected = song.copy(videoType = type)
+            val clip = video().backgroundClip(selected, 720)!!
+            assertEquals(selected.id, clip.songId)
+            assertEquals("https://video", clip.url)
+            assertEquals(96_500L, clip.clipStartMs)
+            assertEquals(103_500L, clip.clipEndMs)
+        }
+        assertNull(video().backgroundClip(song.copy(videoType = MusicVideoType.SONG), 720))
+        assertNull(video().copy(isArtTrack = true).backgroundClip(song, 720))
+        assertNull(video().copy(isArtTrack = true).backgroundClip(song.copy(videoType = MusicVideoType.OFFICIAL_VIDEO), 720))
+    }
+
+    @Test
+    fun `clip respeta videos cortos y usa duracion del catalogo si falta en el stream`() {
+        val selected = song.copy(videoType = MusicVideoType.USER_VIDEO)
+        val short = video().copy(durationSec = 3).backgroundClip(selected, 720)!!
+        assertEquals(0L, short.clipStartMs)
+        assertEquals(3_000L, short.clipEndMs)
+        val fallback = video().copy(durationSec = 0).backgroundClip(selected, 720)!!
+        assertEquals(96_500L, fallback.clipStartMs)
+        assertEquals(103_500L, fallback.clipEndMs)
+        assertNull(video().copy(durationSec = 0).backgroundClip(selected.copy(durationSec = 0), 720))
+    }
 
     @Test
     fun `red restringe redes medidas y permite ethernet`() {
