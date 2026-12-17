@@ -2,6 +2,7 @@
 // Origen: ui/screens/setup/onboarding/ProfileIdCard.kt y ui/component/DeviceTilt.kt.
 package app.ondara.feature.account
 
+import app.ondara.core.designsystem.icon.OndaraBrand
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -110,7 +111,7 @@ internal fun ProfileIdentity(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("PERFIL · #$cardNumber", Modifier.weight(1f), style = type.code, color = colors.onMuted)
-            Icon(OndaraIcons.Wave, null, tint = colors.onMuted, size = 25.dp)
+            Icon(OndaraBrand.Mark, null, tint = colors.onMuted, size = 22.dp)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing.lg)) {
             Avatar(

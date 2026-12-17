@@ -3,6 +3,7 @@
 // heroGlyphSwap, heroHeight), HomeCards.kt (HomeSectionTitle, HomeCoverCard, medidas del Figma) y ScrollAwayCover.kt.
 package app.ondara.feature.home
 
+import app.ondara.core.designsystem.icon.OndaraBrand
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -261,7 +262,7 @@ private fun BoxScope.TopBar(send: (HomeEvent) -> Unit, showLogo: Boolean, progre
             .padding(top = status + HomeHeaderTop, start = HomeLogoStart, end = 16.dp, bottom = 12.dp),
     ) {
         Icon(
-            OndaraIcons.Wave, null, tint = heroInk(), size = HomeLogoSize,
+            OndaraBrand.Mark, "Ondara", tint = heroInk(), size = HomeLogoSize,
             modifier = Modifier.align(Alignment.CenterStart).graphicsLayer {
                 alpha = when {
                     !showLogo -> 0f

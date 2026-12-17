@@ -41,6 +41,7 @@ internal fun ProfilePage(
     OnboardingPage(
         icon = OndaraIcons.Person,
         title = "¡Creemos tu perfil!",
+        brand = true,
         footer = {
             Text(
                 "¡Ondara nunca almacenará tus datos en línea!", style = onbStyle(12.sp), color = Onb.Faint,

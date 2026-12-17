@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
 import app.ondara.core.designsystem.icon.Icon
-import app.ondara.core.designsystem.icon.OndaraIcons
+import app.ondara.core.designsystem.icon.OndaraBrand
 import app.ondara.core.designsystem.theme.ArtworkPalette
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.ArtworkFadeMs
@@ -83,7 +83,7 @@ fun Artwork(
     val sizePx = sizePx.coerceAtMost(OndaraTheme.tier.maxArtworkPx)
     Box(modifier.clip(shape).background(colors.surfaceHigh), contentAlignment = Alignment.Center) {
         if (url == null) {
-            Icon(OndaraIcons.Wave, null, tint = colors.onMuted, size = 22.dp)
+            Icon(OndaraBrand.Mark, null, tint = colors.onMuted.copy(alpha = .6f), size = 20.dp)
         } else {
             var loaded by remember(url) { mutableStateOf(false) }
             val candidates = remember(url, sizePx) { artworkCandidates(url, sizePx) }
