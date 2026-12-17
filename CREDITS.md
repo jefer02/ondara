@@ -23,4 +23,9 @@ GPL-3.0); ambos mantienen su crédito.
 - **NewPipe Extractor** (GPL-3.0), **LRCLIB**, **KuGou**, **MusicBrainz**, **ytmusicapi** (MIT).
 - **Haze** y **Reorderable** (Apache-2.0); tipografías SIL OFL.
 
+## Identidad visual
+- La marca **Espira**, los logotipos, el ícono y la vista previa social son obra original del proyecto (GPL-3.0),
+  sin recursos de terceros. Proceso, geometría y guía de uso en [branding/BRAND.md](branding/BRAND.md).
+- El logotipo usa **Space Grotesk** de Florian Karsten (SIL Open Font License 1.1), convertida a contornos en los SVG.
+
 La lista detallada (qué se tomó de cada proyecto) está en la sección «Agradecimientos» del README.

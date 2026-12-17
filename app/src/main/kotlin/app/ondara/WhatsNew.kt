@@ -23,6 +23,15 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.17", 3017,
+        listOf(
+            "Nueva identidad visual: la marca «Espira» en el ícono (también monocromo en Android 13+), la notificación, el widget y el arranque.",
+            "En Android 12 o posterior la marca se dibuja al abrir la app.",
+            "Cada tema se mueve a su manera; en Ondara la barra de progreso ondula mientras suena.",
+            "Me gusta con animación propia de cada tema. Los efectos se reducen en el modo ligero y desaparecen en el mínimo.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.16", 3016,
         listOf(
             "Nuevo tema Spotify: inicio, búsqueda, biblioteca, playlists y mini-reproductor con su aspecto.",
