@@ -14,27 +14,41 @@ import app.ondara.core.database.SavedItemEntity
 import app.ondara.core.database.RecentSearchItemEntity
 import app.ondara.core.database.SearchHistoryEntity
 import app.ondara.core.database.toEntity
+import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.LyricsRepository
+import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.Lyrics
 import app.ondara.core.model.LyricsQuery
+import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.PlaylistSource
 import app.ondara.core.model.SavedItem
 import app.ondara.core.model.Song
+import app.ondara.core.model.likesPlaylist
 import app.ondara.source.lyrics.LyricsAggregator
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 @Singleton
-class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, private val likes: LikePusher) : LibraryRepository {
+class LibraryRepositoryImpl @Inject constructor(
+    private val dao: LibraryDao,
+    private val likes: LikePusher,
+    private val settings: SettingsRepository,
+    private val downloads: DownloadRepository,
+    @ApplicationScope private val scope: CoroutineScope,
+) : LibraryRepository {
     private val recentJson = Json { ignoreUnknownKeys = true }
 
     override fun favorites(): Flow<List<Song>> = dao.favorites().map { list -> list.map { it.toModel() } }
@@ -51,7 +65,27 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
             dao.removeFavorite(song.id)
         }
         likes.pushAsync(song.id, now)
+        if (now) autoDownload(song)
         return now
+    }
+
+    /** Marca la canción como favorita sin alternar; si ya lo era no hace nada. */
+    override suspend fun addFavorite(song: Song) {
+        if (song.isLocal || dao.isFavoriteNow(song.id)) return
+        dao.upsertSongs(listOf(song.toEntity()))
+        dao.addFavorite(FavoriteEntity(song.id, System.currentTimeMillis()))
+        likes.pushAsync(song.id, true)
+        autoDownload(song)
+    }
+
+    /** Descarga la canción recién marcada como favorita si el usuario activó la descarga automática. */
+    private fun autoDownload(song: Song) {
+        scope.launch {
+            val prefs = settings.settings.first()
+            if ((prefs.autoDownloadLikes || prefs.autoDownloadFavorites) && !prefs.offlineMode) {
+                downloads.enqueue(listOf(song), prefs.downloadQuality)
+            }
+        }
     }
 
     // Las playlists reflejadas de YouTube y Spotify también son locales: se leen de Room.
@@ -126,11 +160,24 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
         dao.clearRecentSearchItems()
     }
 
-    override fun pins(): Flow<List<MusicItem>> = dao.pins().map { list -> list.mapNotNull { decodeItem(it.json) } }
+    // Fijados de más reciente a más antiguo; «Tus me gusta» entra en su momento de fijado sin ocupar cupo.
+    override fun pins(): Flow<List<MusicItem>> = combine(dao.pins(), dao.favorites(), settings.settings) { rows, favorites, prefs ->
+        val stored = rows.mapNotNull { row -> decodeItem(row.json)?.let { row.pinnedAt to it } }.filter { it.second.key != LikesPinKey }
+        val likes = if (prefs.likesPinHidden) emptyList() else listOf(prefs.likesPinnedAt to likesPin(favorites.map { it.toModel() }))
+        (stored + likes).sortedByDescending { it.first }.map { it.second }
+    }
 
-    override fun isPinned(key: String): Flow<Boolean> = dao.isPinned(key)
+    override fun isPinned(key: String): Flow<Boolean> =
+        if (key == LikesPinKey) settings.settings.map { !it.likesPinHidden } else dao.isPinned(key)
 
     override suspend fun togglePin(item: MusicItem): Boolean {
+        if (item.key == LikesPinKey) {
+            settings.update {
+                if (it.likesPinHidden) it.copy(likesPinHidden = false, likesPinnedAt = System.currentTimeMillis())
+                else it.copy(likesPinHidden = true, likesPinnedAt = 0)
+            }
+            return true
+        }
         if (dao.isPinnedNow(item.key)) {
             dao.removePin(item.key)
             return true
@@ -139,6 +186,9 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
         dao.addPin(PinEntity(item.key, encodeItem(item), System.currentTimeMillis()))
         return true
     }
+
+    /** «Tus me gusta» está fijada por defecto aunque no ocupe uno de los seis pines. */
+    private fun likesPin(favorites: List<Song>) = MusicItem.PlaylistItem(likesPlaylist(favorites))
 
     override fun saved(): Flow<List<SavedItem>> =
         dao.saved().map { list -> list.mapNotNull { row -> decodeItem(row.json)?.let { SavedItem(it, row.addedAt) } } }
@@ -173,6 +223,10 @@ class LibraryRepositoryImpl @Inject constructor(private val dao: LibraryDao, pri
 
     companion object {
         const val LOCAL_PREFIX = "local_"
+
+        /** Clave del pin especial de «Tus me gusta» (`MusicItem.PlaylistItem.key`). */
+        const val LikesPinKey = MixIds.FAVORITES_KEY
+
         private val itemJson = Json { ignoreUnknownKeys = true }
     }
 }

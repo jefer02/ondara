@@ -26,6 +26,7 @@ import app.ondara.core.domain.*
 import app.ondara.core.model.*
 import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -91,6 +92,9 @@ sealed interface HomeEvent {
 
     /** Píldora del héroe: pausa/reanuda lo que suena o reproduce la última canción. */
     data object HeroPlay : HomeEvent
+
+    /** Tarjeta "Ondara" del tema Spotify: arranca Ondara Flow. */
+    data object StartFlow : HomeEvent
 }
 
 sealed interface HomeEffect {
@@ -107,8 +111,10 @@ class HomeViewModel @Inject constructor(
     private val accounts: AccountRepository,
     private val settings: SettingsRepository,
     private val downloads: DownloadRepository,
+    private val startOndaraFlow: StartOndaraFlowUseCase,
 ) : MviViewModel<HomeUiState, HomeEvent, HomeEffect>(HomeUiState()) {
     private var loadJob: Job? = null
+    private var flowJob: Job? = null
     private val moodRequests = mutableSetOf<MoodCategory>()
     private val moodSemaphore = kotlinx.coroutines.sync.Semaphore(3)
     private var liveRequest: Job? = null
@@ -169,7 +175,7 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { accounts.accounts.collect { setState { copy(connected = it.anyConnected) } } }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
         viewModelScope.launch {
-            player.state.collect { p -> setState { copy(nowPlaying = p.current, isPlaying = p.isPlaying) } }
+            player.state.collect { p -> setState { copy(nowPlaying = p.current, isPlaying = p.isPlayingOrBuffering) } }
         }
         load(false)
     }
@@ -207,6 +213,20 @@ class HomeViewModel @Inject constructor(
             HomeEvent.ShareReplay -> {
                 val replay = state.value.personal
                 if (replay.replay.isNotEmpty()) emit(HomeEffect.Share(playlistShareText("Tu Replay ${replay.replayYear}", replay.replay)))
+            }
+            HomeEvent.StartFlow -> {
+                if (flowJob?.isActive == true) return
+                flowJob = viewModelScope.launch {
+                    val started = try {
+                        startOndaraFlow("Inicio")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                    // Sin historial ni red, Radio es quien puede explicar qué falta.
+                    if (!started) emit(HomeEffect.Navigate(Nav.Radio))
+                }
             }
         }
     }
@@ -342,6 +362,10 @@ internal fun HomeContent(
     }
     if (OndaraTheme.mochyChrome) {
         MochyHomeContent(state, send, modifier, listState, onIntroFinished)
+        return
+    }
+    if (OndaraTheme.spotifyChrome) {
+        SpotifyHomeContent(state, send, modifier, listState)
         return
     }
     ScreenScaffold(

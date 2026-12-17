@@ -52,13 +52,17 @@ import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.DownloadRepository
+import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.playSelectedSong
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.Resource
+import app.ondara.core.domain.StartOndaraFlowUseCase
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.DownloadInfo
 import app.ondara.core.model.DownloadStatus
+import app.ondara.core.model.DownloadUsage
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.PlaybackContext
 import app.ondara.core.model.Playlist
@@ -75,17 +79,21 @@ import app.ondara.core.ui.PlaylistCover
 import app.ondara.core.ui.SongMenuSheet
 import app.ondara.core.ui.SongRow
 import app.ondara.core.ui.imageUrl
+import app.ondara.core.ui.notice
 import app.ondara.core.ui.titleText
 import app.ondara.core.ui.toNav
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class LibraryTab(val label: String) { PLAYLISTS("Playlists"), FAVORITES("Favoritos"), HISTORY("Historial"), DOWNLOADS("Descargas") }
+enum class LibraryTab(val label: String) { PLAYLISTS("Playlists"), FAVORITES("Tus me gusta"), HISTORY("Historial"), DOWNLOADS("Descargas") }
 
 data class LibraryUiState(
     val tab: LibraryTab = LibraryTab.PLAYLISTS,
@@ -98,6 +106,9 @@ data class LibraryUiState(
     val history: List<Song> = emptyList(),
     val downloads: List<DownloadInfo> = emptyList(),
     val importBannerDismissed: Boolean = false,
+    val usage: DownloadUsage = DownloadUsage(),
+    val offlineMode: Boolean = false,
+    val downloadsWifiOnly: Boolean = false,
 ) {
     val isEmpty: Boolean get() = listOf(playlists, saved, pins, favorites, downloads, history).all { it.isEmpty() }
 
@@ -119,10 +130,16 @@ sealed interface LibraryEvent {
     data object ClearDownloads : LibraryEvent
     data class PauseDownload(val id: String) : LibraryEvent
     data class ResumeDownload(val info: DownloadInfo) : LibraryEvent
+    data class SetDownloadsWifiOnly(val value: Boolean) : LibraryEvent
     data class RemoveDownload(val songId: String) : LibraryEvent
     data class TogglePin(val item: MusicItem) : LibraryEvent
+    data class RemoveFromLibrary(val item: MusicItem) : LibraryEvent
+    data class DownloadItem(val item: MusicItem) : LibraryEvent
     data class SourceChanged(val source: PlaylistSource?) : LibraryEvent
     data class Open(val item: MusicItem) : LibraryEvent
+
+    /** Fila "Ondara" del tema Spotify: arranca Ondara Flow. */
+    data object StartFlow : LibraryEvent
     data object OpenAudioPicker : LibraryEvent
     data object DismissImportBanner : LibraryEvent
     data class OpenImport(val provider: String) : LibraryEvent
@@ -143,7 +160,10 @@ class LibraryViewModel @Inject constructor(
     private val downloads: DownloadRepository,
     private val player: PlayerController,
     private val settings: SettingsRepository,
+    private val catalog: CatalogRepository,
+    private val startOndaraFlow: StartOndaraFlowUseCase,
 ) : MviViewModel<LibraryUiState, LibraryEvent, LibraryEffect>(LibraryUiState()) {
+    private var flowJob: Job? = null
     init {
         viewModelScope.launch { settings.settings.collect { setState { copy(importBannerDismissed = it.importBannerDismissed) } } }
         viewModelScope.launch { library.pins().collect { setState { copy(pins = it) } } }
@@ -152,6 +172,8 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { library.favorites().collect { setState { copy(favorites = it) } } }
         viewModelScope.launch { library.history().collect { setState { copy(history = it) } } }
         viewModelScope.launch { downloads.downloads().collect { setState { copy(downloads = it) } } }
+        viewModelScope.launch { downloads.usage().collect { setState { copy(usage = it) } } }
+        viewModelScope.launch { settings.settings.collect { setState { copy(offlineMode = it.offlineMode, downloadsWifiOnly = it.downloadsWifiOnly) } } }
     }
 
     @Suppress("CyclomaticComplexMethod") // un `when` plano, una rama por evento
@@ -167,8 +189,28 @@ class LibraryViewModel @Inject constructor(
             is LibraryEvent.TogglePin -> viewModelScope.launch {
                 if (!library.togglePin(event.item)) setState { copy(notice = "Solo puedes fijar 6 elementos") }
             }
+            is LibraryEvent.RemoveFromLibrary -> viewModelScope.launch {
+                if (state.value.pins.any { it.key == event.item.key }) library.togglePin(event.item)
+                if (state.value.saved.any { it.item.key == event.item.key }) library.toggleSaved(event.item)
+                val playlist = (event.item as? MusicItem.PlaylistItem)?.playlist
+                if (playlist != null && playlist.isLocal) library.deletePlaylist(playlist.id)
+            }
+            is LibraryEvent.DownloadItem -> downloadItem(event.item)
             is LibraryEvent.SourceChanged -> setState { copy(source = event.source) }
             is LibraryEvent.Open -> event.item.toNav()?.let { emit(LibraryEffect.Navigate(it)) }
+            LibraryEvent.StartFlow -> {
+                if (flowJob?.isActive == true) return
+                flowJob = viewModelScope.launch {
+                    val started = try {
+                        startOndaraFlow("Tu biblioteca")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!started) setState { copy(notice = "Conéctate para encontrar la primera canción de tu Flow.") }
+                }
+            }
             LibraryEvent.OpenAudioPicker -> emit(LibraryEffect.OpenAudioPicker)
             is LibraryEvent.PlayAudioDocument -> playAudioDocument(event.uri)
             LibraryEvent.DismissNotice -> setState { copy(notice = null) }
@@ -177,9 +219,47 @@ class LibraryViewModel @Inject constructor(
             is LibraryEvent.RemoveDownload -> viewModelScope.launch { downloads.remove(event.songId) }
             LibraryEvent.ClearDownloads -> viewModelScope.launch { state.value.downloads.forEach { downloads.remove(it.song.id) } }
             is LibraryEvent.PauseDownload -> viewModelScope.launch { downloads.pause(event.id) }
-            is LibraryEvent.ResumeDownload -> viewModelScope.launch { downloads.enqueue(listOf(event.info.song), event.info.quality) }
+            is LibraryEvent.ResumeDownload -> viewModelScope.launch {
+                downloads.enqueue(listOf(event.info.song), event.info.quality).notice()?.let { text -> setState { copy(notice = text) } }
+            }
+            is LibraryEvent.SetDownloadsWifiOnly -> viewModelScope.launch {
+                settings.update { it.copy(downloadsWifiOnly = event.value) }
+                // Reaplica la restricción a lo que está en cola o descargando; lo pausado sigue pausado.
+                val active = state.value.downloads.filter {
+                    it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING
+                }
+                if (active.isNotEmpty()) {
+                    downloads.enqueue(active.map { it.song }, active.first().quality)
+                        .notice()?.let { text -> setState { copy(notice = text) } }
+                }
+            }
             LibraryEvent.ClearHistory -> viewModelScope.launch { library.clearHistory() }
         }
+    }
+
+    /** Descarga la playlist o el álbum desde la hoja de la biblioteca, según lo que haya en su catálogo. */
+    private fun downloadItem(item: MusicItem) = viewModelScope.launch {
+        val songs = when (item) {
+            is MusicItem.PlaylistItem -> if (item.playlist.isLocal) {
+                library.playlistSongs(item.playlist.id).first()
+            } else {
+                when (val page = catalog.playlist(item.playlist.id).first()) {
+                    is Resource.Success -> page.data.songs
+                    else -> emptyList()
+                }
+            }
+            is MusicItem.AlbumItem -> when (val page = catalog.album(item.album.id).first()) {
+                is Resource.Success -> page.data.songs
+                else -> emptyList()
+            }
+            is MusicItem.ArtistItem -> when (val page = catalog.artist(item.artist.id).first()) {
+                is Resource.Success -> page.data.topSongs
+                else -> emptyList()
+            }
+            is MusicItem.SongItem -> listOf(item.song)
+        }.filterNot { it.isLocal }
+        if (songs.isEmpty()) return@launch
+        downloads.enqueue(songs, settings.settings.first().downloadQuality).notice()?.let { text -> setState { copy(notice = text) } }
     }
 
     private fun playAudioDocument(uri: Uri) = viewModelScope.launch {
@@ -234,10 +314,21 @@ fun LibraryScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, view
 
 @Composable
 internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Unit, onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier) {
+    if (OndaraTheme.spotifyChrome) {
+        SpotifyLibraryContent(state, onEvent, onNavigate, modifier)
+        return
+    }
     val recent = remember(state.playlists, state.saved, state.source) { recentLibraryItems(state) }
     var creating by remember { mutableStateOf(false) }
     Box(modifier) {
         ScreenScaffold("Biblioteca", actions = { AvatarButton(onClick = { onNavigate(Nav.Account) }) }) {
+            if (state.offlineMode) item(key = "offline-banner", contentType = "notice") {
+                Text(
+                    "Modo sin conexión · solo se reproduce y navega lo descargado",
+                    Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
+                    style = OndaraTheme.type.caption, color = OndaraTheme.colors.accent,
+                )
+            }
             item(key = "import-banner", contentType = "banner") {
                 LibraryImportCard(!state.importBannerDismissed, { onEvent(LibraryEvent.DismissImportBanner) }) { provider ->
                     if (provider == "device") onEvent(LibraryEvent.OpenAudioPicker)
@@ -275,7 +366,7 @@ internal fun LibraryContent(state: LibraryUiState, onEvent: (LibraryEvent) -> Un
                 }
             }
             item(key = "pins-title", contentType = "heading") { SectionTitle("Fijados") }
-            val pins = state.pins.filter { it.matches(state.source) }.take(6)
+            val pins = state.pins.filter { it.matches(state.source) }.take(7)
             if (pins.isEmpty()) item(key = "pin-help", contentType = "help") {
                 Text(
                     "Mantén pulsado un elemento para fijarlo aquí",
@@ -419,7 +510,7 @@ private fun MusicItem.matches(source: PlaylistSource?): Boolean =
     source == null || ((this as? MusicItem.PlaylistItem)?.playlist?.source ?: PlaylistSource.ONDARA) == source
 
 /** O(n + m log m) tiempo y O(n + m) espacio (n playlists, m guardados); sin fecha, las playlists conservan el orden del repositorio. */
-private fun recentLibraryItems(state: LibraryUiState): List<MusicItem> =
+internal fun recentLibraryItems(state: LibraryUiState): List<MusicItem> =
     (state.saved.sortedByDescending { it.addedAtMs }.map { it.item } + state.playlists.map { MusicItem.PlaylistItem(it) })
         .distinctBy { it.key }.filter { it.matches(state.source) }
 
@@ -490,17 +581,32 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
     } else if (state.tab != LibraryTab.DOWNLOADS || state.downloads.isEmpty()) {
         item(key = "empty-${state.tab}", contentType = "empty") {
             when (state.tab) {
-                LibraryTab.FAVORITES -> EmptyState(OndaraIcons.Heart, "Sin favoritos", message = "Toca el corazón en cualquier canción.")
+                LibraryTab.FAVORITES -> EmptyState(OndaraIcons.Heart, "Aún no hay «me gusta»", message = "Toca el corazón en cualquier canción.")
                 LibraryTab.HISTORY -> EmptyState(OndaraIcons.History, "Sin historial", message = "Lo que escuches aparecerá aquí.")
                 else -> EmptyState(OndaraIcons.Download, "Sin descargas", message = "Descarga canciones para escucharlas sin conexión.")
             }
         }
     }
     if (state.tab == LibraryTab.DOWNLOADS) {
+        if (state.offlineMode) item(key = "offline-banner", contentType = "notice") {
+            Text(
+                "Modo sin conexión · solo se reproduce y navega lo descargado",
+                Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
+                style = OndaraTheme.type.caption, color = OndaraTheme.colors.accent,
+            )
+        }
         if (state.downloads.isNotEmpty()) item(key = "download-storage") {
-            val used = android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, state.downloads.sumOf { it.bytes })
+            val used = android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, state.usage.bytes)
+            val limit = if (state.usage.hasSongLimit) " · ${state.usage.songs} de ${state.usage.limitSongs}" else ""
             var confirm by remember { mutableStateOf(false) }
-            SectionTitle("Audio descargado · $used")
+            SectionTitle("Audio descargado · $used$limit")
+            if (state.usage.songLimitReached || state.usage.byteLimitReached) {
+                Text(
+                    "Límite de descargas alcanzado. Sube el tope en Ajustes o elimina alguna.",
+                    Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.xs),
+                    style = OndaraTheme.type.caption, color = OndaraTheme.colors.accent,
+                )
+            }
             OndaraButton("Eliminar todo", { confirm = true }, style = ButtonStyle.GHOST, icon = OndaraIcons.Delete)
             if (confirm) app.ondara.core.designsystem.component.OndaraDialog("¿Eliminar todas las descargas?", { confirm = false }, "Eliminar", {
                 confirm = false
@@ -517,6 +623,7 @@ private fun LazyListScope.librarySongs(state: LibraryUiState, onEvent: (LibraryE
                     DownloadStatus.DOWNLOADING -> "${(info.progress * 100).toInt()} % · Pausar"
                     DownloadStatus.PAUSED -> "Reanudar"
                     DownloadStatus.NO_SPACE -> "Sin espacio · Reintentar"
+                    DownloadStatus.AT_LIMIT -> "Tope alcanzado · Reintentar"
                     else -> "Error · Reintentar"
                 }
                 OndaraButton(action, {

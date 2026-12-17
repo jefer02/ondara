@@ -1,0 +1,14 @@
+# Dueños de partes del código.
+# Cuando un PR toca estos archivos, GitHub pide revisión automática al dueño.
+# El tema Spotify tiene el aspecto congelado: ver docs/TEMA-SPOTIFY.md
+
+# Tema Spotify (aspecto congelado, solo el dueño lo cambia)
+/core/designsystem/src/main/assets/themes/spotify.json                                  @Yh0N
+/core/designsystem/src/main/kotlin/app/ondara/core/designsystem/component/SpotifyChrome.kt @Yh0N
+/core/ui/src/main/kotlin/app/ondara/core/ui/SpotifyRows.kt                              @Yh0N
+/core/ui/src/main/kotlin/app/ondara/core/ui/SpotifyDetail.kt                            @Yh0N
+/core/ui/src/main/kotlin/app/ondara/core/ui/SpotifyDownloads.kt                         @Yh0N
+/feature/home/src/main/kotlin/app/ondara/feature/home/HomeSpotify.kt                    @Yh0N
+/feature/library/src/main/kotlin/app/ondara/feature/library/LibrarySpotify.kt           @Yh0N
+/core/designsystem/src/test/kotlin/app/ondara/core/designsystem/SpotifyThemeFrozenTest.kt @Yh0N
+/docs/TEMA-SPOTIFY.md                                                                   @Yh0N

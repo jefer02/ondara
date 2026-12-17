@@ -29,14 +29,32 @@ object MixIds {
     const val DISCOVER = "mix_descubrir"
     const val REPLAY = "mix_replay"
 
-    /** "Tus favoritas": la lista de favoritos expuesta como playlist. */
+    /** Acceso a Ondara Flow en el tema Spotify (ocupa el lugar del DJ de Spotify). */
+    const val FLOW = "mix_ondara"
+
+    /** "Tus me gusta": la lista de favoritos expuesta como playlist. */
     const val FAVORITES = "favorites"
+
+    /** Clave del elemento de «Tus me gusta» en la biblioteca (`MusicItem.PlaylistItem.key`). */
+    const val FAVORITES_KEY = "p:$FAVORITES"
 
     /** Prefijo de una estación de artista: `station_<browseId>`. */
     const val STATION_PREFIX = "station_"
 
     fun isVirtual(id: String) = id.startsWith(PREFIX) || id == FAVORITES || id.startsWith(STATION_PREFIX)
 }
+
+/**
+ * «Tus me gusta» como playlist virtual: contador y pila de hasta cuatro portadas.
+ *
+ * Complejidad: O(n) tiempo y O(1) espacio extra (n canciones favoritas).
+ */
+fun likesPlaylist(favorites: List<Song>): Playlist = Playlist(
+    id = MixIds.FAVORITES,
+    title = "Tus me gusta",
+    songCount = favorites.size,
+    artworkUrls = favorites.asSequence().mapNotNull { it.thumbnailUrl }.filter { it.isNotBlank() }.distinct().take(4).toList(),
+)
 
 /** Estado de ánimo dominante de lo escuchado; elige la carita del perfil. */
 enum class Mood { HAPPY, CALM, ENERGETIC, MELANCHOLY, NEUTRAL }
@@ -73,6 +91,8 @@ data class SyncProgress(
     val done: Int = 0,
     val total: Int = 0,
     val error: String? = null,
+    /** Resumen de una importación terminada sin errores; `null` mientras corre o si no hubo nada que contar. */
+    val summary: String? = null,
 ) {
     val fraction: Float get() = if (total > 0) done.toFloat() / total else 0f
 }

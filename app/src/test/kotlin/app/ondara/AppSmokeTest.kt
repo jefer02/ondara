@@ -160,8 +160,8 @@ class AppSmokeTest {
         compose.onNodeWithText("Temas").performClick()
         settle()
         shot("themes_gallery")
-        for (theme in listOf("Cupertino", "Mono", "Vinilo", "Neón", "Dinámico", "Tinta", "Ondara")) {
-            // Con siete temas la galería no cabe en pantalla: se desplaza hasta la tarjeta antes de pulsarla.
+        for (theme in listOf("Cupertino", "Mono", "Vinilo", "Neón", "Dinámico", "Tinta", "Spotify", "Ondara")) {
+            // Con ocho temas la galería no cabe en pantalla: se desplaza hasta la tarjeta antes de pulsarla.
             val card = hasContentDescription("Tema $theme", substring = true)
             scrollUntilComposed(card)
             compose.onNode(card).performSemanticsAction(SemanticsActions.OnClick)
@@ -169,7 +169,7 @@ class AppSmokeTest {
             shot("themes_" + theme.lowercase())
         }
 
-        // Vuelve a la Biblioteca con el último tema aplicado: la navegación sigue viva tras siete cambios.
+        // Vuelve a la Biblioteca con el último tema aplicado: la navegación sigue viva tras ocho cambios.
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()
         settle()
         compose.onAllNodesWithContentDescription("Atrás").onFirst().performClick()

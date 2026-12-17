@@ -94,7 +94,9 @@ import app.ondara.core.designsystem.component.OndaraBackground
 import app.ondara.core.designsystem.component.OndaraNavigation
 import app.ondara.core.designsystem.component.OndaraSnackbarHost
 import app.ondara.core.designsystem.component.OndaraSnackbarState
+import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.RailWidth
+import app.ondara.core.designsystem.component.SpotifyBottomBar
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.ThemeTransitionHost
 import app.ondara.core.designsystem.component.rememberChromeState
@@ -111,6 +113,7 @@ import app.ondara.core.designsystem.theme.ThemeStore
 import app.ondara.core.designsystem.theme.rememberReduceMotion
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.AudioRouteMonitor
+import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SwipeQueueLogic
@@ -127,9 +130,12 @@ import app.ondara.core.ui.LocalDitherArtwork
 import app.ondara.core.ui.LocalNowPlaying
 import app.ondara.core.ui.LocalProfileBadge
 import app.ondara.core.ui.LocalSongSwipe
+import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.MiniPlayerHeight
+import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.NowPlaying
+import app.ondara.core.ui.SpotifyMiniHeight
 import app.ondara.core.ui.ProfileBadge
 import app.ondara.core.ui.SoftBlurArtwork
 import app.ondara.core.ui.rememberArtworkPalette
@@ -181,6 +187,7 @@ class AppViewModel @Inject constructor(
     private val player: PlayerController,
     private val accounts: AccountRepository,
     private val sync: SyncRepository,
+    private val library: LibraryRepository,
 ) : ViewModel() {
     val state: StateFlow<AppUiState> = combine(
         settings.settings,
@@ -215,6 +222,16 @@ class AppViewModel @Inject constructor(
         }
         // La re-sincronización periódica (12 h) existe solo mientras haya cuentas conectadas.
         viewModelScope.launch { accounts.accounts.map { it.anyConnected }.distinctUntilChanged().collect { sync.schedulePeriodic() } }
+        // Aviso global al terminar una importación de Spotify, aunque el usuario ya no esté en esa pantalla.
+        viewModelScope.launch {
+            var wasRunning = false
+            sync.progress.collect { progress ->
+                if (wasRunning && !progress.running && progress.error == null) {
+                    progress.summary?.let { _notices.send(it) }
+                }
+                wasRunning = progress.running
+            }
+        }
     }
 
     /** Se lee en la fase de dibujo (tema Neón); no provoca recomposiciones. */
@@ -239,6 +256,11 @@ class AppViewModel @Inject constructor(
 
     fun enableUsbDirect() {
         viewModelScope.launch { settings.update { it.copy(usbDirect = true) } }
+    }
+
+    /** Crea una playlist local desde la hoja «Crear» del tema Spotify. */
+    fun createPlaylist(name: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch { onCreated(library.createPlaylist(name)) }
     }
 
     /** Redirect de OAuth de Spotify (`ondara://spotify-callback?...`). */
@@ -450,6 +472,14 @@ private val ONDARA_TABS = listOf(
     NavItem(OndaraIcons.Wave, "Perfil") to ProfileRoute,
 )
 
+/** Pestañas del tema Spotify; «Crear» no es una ruta: abre una hoja. */
+private val SPOTIFY_TABS = listOf(
+    NavItem(OndaraIcons.Home, "Inicio") to HomeRoute,
+    SEARCH_TAB to SearchRoute,
+    NavItem(OndaraIcons.Library, "Tu biblioteca") to LibraryRoute,
+    NavItem(OndaraIcons.Add, "Crear") to null,
+)
+
 /** Flujos a pantalla completa: sin barra de pestañas ni mini-reproductor. */
 private val FULLSCREEN_ROUTES = listOf(
     OnboardingRoute::class, LoginRoute::class, SpotifyConnectRoute::class, SettingsRoute::class,
@@ -534,10 +564,13 @@ private fun AppScaffold(
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
     val ondara = OndaraTheme.mochyChrome
+    val spotify = OndaraTheme.spotifyChrome
     val glassEnabled = if (ondara) OndaraTheme.blurEffects else !OndaraTheme.brandBackground
     val haze = if (glassEnabled && OndaraTheme.materials.blur > 0.dp) rememberHazeState() else null
     val chrome = rememberChromeState()
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var namingPlaylist by rememberSaveable { mutableStateOf(false) }
     var homeScrollRequest by rememberSaveable { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -597,13 +630,15 @@ private fun AppScaffold(
         onDispose { if (immersive) insets?.show(WindowInsetsCompat.Type.statusBars()) }
     }
     val selected = when {
+        spotify -> SPOTIFY_TABS.indexOfFirst { (_, route) -> route != null && destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         ondara -> ONDARA_TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
         destination?.hierarchy?.any { it.hasRoute(SearchRoute::class) } == true -> TABS.size
         else -> TABS.indexOfFirst { (_, route) -> destination?.hierarchy?.any { it.hasRoute(route::class) } == true }
     }
-    val collapsed = pill && !ondara && chrome.collapsed
+    val collapsed = pill && !ondara && !spotify && chrome.collapsed
     val navHeight = when {
         fullscreen -> 0.dp
+        spotify -> 56.dp
         ondara -> OndaraPillHeight + OndaraPillGap
         pill -> NavPillHeight + NavPillMargin
         cupertino -> CupertinoTabBarHeight
@@ -612,7 +647,11 @@ private fun AppScaffold(
     }
     val hasPlayer = state.nowPlaying.songId != null && !fullscreen
     // Lo que las listas deben dejar libre abajo: barra + mini-reproductor + márgenes.
-    val miniHeight = if (ondara) app.ondara.core.ui.OndaraMiniHeight else MiniPlayerHeight
+    val miniHeight = when {
+        spotify -> SpotifyMiniHeight
+        ondara -> app.ondara.core.ui.OndaraMiniHeight
+        else -> MiniPlayerHeight
+    }
     val bottomInset = systemBottom + navHeight + if (hasPlayer) miniHeight + 12.dp else 0.dp
 
     fun selectTab(route: Any) {
@@ -696,7 +735,15 @@ private fun AppScaffold(
 
         CompositionLocalProvider(LocalHazeState provides haze, LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp) {
             if (!fullscreen && (!playerExpanded || rail)) {
-                if (ondara) OndaraTabPill(
+                if (spotify) SpotifyBottomBar(
+                    items = remember { SPOTIFY_TABS.map { it.first } },
+                    selected = selected,
+                    onSelect = { index ->
+                        if (index == SPOTIFY_TABS.lastIndex) creating = true
+                        else SPOTIFY_TABS.getOrNull(index)?.second?.let { selectTab(it) }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) else if (ondara) OndaraTabPill(
                     remember { ONDARA_TABS.map { it.first } }, selected,
                     { selectTab(ONDARA_TABS[it].second) }, Modifier.align(Alignment.BottomCenter).widthIn(max = 600.dp),
                 ) else OndaraNavigation(
@@ -751,6 +798,20 @@ private fun AppScaffold(
                 )
             }
 
+            if (!fullscreen && spotify && creating) OndaraSheet({ creating = false }, title = "Crear") {
+                MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = false; namingPlaylist = true })
+                MenuAction(OndaraIcons.Spotify, "Importar de Spotify", {
+                    creating = false
+                    navController.navigate(SpotifyConnectRoute) { launchSingleTop = true }
+                })
+            }
+            if (spotify && namingPlaylist) NameDialog(
+                "Nueva playlist", "Crear", { namingPlaylist = false },
+                text = "Ponle un nombre a tu nueva playlist",
+            ) { name ->
+                namingPlaylist = false
+                viewModel.createPlaylist(name) { id -> onNavigate(Nav.Playlist(id)) }
+            }
             OndaraSnackbarHost(
                 LocalSnackbar.current ?: remember { OndaraSnackbarState() },
                 Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + OndaraTheme.spacing.sm),

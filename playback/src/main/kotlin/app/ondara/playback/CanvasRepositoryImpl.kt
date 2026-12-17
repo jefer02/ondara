@@ -71,13 +71,13 @@ class CanvasRepositoryImpl @Inject constructor(
         store,
     )
 
-    private fun youtubeAllowed() = environment.allowed(settings.value.videoBackground, settings.value.videoWifiOnly)
+    private fun youtubeAllowed() = !settings.value.offlineMode && environment.allowed(settings.value.videoBackground, settings.value.videoWifiOnly)
 
     fun permitted(canvas: Canvas): Boolean = settings.value.videoBackground &&
         (canvas.source != CanvasSource.YOUTUBE_CLIP || youtubeAllowed())
 
     private suspend fun resolve(song: Song): Canvas? {
-        if (!settings.value.videoBackground) return null
+        if (settings.value.offlineMode || !settings.value.videoBackground) return null
         if (song.canResolveVideoClip() && youtubeAllowed()) {
             val video = canvasAttempt { resolver.resolveVideo(song.id) }
             video?.backgroundClip(song, maxClipHeight)?.let { return it }
@@ -98,7 +98,7 @@ class CanvasRepositoryImpl @Inject constructor(
     /** Precarga el inicio del clip sin adquirir reproductores, superficies ni decodificadores. */
     override suspend fun prefetch(song: Song) {
         withContext(Dispatchers.IO) {
-            if (!environment.visible) return@withContext
+            if (settings.value.offlineMode || !environment.visible) return@withContext
             val canvas = resolve(song) ?: return@withContext
             if (permitted(canvas) && environment.visible) canvasAttempt { mediaCache.warmClip(canvas) }
         }

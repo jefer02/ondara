@@ -47,9 +47,13 @@ class DownloadTransferTest {
 
     @After fun close() = cache.release()
 
-    private fun transfer(reply: (Request) -> Response): DownloadTransfer {
+    private fun transfer(
+        free: Long = Long.MAX_VALUE,
+        quota: Long = Long.MAX_VALUE,
+        reply: (Request) -> Response,
+    ): DownloadTransfer {
         val client = OkHttpClient.Builder().addInterceptor { chain -> reply(chain.request()) }.build()
-        return DownloadTransfer(cache, client) { Long.MAX_VALUE }
+        return DownloadTransfer(cache, client, { free }, { quota })
     }
 
     private fun Request.reply(code: Int, content: ByteArray, range: String? = null) =
@@ -73,6 +77,17 @@ class DownloadTransferTest {
         worker.fetch("id", { stream.copy(url = "https://test.invalid/${++resolutions}") }) { _, _ -> }
         assertEquals(2, resolutions)
         assertArrayEquals(bytes, readOffline())
+    }
+
+    @Test fun trasUn403ReintentaSaltandoseLaEstrategiaQueFallo() = runBlocking {
+        val pedidos = mutableListOf<String?>()
+        val fuente = stream.copy(source = "innertube")
+        val error = runCatching {
+            transfer { it.reply(403, byteArrayOf()) }
+                .fetch("id", { skipped -> pedidos += skipped; fuente }) { _, _ -> }
+        }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertEquals(listOf(null, "innertube"), pedidos)
     }
 
     private suspend fun interruptTransfer() {
@@ -99,6 +114,12 @@ class DownloadTransferTest {
         interruptTransfer()
         DownloadFiles(cache).remove("id") {}
         assertTrue(cache.getCachedSpans("id").isEmpty())
+    }
+
+    @Test fun elTopeDeAlmacenamientoDetieneLaDescarga() = runBlocking {
+        val worker = transfer(quota = 512 * 1024) { it.reply(200, bytes) }
+        assertTrue(runCatching { worker.download() }.exceptionOrNull() is StorageLimit)
+        assertEquals(0L, cache.getCachedBytes("id", 0, Long.MAX_VALUE))
     }
 
     @Test fun reproduceSinAbrirLaFuenteQueResuelveUrls() = runBlocking {
@@ -181,6 +202,16 @@ class DownloadTransferTest {
         assertArrayEquals(content.copyOf(firstRead.toInt()), readStart())
         assertEquals(opensBeforeTransition, upstreamOpens)
         println("Precarga simulada: $prefixSize bytes guardados, $firstRead bytes leídos al cambiar sin abrir la fuente")
+    }
+
+    @Test fun siemprePideUnRangoAcotadoAunqueNoConozcaLaLongitud() = runBlocking {
+        val sinLongitud = DownloadSource("https://test.invalid/x", "opus", null)
+        var pedido: String? = null
+        transfer {
+            pedido = it.header("Range")
+            it.reply(206, bytes, "bytes 0-3/4")
+        }.fetch("id", { sinLongitud }) { _, _ -> }
+        assertEquals("bytes=0-4194303", pedido)
     }
 
     private fun readOffline(): ByteArray {

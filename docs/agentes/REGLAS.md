@@ -24,8 +24,11 @@ No es un clon: nada de iconos, textos ni marcas de Apple.
   `Layout.kt`, `Immersive.kt`, `Effects.kt`, `icon/OndaraIcons.kt`, `icon/HandDrawnIcons.kt`) y `:core:ui`
   (`Artwork.kt`, `MusicRows.kt`, `Personal.kt`, `SongMenu.kt`). Lee esos archivos antes de escribir UI.
 - Nada de valores sueltos: colores, tipografía, formas, espaciado, movimiento y materiales salen de `OndaraTheme.*`
-  (`colors`, `type`, `shapes`, `spacing`, `motion`, `materials`, `spec`). Debe verse bien en los 7 temas
-  (`core/designsystem/src/main/assets/themes/*.json`), incluidos Mono (sin blur, riel lateral) y Tinta (mate, bento, iconos a mano).
+  (`colors`, `type`, `shapes`, `spacing`, `motion`, `materials`, `spec`). Debe verse bien en los 8 temas
+  (`core/designsystem/src/main/assets/themes/*.json`), incluidos Mono (sin blur, riel lateral), Tinta (mate, bento, iconos a mano)
+  y Spotify (chrome propio con el aspecto congelado: ver `docs/TEMA-SPOTIFY.md`).
+- Tema Spotify: paridad funcional sí, rediseño no. Toda función nueva se conecta en `HomeSpotify.kt` /
+  `LibrarySpotify.kt` con los componentes del tema; ningún cambio visual de otro tema se porta a Spotify.
 - Sin spinners: estados de carga con `Skeleton`. Animaciones con los springs de `OndaraTheme.motion` y respetando
   `motion.reduced`; lo que cambia por frame se lee en `graphicsLayer {}` / `drawBehind {}`.
 - Accesibilidad: `contentDescription` en todo botón de icono, objetivos táctiles ≥ 48 dp.

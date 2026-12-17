@@ -63,6 +63,7 @@ largeTitles, accentPulse, grain
 | **Neón** | negro AMOLED + cian | Unbounded | 6–12 | píldora | `ARTWORK_HERO` con halo | sólido | acentos que laten con el audio |
 | **Dinámico** | toda la paleta sale de la portada | Space Grotesk | *squircle* 14–34 | píldora | `IMMERSIVE` | mesh gradient | transición de paleta en 800 ms |
 | **Tinta** | azul tinta `#06080F` + lavanda `#B4B7C9` / `#E9EAFF`, sin colores saturados | Fredoka / Nunito / JetBrains Mono | 14–28, bloques bento | píldora **sólida** con borde 1 dp | `BENTO` | sólido | mate (sin vidrio ni blur), iconos dibujados a mano, portadas tramadas Bayer 4×4 |
+| **Spotify** | negro `#121212` (superficies `#181818`/`#242424`) + verde `#1DB954` | Inter | 4–10, esquinas rectas | barra inferior | `IMMERSIVE` | sólido | paleta de la app de Spotify, listas planas y píldoras de control |
 
 ### Tema Tinta
 

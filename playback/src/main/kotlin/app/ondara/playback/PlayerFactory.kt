@@ -286,6 +286,7 @@ class PlayerFactory @Inject constructor(
      * que reproduzcan o analicen la pista.
      */
     suspend fun prefetch(id: String, requested: AudioQuality, maxBytes: Long) {
+        if (settings.value.offlineMode) return
         // Media3 se encarga de precargar muestras del servidor; aquí solo adelantamos la resolución.
         if (id.startsWith(SERVER_PREFIX)) {
             providerFor(id)?.let { selectProvider(it, id, requested) }
@@ -303,6 +304,7 @@ class PlayerFactory @Inject constructor(
 
     /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
     suspend fun recover(id: String, requested: AudioQuality) {
+        if (settings.value.offlineMode) return
         if (id.startsWith(SERVER_PREFIX)) {
             providerSelections.remove(id)
             caches.streaming.removeResource(streamKey(id, requested))
@@ -315,6 +317,7 @@ class PlayerFactory @Inject constructor(
     }
 
     private fun selectCatalog(id: String, requested: AudioQuality): StreamSelection {
+        if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
         val quality = requested.forYouTube()
         PerfLog.event(id)?.once("inicio_resolucion")
         val stream = try {
@@ -332,6 +335,7 @@ class PlayerFactory @Inject constructor(
      * lee después del `Format` que decodifica Media3. O(c) candidatos.
      */
     private fun resolveProvider(spec: DataSpec, id: String, quality: AudioQuality): DataSpec {
+        if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
         val provider = providerFor(id) ?: throw java.io.IOException("El servidor de esta canción ya no está configurado")
         val chosen = try {
             runBlocking { selectProvider(provider, id, quality) }

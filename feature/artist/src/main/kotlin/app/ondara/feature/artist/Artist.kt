@@ -3,6 +3,8 @@ package app.ondara.feature.artist
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-data class ArtistUiState(val loading: Boolean = true, val page: ArtistPage? = null, val error: String? = null, val saved: Boolean = false, val pinned: Boolean = false)
+data class ArtistUiState(val loading: Boolean = true, val page: ArtistPage? = null, val error: String? = null, val saved: Boolean = false, val pinned: Boolean = false, val downloadInfo: Map<String, DownloadInfo> = emptyMap())
 
 sealed interface ArtistEvent {
     data class Load(val id: String, val retry: Boolean = false) : ArtistEvent
@@ -35,6 +37,7 @@ sealed interface ArtistEvent {
     data object Pin : ArtistEvent
     data object Share : ArtistEvent
     data object Download : ArtistEvent
+    data object ToggleDownload : ArtistEvent
     data class SaveRelease(val album: Album) : ArtistEvent
     data object Radio : ArtistEvent
     data class PlaySong(val song: Song) : ArtistEvent
@@ -42,6 +45,7 @@ sealed interface ArtistEvent {
 
 sealed interface ArtistEffect {
     data class Share(val text: String) : ArtistEffect
+    data class Message(val text: String) : ArtistEffect
 }
 
 @HiltViewModel
@@ -69,8 +73,34 @@ class ArtistViewModel @Inject constructor(
                 state.value.page?.artist?.let { emit(ArtistEffect.Share("https://music.youtube.com/channel/${Uri.encode(it.id)}")) }
             }
             ArtistEvent.Download -> viewModelScope.launch {
-                state.value.page?.let { downloads.enqueue(it.topSongs, settings.settings.first().downloadQuality) }
+                state.value.page?.let { page ->
+                    downloads.enqueue(page.topSongs, settings.settings.first().downloadQuality).notice()?.let { text -> emit(ArtistEffect.Message(text)) }
+                }
             }
+            ArtistEvent.ToggleDownload -> toggleDownload()
+        }
+    }
+
+    /** La bolita de la cabecera alterna: descarga, pausa lo que baja y reanuda lo pausado. */
+    private fun toggleDownload() = viewModelScope.launch {
+        val snapshot = state.value
+        val songs = snapshot.page?.topSongs.orEmpty()
+        val infos = songs.mapNotNull { snapshot.downloadInfo[it.id] }
+        val active = infos.filter { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING }
+        if (active.isNotEmpty()) {
+            active.forEach { downloads.pause(it.song.id) }
+            emit(ArtistEffect.Message("Descarga en pausa"))
+            return@launch
+        }
+        val paused = infos.filter { it.status == DownloadStatus.PAUSED }
+        if (paused.isNotEmpty()) {
+            downloads.enqueue(paused.map { it.song }, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(ArtistEffect.Message(it)) }
+            return@launch
+        }
+        if (songs.isNotEmpty()) {
+            downloads.enqueue(songs, settings.settings.first().downloadQuality)
+                .notice()?.let { emit(ArtistEffect.Message(it)) }
         }
     }
 
@@ -91,6 +121,7 @@ class ArtistViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             launch { library.isSaved("r:$id").collect { setState { copy(saved = it) } } }
             launch { library.isPinned("r:$id").collect { setState { copy(pinned = it) } } }
+            launch { downloads.downloads().collect { list -> setState { copy(downloadInfo = list.associateBy { it.song.id }) } } }
             catalog.artist(id).catch { setState { copy(loading = false, error = it.message) } }.collect { res ->
                 when (res) {
                     Resource.Loading -> setState { copy(loading = true) }
@@ -112,6 +143,7 @@ fun ArtistScreen(artistId: String, onNavigate: (Nav) -> Unit, modifier: Modifier
             is ArtistEffect.Share -> context.startActivity(
                 Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it.text), "Compartir"),
             )
+            is ArtistEffect.Message -> android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     ArtistContent(state, viewModel::onEvent, artistId, onNavigate, modifier)
@@ -128,28 +160,13 @@ internal fun ArtistContent(
     var expanded by remember(artistId) { mutableStateOf(false) }
     val page = state.page
     val featured = remember(page) { latestRelease(page) }
-    ImmersiveDetail(
-        imageUrl = page?.artist?.thumbnailUrl, title = page?.artist?.name.orEmpty(),
-        meta = page?.artist?.subscribers?.let { "$it suscriptores" },
-        onBack = { onNavigate(Nav.Back) }, modifier = modifier,
-        topActions = {
-            if (page != null) {
-                GlassIconButton(OndaraIcons.Share, "Compartir artista",
-                    { onEvent(ArtistEvent.Share) }, size = OndaraTheme.spacing.touch)
-                GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
-            }
-        },
-        centerActions = {
-            if (page != null) {
-                GlassIconButton(OndaraIcons.Info, "Información del artista", { info = true }, size = OndaraTheme.spacing.touch)
-                CompositionLocalProvider(LocalContentColor provides Color.White) {
-                    GlassIconButton(OndaraIcons.Play, "Reproducir artista", { onEvent(ArtistEvent.Play(0)) }, filled = true, size = 64.dp)
-                }
-                GlassIconButton(if (state.saved) OndaraIcons.StarFilled else OndaraIcons.Star,
-                    if (state.saved) "Dejar de seguir" else "Seguir artista", { onEvent(ArtistEvent.Save) }, size = OndaraTheme.spacing.touch)
-            }
-        },
-    ) {
+    val spotify = OndaraTheme.spotifyChrome
+    val infos = state.downloadInfo
+    val topSongs = page?.topSongs.orEmpty()
+    val allDownloaded = topSongs.isNotEmpty() && topSongs.all { infos[it.id]?.status == DownloadStatus.COMPLETED }
+    val pausedDownload = !allDownloaded && topSongs.any { infos[it.id]?.status == DownloadStatus.PAUSED }
+    val progress = spotifyDownloadProgress(topSongs, infos)
+    val detailBody: LazyListScope.() -> Unit = {
         if (state.loading && page == null) items(6, key = { "sk$it" }, contentType = { "skeleton" }) { SongRowSkeleton() }
         if (page != null) {
             if (featured != null) item(key = "featured", contentType = "release") {
@@ -157,18 +174,37 @@ internal fun ArtistContent(
             }
             if (page.topSongs.isNotEmpty()) {
                 item(key = "top", contentType = "heading") {
-                    GlassCard {
+                    if (spotify) SpotifySectionTitle("Canciones populares")
+                    else GlassCard {
                         Text("Canciones populares ›", Modifier.padding(OndaraTheme.spacing.md), style = OndaraTheme.type.title)
                     }
                 }
                 items(if (expanded) page.topSongs.size else minOf(5, page.topSongs.size),
                     key = { "song-$it-${page.topSongs[it].id}" }, contentType = { "song" }) { i ->
-                    GlassCard(contentPadding = PaddingValues(0.dp)) {
-                        ImmersiveSongRow(page.topSongs[i], i + 1, { onEvent(ArtistEvent.Play(i)) }, { menu = page.topSongs[i] })
+                    if (spotify) {
+                        SpotifySongRow(
+                            page.topSongs[i],
+                            onClick = { onEvent(ArtistEvent.Play(i)) },
+                            onMore = { menu = page.topSongs[i] },
+                            downloaded = infos[page.topSongs[i].id]?.status == DownloadStatus.COMPLETED,
+                        )
+                    } else {
+                        GlassCard(contentPadding = PaddingValues(0.dp)) {
+                            ImmersiveSongRow(page.topSongs[i], i + 1, { onEvent(ArtistEvent.Play(i)) }, { menu = page.topSongs[i] })
+                        }
                     }
                 }
                 if (page.topSongs.size > 5) item(key = "expand", contentType = "action") {
-                    GlassCard { GlassPillButton(if (expanded) "Ver menos" else "Ver todas", { expanded = !expanded }) }
+                    if (spotify) {
+                        Text(
+                            if (expanded) "Ver menos" else "Ver todas",
+                            Modifier.fillMaxWidth().padding(OndaraTheme.spacing.md)
+                                .pressable(haptic = true) { expanded = !expanded },
+                            style = OndaraTheme.type.bodyStrong, color = OndaraTheme.colors.onMuted,
+                        )
+                    } else {
+                        GlassCard { GlassPillButton(if (expanded) "Ver menos" else "Ver todas", { expanded = !expanded }) }
+                    }
                 }
             }
             items(page.shelves.size, key = { "shelf-$it" }, contentType = { "shelf" }) { i ->
@@ -183,6 +219,63 @@ internal fun ArtistContent(
             EmptyState(OndaraIcons.Person, "No se pudo abrir el artista", message = state.error)
             OndaraButton("Reintentar", { onEvent(ArtistEvent.Load(artistId, true)) })
         }
+    }
+    if (spotify) {
+        SpotifyDetail(
+            imageUrl = page?.artist?.thumbnailUrl, title = page?.artist?.name.orEmpty(),
+            kind = "Artista",
+            meta = page?.artist?.subscribers?.let { "$it suscriptores" },
+            coverShape = CircleShape,
+            onBack = { onNavigate(Nav.Back) }, modifier = modifier,
+            topActions = {
+                if (page != null) {
+                    SpotifyIconButton(OndaraIcons.Share, "Compartir artista", { onEvent(ArtistEvent.Share) })
+                    SpotifyIconButton(OndaraIcons.More, "Más opciones", { more = true })
+                }
+            },
+            centerActions = {
+                if (page != null) {
+                    SpotifyDownloadBubble(
+                        onClick = { onEvent(ArtistEvent.ToggleDownload) },
+                        downloaded = allDownloaded,
+                        progress = progress,
+                        paused = pausedDownload,
+                        contentDescription = when {
+                            allDownloaded -> "Canciones descargadas"
+                            pausedDownload -> "Reanudar descarga"
+                            else -> "Descargar canciones populares"
+                        },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    SpotifyIconButton(OndaraIcons.Shuffle, "Reproducir en aleatorio", { onEvent(ArtistEvent.Play(0, true)) }, size = 24.dp)
+                    Spacer(Modifier.width(OndaraTheme.spacing.lg))
+                    SpotifyPlayButton({ onEvent(ArtistEvent.Play(0)) })
+                }
+            },
+        ) { detailBody() }
+    } else {
+        ImmersiveDetail(
+            imageUrl = page?.artist?.thumbnailUrl, title = page?.artist?.name.orEmpty(),
+            meta = page?.artist?.subscribers?.let { "$it suscriptores" },
+            onBack = { onNavigate(Nav.Back) }, modifier = modifier,
+            topActions = {
+                if (page != null) {
+                    GlassIconButton(OndaraIcons.Share, "Compartir artista",
+                        { onEvent(ArtistEvent.Share) }, size = OndaraTheme.spacing.touch)
+                    GlassIconButton(OndaraIcons.More, "Más opciones", { more = true }, size = OndaraTheme.spacing.touch)
+                }
+            },
+            centerActions = {
+                if (page != null) {
+                    GlassIconButton(OndaraIcons.Info, "Información del artista", { info = true }, size = OndaraTheme.spacing.touch)
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        GlassIconButton(OndaraIcons.Play, "Reproducir artista", { onEvent(ArtistEvent.Play(0)) }, filled = true, size = 64.dp)
+                    }
+                    GlassIconButton(if (state.saved) OndaraIcons.StarFilled else OndaraIcons.Star,
+                        if (state.saved) "Dejar de seguir" else "Seguir artista", { onEvent(ArtistEvent.Save) }, size = OndaraTheme.spacing.touch)
+                }
+            },
+        ) { detailBody() }
     }
     if (info) AboutSheet("Acerca de ${page?.artist?.name.orEmpty()}",
         listOfNotNull(page?.description ?: "Sin descripción disponible", page?.artist?.subscribers?.let { "$it suscriptores" }).joinToString("\n\n")) { info = false }

@@ -27,3 +27,13 @@ data class SpotifyTrack(
 )
 
 data class SpotifyAlbum(val id: String, val title: String, val artists: List<String>, val imageUrl: String?, val year: Int?)
+
+/**
+ * Playlist del DJ de IA de Spotify. No se importa: Ondara tiene su propio Flow.
+ * El id es estable; el nombre y el dueño cubren las respuestas de la API experimental.
+ */
+val SpotifyPlaylist.isSpotifyDj: Boolean
+    get() = id == SpotifyAiDjId ||
+        (name.trim().equals("DJ", ignoreCase = true) && owner?.contains("spotify", ignoreCase = true) == true)
+
+private const val SpotifyAiDjId = "37i9dQZF1EYkqdzj48dyYq"

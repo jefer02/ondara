@@ -64,4 +64,44 @@ class SpotifySyncTest {
             db.close()
         }
     }
+
+    @Test
+    fun `Spotify AI DJ stays out of the import but a user playlist named DJ is kept`() = runTest {
+        val djId = "37i9dQZF1EYkqdzj48dyYq"
+        val spotify = mockk<SpotifyClient>()
+        coEvery { spotify.playlists() } returns listOf(
+            SpotifyPlaylist(djId, "DJ", "Spotify", null, 0, null),
+            SpotifyPlaylist("owned", "Propia", "Jhonmoran", null, 0, null),
+            SpotifyPlaylist("mine-dj", "DJ", "Jhonmoran", null, 0, null),
+        )
+        coEvery { spotify.playlistTracks(any()) } returns emptyList()
+        coEvery { spotify.savedTracks() } returns emptyList()
+        coEvery { spotify.savedAlbums() } returns emptyList()
+        coEvery { spotify.followedArtists() } returns emptyList()
+        val accounts = mockk<AccountStore>()
+        coEvery { accounts.awaitLoaded() } returns Unit
+        every { accounts.state } returns MutableStateFlow(AccountsState(spotify = SpotifyAccount("user", "Usuario")))
+        val library = mockk<LibraryDao>(relaxUnitFun = true)
+        coEvery { library.playlistsBySource("SPOTIFY") } returns listOf(
+            PlaylistEntity("sp_$djId", "DJ", 10L, "SPOTIFY"),
+        )
+        val matches = mockk<SpotifyDao>(relaxUnitFun = true)
+        coEvery { matches.tracks(any()) } returns emptyList()
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), OndaraDatabase::class.java).build()
+        try {
+            val repository = SyncRepositoryImpl(
+                mockk(), mockk(), spotify, accounts, library, matches, mockk(relaxed = true), mockk(relaxed = true), db,
+            )
+
+            repository.runSync()
+
+            coVerify(exactly = 0) { spotify.playlistTracks(djId) }
+            coVerify(exactly = 0) { library.upsertPlaylist(match { it.id == "sp_$djId" }) }
+            coVerify { library.deletePlaylist("sp_$djId") }
+            coVerify { library.upsertPlaylist(match { it.id == "sp_owned" }) }
+            coVerify { library.upsertPlaylist(match { it.id == "sp_mine-dj" }) }
+        } finally {
+            db.close()
+        }
+    }
 }

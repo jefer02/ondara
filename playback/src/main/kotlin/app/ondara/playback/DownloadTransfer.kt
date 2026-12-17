@@ -18,9 +18,14 @@ internal data class DownloadSource(
     val representation: String,
     val length: Long? = null,
     val headers: Map<String, String> = emptyMap(),
+    /** Estrategia del resolutor que produjo la URL (p. ej. `innertube`); `null` en servidores externos. */
+    val source: String? = null,
 )
 
 internal class StorageFull : IOException()
+
+/** El tope de almacenamiento configurado por el usuario ya no deja sitio para esta pista. */
+internal class StorageLimit : IOException()
 private class Expired : IOException()
 private const val BLOCK = 512L * 1024
 private const val FORMAT = "ondara.format"
@@ -43,10 +48,14 @@ internal class DownloadTransfer(
     private val cache: SimpleCache,
     private val http: Call.Factory,
     private val freeSpace: () -> Long,
+    /** Bytes que aún caben dentro del tope configurado (Long.MAX_VALUE = sin tope). */
+    private val quotaSpace: () -> Long = { Long.MAX_VALUE },
 ) {
-    suspend fun fetch(id: String, resolve: suspend () -> DownloadSource, progress: (Long, Long) -> Unit): Long {
-        suspend fun attempt(): Long {
-            val source = resolve()
+    suspend fun fetch(id: String, resolve: suspend (skipped: String?) -> DownloadSource, progress: (Long, Long) -> Unit): Long {
+        var lastSource: String? = null
+        suspend fun attempt(skip: String?): Long {
+            val source = resolve(skip)
+            lastSource = source.source
             val context = currentCoroutineContext()
             return runInterruptible(Dispatchers.IO) {
                 var completed: Long?
@@ -57,7 +66,9 @@ internal class DownloadTransfer(
                 completed
             }
         }
-        return try { attempt() } catch (_: Expired) { attempt() }
+        // Un 403/410 puede significar que esta estrategia ya no sirve la URL: reintentar saltándola
+        // (InnerTube → NewPipe), igual que hace el reproductor en `recover`.
+        return try { attempt(null) } catch (_: Expired) { attempt(lastSource) }
     }
 
     @Suppress("CyclomaticComplexMethod", "ThrowsCount", "ComplexCondition") // cada respuesta HTTP inválida (rango, longitud, 403/410, sin espacio) aborta con su propio error; ver docs/bugs/DESCARGAS_v8.md
@@ -72,9 +83,14 @@ internal class DownloadTransfer(
         val request = Request.Builder().url(source.url)
         source.headers.forEach { (key, value) -> request.header(key, value) }
         request.header("Accept-Encoding", "identity")
-        val last = minOf(position + 4 * 1024 * 1024, known.takeIf { it > 0 } ?: Long.MAX_VALUE) - 1
+        // Siempre acotado: las URLs del cliente IOS de InnerTube devuelven 403 con `bytes=N-`.
+        val chunkEnd = position + 4 * 1024 * 1024
+        val last = (if (known > 0) minOf(chunkEnd, known) else chunkEnd) - 1
         request.header("Range", "bytes=$position-$last")
         http.newCall(request.build()).execute().use { response ->
+            if (response.code != 200 && response.code != 206) {
+                android.util.Log.w("OndaraDownload", "HTTP ${response.code} range=$position-$last len=${source.length} src=${source.representation}")
+            }
             if (response.code == 403 || response.code == 410) throw Expired()
             if (response.code != 200 && response.code != 206) throw IOException("HTTP ${response.code}")
             val body = response.body
@@ -95,6 +111,7 @@ internal class DownloadTransfer(
                 throw IOException("Longitud de audio incorrecta")
             }
             if (freeSpace() - (length - position) < 1024 * 1024) throw StorageFull()
+            if (quotaSpace() - (length - position) < 1024 * 1024) throw StorageLimit()
             cache.applyContentMetadataMutations(id, ContentMetadataMutations().set(FORMAT, source.representation).set(EXPECTED, length))
             val input = body.source()
             if (response.code == 200 && position > 0) input.skip(position)
