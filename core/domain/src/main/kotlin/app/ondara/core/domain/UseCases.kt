@@ -2,37 +2,98 @@ package app.ondara.core.domain
 
 import app.ondara.core.model.Song
 import javax.inject.Inject
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 /**
- * "Ondara Flow": cola automática que mezcla relacionadas del endpoint `next` con el historial.
+ * "Ondara Flow": cola automática con relacionadas del endpoint `next`, sin repetir lo reciente.
  *
- * Toma como semilla la canción actual; si no hay, la más escuchada. Las candidatas se filtran
- * contra [exclude] (lo que ya está en cola) con un `HashSet`.
+ * Bloquea lo que ya está en cola ([exclude]), las últimas canciones del historial y otras versiones
+ * de la misma canción (vídeo, letra, en vivo con el mismo título y artista). Si la radio se queda corta
+ * prueba hasta dos semillas más y después lo más escuchado, barajado. Solo si no queda nada vuelve
+ * a canciones del historial, empezando por las escuchadas hace más tiempo.
  *
- * Complejidad: O(r + e) tiempo y O(e) espacio, con r relacionadas y e excluidas.
+ * Complejidad: O(n + l) tiempo y espacio, con n candidatas y l caracteres de sus títulos.
  */
 class BuildFlowQueueUseCase @Inject constructor(
     private val catalog: CatalogRepository,
     private val library: LibraryRepository,
 ) {
+    internal var random: Random = Random.Default
+
     suspend operator fun invoke(seed: Song?, exclude: Collection<String>, limit: Int = 25): List<Song> {
+        if (limit <= 0) return emptyList()
         val base = seed ?: library.mostPlayed(1).firstOrNull() ?: return emptyList()
         if (base.isLocal) return emptyList()
-        val seen = HashSet(exclude).apply { add(base.id) }
-        val related = runCatching { catalog.radio(base.id) }.getOrDefault(emptyList())
-        val out = ArrayList<Song>(limit)
-        for (song in related) {
-            if (out.size >= limit) break
-            if (!song.isLocal && seen.add(song.id)) out += song
+        val recent = safely { library.history(RECENT_WINDOW).first() }
+        val picker = FlowPicker(base, exclude, limit).apply { block(recent) }
+        val requested = HashSet<String>()
+        var next: Song? = base
+        while (next != null && requested.size < MAX_RADIOS && requested.add(next.id)) {
+            val seedId = next.id
+            val related = safely { catalog.radio(seedId) }
+            picker.append(related)
+            next = if (picker.enough) null else picker.nextSeed(related, requested)
         }
-        if (out.size < limit / 2) {
-            // Sin red o radio corta: completa con lo que el usuario más escucha.
-            for (song in library.mostPlayed(limit)) {
+        if (!picker.enough) picker.append(library.mostPlayed(limit * 2).shuffled(random))
+        if (picker.out.isEmpty()) {
+            // Solo en una cola vacía se relaja el bloqueo, empezando por lo más antiguo.
+            picker.block(recent.take(PROTECTED_WINDOW))
+            picker.append(recent.drop(PROTECTED_WINDOW).asReversed())
+        }
+        return picker.out
+    }
+
+    /** Ejecuta una lectura que puede fallar sin red; la cancelación se propaga. */
+    private suspend fun safely(block: suspend () -> List<Song>): List<Song> = try {
+        block()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /** Acumula candidatas sin repetir id ni versión. Cada operación es O(1) por canción salvo su firma O(l). */
+    private class FlowPicker(private val base: Song, private val exclude: Collection<String>, private val limit: Int) {
+        private val ids = HashSet<String>()
+        private val keys = HashSet<String>()
+        val out = ArrayList<Song>(limit)
+        val enough get() = out.size >= limit / 2
+
+        fun block(history: List<Song>) {
+            ids.clear()
+            keys.clear()
+            ids.addAll(exclude)
+            remember(base)
+            history.forEach(::remember)
+            out.forEach(::remember)
+        }
+
+        fun append(candidates: List<Song>) {
+            for (song in candidates) {
                 if (out.size >= limit) break
-                if (!song.isLocal && seen.add(song.id)) out += song
+                if (song.isLocal || song.id in ids) continue
+                val key = song.identityKey()
+                if (key != null && !keys.add(key)) continue
+                ids.add(song.id)
+                out += song
             }
         }
-        return out
+
+        fun nextSeed(related: List<Song>, requested: Set<String>): Song? =
+            out.lastOrNull { it.id !in requested } ?: related.firstOrNull { !it.isLocal && it.id !in requested }
+
+        private fun remember(song: Song) {
+            ids.add(song.id)
+            song.identityKey()?.let(keys::add)
+        }
+    }
+
+    private companion object {
+        const val RECENT_WINDOW = 150
+        const val PROTECTED_WINDOW = 30
+        const val MAX_RADIOS = 3
     }
 }
 

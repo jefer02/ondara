@@ -1,8 +1,12 @@
 package app.ondara.core.domain
 
+import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.Song
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -47,15 +51,64 @@ class DomainTest {
 
     @Test
     fun `flow queue dedupes against the current queue and falls back to history`() = runTest {
-        fun song(id: String) = Song(id, "t$id")
         val catalog = mockk<CatalogRepository>()
         val library = mockk<LibraryRepository>()
+        every { library.history(any()) } returns flowOf(emptyList())
         coEvery { catalog.radio("seed", null) } returns listOf(song("seed"), song("a"), song("b"), song("a"), song("q"))
-        coEvery { library.mostPlayed(any()) } returns listOf(song("h1"), song("b"), song("h2"))
-        val out = BuildFlowQueueUseCase(catalog, library)(song("seed"), exclude = listOf("q"), limit = 10)
-        assertEquals(listOf("a", "b", "h1", "h2"), out.map { it.id })
+        coEvery { catalog.radio("b", null) } returns emptyList()
+        coEvery { catalog.radio("a", null) } returns emptyList()
+        val popular = listOf(song("h1"), song("b"), song("h2"))
+        coEvery { library.mostPlayed(20) } returns popular
+        val build = BuildFlowQueueUseCase(catalog, library).apply { random = Random(7) }
+        val out = build(song("seed"), exclude = listOf("q"), limit = 10)
+        assertEquals(listOf(song("a"), song("b")) + popular.shuffled(Random(7)).filter { it.id != "b" }, out)
 
+        coEvery { library.mostPlayed(1) } returns popular.take(1)
         coEvery { catalog.radio("h1", null) } throws IllegalStateException("sin red")
-        assertEquals(listOf("b", "h2"), BuildFlowQueueUseCase(catalog, library)(null, emptyList(), 10).map { it.id })
+        assertEquals(listOf("b", "h2"), build(null, emptyList(), 10).map { it.id }.sorted())
     }
+
+    @Test
+    fun `flow excludes recent songs from radio and most played and tries at most two extra seeds`() = runTest {
+        val catalog = mockk<CatalogRepository>()
+        val library = mockk<LibraryRepository>()
+        every { library.history(any()) } returns flowOf(listOf(song("recent")))
+        coEvery { catalog.radio("seed", null) } returns listOf(song("recent"), song("a"))
+        coEvery { catalog.radio("a", null) } returns listOf(song("b"))
+        coEvery { catalog.radio("b", null) } returns listOf(song("c"))
+        coEvery { library.mostPlayed(20) } returns listOf(song("recent"), song("d"))
+
+        val out = BuildFlowQueueUseCase(catalog, library)(song("seed"), emptyList(), 10)
+        assertEquals(listOf("a", "b", "c", "d"), out.map { it.id })
+        coVerify(exactly = 3) { catalog.radio(any(), null) }
+    }
+
+    @Test
+    fun `flow excludes other versions of the seed recent songs and accepted songs`() = runTest {
+        val catalog = mockk<CatalogRepository>()
+        val library = mockk<LibraryRepository>()
+        every { library.history(any()) } returns flowOf(listOf(song("recent")))
+        coEvery { catalog.radio("seed", null) } returns listOf(
+            song("video1", "seed (Official Video)"), song("video2", "Recent [Lyrics]"),
+            song("audio", "Song"), song("video3", "Song (Official Video)"), song("other"),
+        )
+
+        val out = BuildFlowQueueUseCase(catalog, library)(song("seed"), emptyList(), 4)
+        assertEquals(listOf("audio", "other"), out.map { it.id })
+    }
+
+    @Test
+    fun `empty flow uses oldest history first and protects the latest thirty and their variants`() = runTest {
+        val catalog = mockk<CatalogRepository>()
+        val library = mockk<LibraryRepository>()
+        val history = (1..34).map { song("$it") } + song("video", "30 (Official Video)")
+        every { library.history(any()) } returns flowOf(history)
+        coEvery { catalog.radio(any(), null) } returns history
+        coEvery { library.mostPlayed(any()) } returns history
+
+        val out = BuildFlowQueueUseCase(catalog, library)(song("34"), listOf("33"), 10)
+        assertEquals(listOf("32", "31"), out.map { it.id })
+    }
+
+    private fun song(id: String, title: String = id) = Song(id, title, artists = listOf(ArtistRef(null, "Artista")))
 }

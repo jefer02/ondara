@@ -40,6 +40,9 @@ private fun Song.signature(): Pair<String, String>? {
     return if (titleKey.isEmpty() || artistKey.isEmpty()) null else titleKey to artistKey
 }
 
+/** Identifica versiones de una canción por título y artista principal en O(l). */
+fun Song.identityKey(): String? = signature()?.let { (title, artist) -> "$title\u0000$artist" }
+
 /**
  * Índice de canciones por título, artista y segundo de duración. Construcción O(n + l), espacio O(n + l),
  * con l caracteres totales. Cada consulta mira como máximo 19 segundos: O(l) sin recorrer candidatos.
