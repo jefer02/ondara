@@ -1,10 +1,7 @@
 package app.ondara.feature.player
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import app.ondara.core.designsystem.component.LocalPlaybackActive
+import app.ondara.core.designsystem.component.rememberAmbientClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,14 +33,12 @@ internal fun CupertinoPlayerBackdrop(url: String?, active: Boolean, modifier: Mo
     val tokens = OndaraTheme.cupertinoPlayer
     val artwork = OndaraTheme.artwork
     val realTimeBlur = OndaraTheme.blurEffects && OndaraTheme.tier == PerformanceTier.FULL
-    val phase = if (url != null && active && realTimeBlur && !OndaraTheme.motion.reduced) {
-        rememberInfiniteTransition(label = "Deriva de la portada").animateFloat(
-            initialValue = 0f,
-            targetValue = (2 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(tokens.driftPeriodMs, easing = LinearEasing)),
-            label = "Fase de la portada",
-        )
-    } else null
+    // Deriva acumulativa: avanza solo con el reproductor abierto y la música sonando, y al reanudar sigue desde la
+    // última fase (sin saltos). En pausa no pide fotogramas.
+    val drifting = url != null && active && realTimeBlur && !OndaraTheme.motion.reduced
+    val clock = rememberAmbientClock(drifting && LocalPlaybackActive.current)
+    val period = tokens.driftPeriodMs / 1000f
+    val phase = if (drifting) clock else null
     val saturation = remember(tokens.saturation) {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(tokens.saturation) })
     }
@@ -63,7 +58,7 @@ internal fun CupertinoPlayerBackdrop(url: String?, active: Boolean, modifier: Mo
                     model = request,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        val angle = phase?.value ?: 0f
+                        val angle = phase?.let { (it.floatValue / period) * (2 * PI).toFloat() } ?: 0f
                         val scale = tokens.backdropScale + tokens.scaleDrift * sin(angle)
                         scaleX = scale
                         scaleY = scale

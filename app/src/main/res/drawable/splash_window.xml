@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo de la ventana de arranque antes de Android 12: color de splash y la marca centrada (128 dp). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/splash_background" />
+    <item android:drawable="@drawable/splash_mark" android:gravity="center"
+        android:width="128dp" android:height="128dp" />
+</layer-list>

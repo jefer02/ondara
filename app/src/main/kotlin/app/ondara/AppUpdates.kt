@@ -1,5 +1,6 @@
 package app.ondara
 
+import app.ondara.core.designsystem.icon.OndaraBrandMark
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -312,6 +313,8 @@ internal fun AppUpdatePrompt(manualRequest: Int = 0) {
             onDismiss = ::close,
             onConfirm = ::start,
         ) {
+            OndaraBrandMark(size = 36.dp, color = OndaraTheme.colors.accent, contentDescription = null)
+            Spacer(Modifier.height(OndaraTheme.spacing.md))
             if (available.notes.isNotEmpty()) {
                 Text("Novedades", style = OndaraTheme.type.title)
                 Spacer(Modifier.height(OndaraTheme.spacing.sm))

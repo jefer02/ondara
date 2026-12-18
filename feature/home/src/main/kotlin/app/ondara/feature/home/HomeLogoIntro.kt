@@ -1,5 +1,6 @@
 package app.ondara.feature.home
 
+import app.ondara.core.designsystem.icon.OndaraBrandMark
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -21,12 +22,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import app.ondara.core.designsystem.icon.Icon
-import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import kotlinx.coroutines.delay
 
-/** La misma onda viaja desde el centro hasta el hueco del encabezado. */
+/**
+ * La marca, ya completa como la deja el splash (que la traza en Android 12+), viaja desde el centro hasta el hueco
+ * del encabezado: la identidad pasa del arranque a la app sin repetir el gesto.
+ */
 @Composable
 internal fun HomeLogoIntro(ink: Color, onFinished: () -> Unit) {
     val progress = remember { Animatable(0f) }
@@ -47,9 +49,7 @@ internal fun HomeLogoIntro(ink: Color, onFinished: () -> Unit) {
     }) {
         val x = (maxWidth / 2 - HomeLogoStart - HomeLogoSize / 2) * direction
         val y = maxHeight / 2 - dockTop - HomeLogoSize / 2
-        Icon(
-            OndaraIcons.Wave,
-            "Logotipo de Ondara",
+        OndaraBrandMark(
             Modifier.align(Alignment.TopStart).padding(start = HomeLogoStart, top = dockTop).graphicsLayer {
                 val remaining = 1f - progress.value
                 translationX = x.toPx() * remaining
@@ -57,8 +57,9 @@ internal fun HomeLogoIntro(ink: Color, onFinished: () -> Unit) {
                 scaleX = 1f + 1.6f * remaining
                 scaleY = scaleX
             },
-            tint = ink,
             size = HomeLogoSize,
+            color = ink,
+            animate = false,
         )
     }
 }

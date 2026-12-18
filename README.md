@@ -1,4 +1,11 @@
-# Ondara 🌊
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/ondara-logo-horizontal-inverted.svg">
+    <img src="branding/ondara-logo-horizontal.svg" alt="Ondara" width="320">
+  </picture>
+</p>
+
+# Ondara
 
 *Tu música, en otra frecuencia.*
 

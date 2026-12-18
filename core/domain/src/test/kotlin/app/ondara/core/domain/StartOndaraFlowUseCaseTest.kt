@@ -9,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -25,6 +26,8 @@ class StartOndaraFlowUseCaseTest {
         val library = mockk<LibraryRepository>()
         val catalog = mockk<CatalogRepository>()
         coEvery { catalog.radio(seed.id, null) } returns listOf(related)
+        every { library.history(any()) } returns flowOf(emptyList())
+        coEvery { catalog.radio(related.id, null) } returns emptyList()
         coEvery { library.mostPlayed(any()) } returns emptyList()
         val useCase = StartOndaraFlowUseCase(player, library, catalog, BuildFlowQueueUseCase(catalog, library))
 
@@ -41,7 +44,9 @@ class StartOndaraFlowUseCaseTest {
         val catalog = mockk<CatalogRepository>()
         coEvery { library.mostPlayed(1) } returns listOf(seed)
         coEvery { catalog.radio(seed.id, null) } returns listOf(related)
-        coEvery { library.mostPlayed(25) } returns emptyList()
+        every { library.history(any()) } returns flowOf(emptyList())
+        coEvery { catalog.radio(related.id, null) } returns emptyList()
+        coEvery { library.mostPlayed(50) } returns emptyList()
         val useCase = StartOndaraFlowUseCase(player, library, catalog, BuildFlowQueueUseCase(catalog, library))
 
         assertTrue(useCase("Tu biblioteca"))

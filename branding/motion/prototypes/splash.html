@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Espira · Ondara</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f8f8;color:#06222a;font:16px/1.5 system-ui;margin:auto;padding:6vh 5vw;max-width:980px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,footer{font:600 13px monospace;letter-spacing:.06em}header{padding-bottom:18px;border-bottom:1px solid #becfce}
+h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.055em;line-height:1.1;margin:40px 0 8px}p{margin:0 0 28px;color:#405f65}
+button,select{cursor:pointer;font:600 15px system-ui;border:0;padding:13px 22px;border-radius:30px;background:#06222a;color:white}
+select{background:#daeae8;color:inherit}:focus-visible{outline:3px solid #00857b;outline-offset:3px}
+canvas{display:block;width:100%}input{accent-color:#086b65;cursor:pointer;width:100%;margin:15px 0;height:28px}
+footer{margin-top:34px;border-top:1px solid #becfce;padding-top:18px}a{color:inherit}output{font:15px monospace}
+</style>
+<header><span>ONDARA / MOVIMIENTO</span><span>03 · 03</span></header>
+<main><h1>Espira</h1><p>Una sola banda desde la punta izquierda hasta el interior de la cresta.</p>
+<script>
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+function fit(canvas){
+ const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio
+ canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)
+ const ctx=canvas.getContext('2d')
+ ctx.scale(canvas.width/w,canvas.height/h)
+ return ctx
+}
+</script>
+<canvas style="height:clamp(210px,40vh,400px)" role="img" aria-label="Espira de Ondara"></canvas>
+<div class="row"><output></output><span>640 ms de trazo · 180 ms de asentamiento</span></div>
+<input type="range" min="0" max="820" aria-label="Tiempo en milisegundos">
+<div class="row"><button>Repetir</button><button id="crest">Ver la cresta</button></div>
+<script>
+// Eje de r3-espira-centerline.svg. Longitudes analíticas de los dos arcos.
+const path=new Path2D('M41.44 67.83 A17.5 17.5 0 1 1 72.24 52.43 A10.25 10.25 0 0 1 52.56 58.17')
+const first=17.5*(Math.PI+Math.atan2(3,4)-Math.atan2(7,24)),lengthU=first+10.25*Math.PI
+const canvas=document.querySelector('canvas'),slider=document.querySelector('input'),play=document.querySelector('button')
+let ctx=fit(canvas),time=820,raf,start
+function draw(t){
+ time=t
+ const w=canvas.clientWidth,h=canvas.clientHeight
+ ctx.clearRect(0,0,w,h)
+ ctx.save()
+ ctx.translate(w/2,h/2)
+ const s=Math.min(w,h)/70*(1-.04*Math.min(1,(820-t)/180)**3)
+ ctx.scale(s,s);ctx.translate(-54,-54)
+ ctx.strokeStyle='#06222a';ctx.lineWidth=10.5;ctx.lineCap='round'
+ if(t<640)ctx.setLineDash([lengthU*t/640,lengthU+2])
+ if(t>0)ctx.stroke(path)
+ ctx.restore()
+ slider.value=Math.round(t)
+ document.querySelector('output').value=(t<640*first/lengthU?'Subida':t<640?'Giro':t<820?'Asentamiento':'Reposo')+' · '+Math.round(t)+' ms'
+}
+function stop(t){cancelAnimationFrame(raf);draw(t);play.textContent=t===820?'Repetir':'Continuar';raf=0}
+function run(now){
+ const t=Math.max(0,now-start)
+ if(t>=820)return stop(820)
+ draw(t);raf=requestAnimationFrame(run)
+}
+play.onclick=()=>{
+ if(raf)return stop(time)
+ start=performance.now()-(time===820?0:time);play.textContent='Pausar';raf=requestAnimationFrame(run)
+}
+slider.oninput=()=>stop(+slider.value)
+document.querySelector('#crest').onclick=()=>stop(640*first/lengthU)
+onresize=()=>{ctx=fit(canvas);draw(time)}
+reduced.onchange=()=>stop(820)
+if(reduced.matches)stop(820);else play.click()
+</script></main>
+<footer><a href="toque.html">01 Toque</a><a href="progreso.html">02 Progreso</a><a href="splash.html">03 Espira</a></footer></html>

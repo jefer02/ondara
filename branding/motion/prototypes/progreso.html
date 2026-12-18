@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Onda de progreso · Ondara</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f8f8;color:#06222a;font:16px/1.5 system-ui;margin:auto;padding:6vh 5vw;max-width:980px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,footer{font:600 13px monospace;letter-spacing:.06em}header{padding-bottom:18px;border-bottom:1px solid #becfce}
+h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.055em;line-height:1.1;margin:40px 0 8px}p{margin:0 0 28px;color:#405f65}
+button,select{cursor:pointer;font:600 15px system-ui;border:0;padding:13px 22px;border-radius:30px;background:#06222a;color:white}
+select{background:#daeae8;color:inherit}:focus-visible{outline:3px solid #00857b;outline-offset:3px}
+canvas{display:block;width:100%}input{accent-color:#086b65;cursor:pointer;width:100%;margin:15px 0;height:28px}
+footer{margin-top:34px;border-top:1px solid #becfce;padding-top:18px}a{color:inherit}output{font:15px monospace}
+</style>
+<header><span>ONDARA / MOVIMIENTO</span><span>02 · 03</span></header>
+<main><h1>Onda de progreso</h1><p>Reproduce, pausa o arrastra la posición para ver cómo se aplana la onda.</p>
+<script>
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+function fit(canvas){
+ const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio
+ canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)
+ const ctx=canvas.getContext('2d')
+ ctx.scale(canvas.width/w,canvas.height/h)
+ return ctx
+}
+function curve(x,a,b,c,d){
+ function cubic(t,u,v){return 3*t*(1-t)*((1-t)*u+t*v)+t**3}
+ if(x<=0||x>=1)return Math.min(1,Math.max(0,x))
+ let lo=0,hi=1
+ for(let i=0;i<16;i++){const m=(lo+hi)/2;if(cubic(m,a,c)<x)lo=m;else hi=m}
+ return cubic((lo+hi)/2,b,d)
+}
+</script>
+<style>section{background:#06222a;color:#edfffa;padding:clamp(16px,4vw,40px);border-radius:25px;margin-bottom:24px}
+.bar{position:relative}canvas{height:96px}input{position:absolute;inset:0;margin:0;height:100%;opacity:0}.bar:focus-within{outline:2px solid #86dfd3}
+section button{background:#adf3df;color:#06222a}small{color:#b3cec9}</style>
+<section><div class="row"><strong>Ondara</strong><small>Simulación sin audio</small></div>
+<div class="bar"><canvas aria-hidden="true"></canvas><input type="range" min="0" max="240" step=".1" aria-label="Posición en segundos"></div>
+<div class="row"><output></output><button>Pausar</button><output>4:00</output></div></section>
+<div class="row"><select aria-label="Nivel"><option>FULL</option><option>LIGHT</option><option>MINIMAL</option></select><span>30 dp por onda · pico de 2,6 dp · ciclo de 1,8 s</span></div>
+<script>
+const canvas=document.querySelector('canvas'),seek=document.querySelector('input'),play=document.querySelector('button'),tier=document.querySelector('select')
+let ctx=fit(canvas),playing=!reduced.matches,pos=142,phase=0,drag=false,level=0,from=0,to=0,since=0,last=performance.now(),raf
+function update(){
+ from=level;since=performance.now()
+ to=+(playing&&!drag&&!reduced.matches&&tier.value!=='MINIMAL')
+ if(reduced.matches||tier.value==='MINIMAL')from=level=0
+ play.textContent=playing?'Pausar':'Reproducir'
+ cancelAnimationFrame(raf);raf=requestAnimationFrame(frame)
+}
+function frame(now){
+ const dt=Math.max(0,now-last);last=now
+ if(playing&&!drag)pos=Math.min(240,pos+dt/1000)
+ if(pos>=240&&playing&&!drag){playing=false;update();return}
+ if(playing&&tier.value==='FULL'&&!reduced.matches)phase=(phase+dt/1800)%1
+ level=from+(to-from)*curve((now-since)/(playing?700:420),.4,0,.2,1)
+ const w=canvas.clientWidth,h=drag?10:4,end=w*pos/240,b=end-h/2
+ ctx.clearRect(0,0,w,96)
+ ctx.fillStyle='#345159';ctx.beginPath();ctx.roundRect(0,48-h/2,w,h,h/2);ctx.fill()
+ ctx.fillStyle=ctx.strokeStyle='#adf3df'
+ if(level>.01&&end>h){
+  ctx.lineWidth=h;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(h/2,48)
+  for(let x=h/2;x<b;){
+   x=Math.min(x+2,b)
+   ctx.lineTo(x,48+2.6*level*Math.min(1,x/15,(b-x)/15)*Math.sin(2*Math.PI*(x/30-phase)))
+  }
+  ctx.stroke()
+ }else{ctx.beginPath();ctx.roundRect(0,48-h/2,end,h,h/2);ctx.fill()}
+ ctx.beginPath();ctx.arc(Math.min(w-6,Math.max(6,end)),48,drag?6.6:6,0,2*Math.PI);ctx.fill()
+ if(!drag)seek.value=pos
+ document.querySelector('output').value=Math.floor(pos/60)+':'+String(Math.floor(pos%60)).padStart(2,'0')
+ if(playing&&!drag||level!==to&&now-since<710)raf=requestAnimationFrame(frame)
+}
+play.onclick=()=>{if(pos===240)pos=0;playing=!playing;last=performance.now();update()}
+seek.oninput=()=>{pos=+seek.value;update()}
+seek.onpointerdown=e=>{seek.setPointerCapture(e.pointerId);drag=true;update()}
+seek.onlostpointercapture=()=>{drag=false;last=performance.now();update()}
+tier.onchange=reduced.onchange=update
+onresize=()=>{ctx=fit(canvas);update()}
+document.onvisibilitychange=()=>{last=performance.now();update()}
+update()
+</script></main>
+<footer><a href="toque.html">01 Toque</a><a href="progreso.html">02 Progreso</a><a href="splash.html">03 Espira</a></footer></html>

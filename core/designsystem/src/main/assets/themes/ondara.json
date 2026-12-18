@@ -61,7 +61,8 @@
     "mediumMs": 420,
     "slowMs": 680,
     "pressScale": 0.95,
-    "staggerMs": 30
+    "staggerMs": 30,
+    "character": "ONDARA"
   },
   "playerLayout": "MOCHY",
   "navigation": "FLOATING_GLASS_PILL",

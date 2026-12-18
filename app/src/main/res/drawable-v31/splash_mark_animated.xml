@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generado por branding/scripts/build_brand.py: no editar a mano. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:name="marca" android:pivotX="54" android:pivotY="54" android:scaleX="0.96" android:scaleY="0.96">
+                <path android:name="banda" android:pathData="M41.44 67.83 A17.5 17.5 0 1 1 72.24 52.43 A10.25 10.25 0 0 1 52.56 58.17"
+                    android:strokeColor="@color/splash_mark" android:strokeWidth="10.5"
+                    android:strokeLineCap="round" android:trimPathEnd="0" />
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="banda">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:duration="640"
+                android:valueFrom="0" android:valueTo="1" android:valueType="floatType"
+                android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="marca">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:startOffset="640" android:duration="180"
+                    android:valueFrom="0.96" android:valueTo="1" android:valueType="floatType"
+                    android:interpolator="@android:interpolator/decelerate_cubic" />
+                <objectAnimator android:propertyName="scaleY" android:startOffset="640" android:duration="180"
+                    android:valueFrom="0.96" android:valueTo="1" android:valueType="floatType"
+                    android:interpolator="@android:interpolator/decelerate_cubic" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

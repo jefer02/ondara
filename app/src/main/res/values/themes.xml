@@ -4,4 +4,9 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- Arranque (Android 8–11): la marca estática sobre el fondo. MainActivity vuelve a Theme.Ondara al crearse. -->
+    <style name="Theme.Ondara.Starting">
+        <item name="android:windowBackground">@drawable/splash_window</item>
+    </style>
 </resources>

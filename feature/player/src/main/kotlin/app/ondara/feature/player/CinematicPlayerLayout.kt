@@ -1,5 +1,6 @@
 package app.ondara.feature.player
 
+import app.ondara.core.designsystem.component.likeBurst
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -114,6 +115,7 @@ internal fun CinematicPlayerLayout(
                         { onEvent(PlayerEvent.ToggleFavorite) },
                         tint = if (state.favorite) colors.accent else foreground,
                         haptic = true,
+                        glyphModifier = Modifier.likeBurst(state.favorite, colors.accent, state.favoriteSongId),
                     )
                     OndaraIconButton(if (added) OndaraIcons.Check else OndaraIcons.Add,
                         "Agregar a playlist", { panel = "Playlist" }, tint = foreground)

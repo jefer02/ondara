@@ -770,3 +770,17 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
 109. El tema Ondara pasa a negro (petición del usuario, 2026-12-03): fondo `#000000`, superficies `#1C1C1E` y
     `#2C2C2E`, texto `#F5F5F7`, acento coral sin cambios y fondo sólido en vez del mesh gradient, para que la
     portada no tiña el negro. El modo claro no cambia.
+110. **Identidad visual «Espira» y lenguaje de movimiento por tema** (0.3.17, 2026-12-17) — *Claude + Codex
+    (gpt-6.3-astra, diseño y revisión)*. Marca «Espira» (una «O» que se enrolla como una cresta), generada desde
+    `branding/scripts/build_brand.py` (SVG, vectores Android y `OndaraBrand` comparten trazado; `BrandAssetsTest` lo
+    vigila). Ícono adaptativo con capa monocroma, variante debug ámbar «Ondara Pruebas», ícono de notificación y del
+    reproductor (Media3, en `app`), widget, splash animado nativo en Android 12+ (sin librería) y logo en Inicio,
+    onboarding, Acerca de y aviso de actualización. Movimiento: `MotionCharacter` y `signature` en `MotionTokens`
+    (JSON de cada tema), `MotionPolicy`/`MotionBudget` según FULL/LIGHT/MINIMAL y movimiento reducido, indicación de
+    toque, entrada escalonada, marcadores de carga y Me gusta por carácter, onda de progreso de Ondara y fondos que solo
+    piden fotogramas mientras suena algo. Guía en `branding/BRAND.md` y `branding/motion/MOTION.md`.
+111. **Ondara Flow sin repeticiones** (0.3.18, 2026-12-17) — *Claude + Codex (gpt-6.3-astra)*. `BuildFlowQueueUseCase`
+    bloquea, además de la cola, las 150 canciones más recientes del historial y otras versiones de la misma canción
+    (`Song.identityKey()` en `SongEquivalence.kt`: título sin decoración ni «feat» y artista principal). Si la radio
+    queda por debajo de la mitad del límite prueba hasta dos semillas más y luego `mostPlayed` barajado. Solo con la
+    cola vacía relaja el bloqueo y recupera historial más allá de las últimas 30, de la más antigua a la más reciente.

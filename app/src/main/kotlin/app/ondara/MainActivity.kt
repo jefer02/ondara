@@ -104,6 +104,7 @@ import app.ondara.core.designsystem.component.rememberThemeTransitionState
 import app.ondara.core.designsystem.icon.OndaraIcons
 import androidx.metrics.performance.JankStats
 import app.ondara.core.designsystem.theme.LocalAudioAmplitude
+import app.ondara.core.designsystem.component.LocalPlaybackActive
 import androidx.metrics.performance.PerformanceMetricsState
 import app.ondara.core.designsystem.theme.NavStyle
 import app.ondara.core.designsystem.theme.OndaraTheme
@@ -345,9 +346,32 @@ class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val appViewModel: AppViewModel by viewModels()
 
+    /**
+     * Salida del splash de Android 12+: la marca crece un 8 % y se funde junto con el fondo (240 ms), como una onda
+     * que se abre hacia la app. Respeta la escala de animaciones del sistema (con 0 desaparece al instante).
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun splashExit() {
+        splashScreen.setOnExitAnimationListener { view ->
+            // Si la app arranca antes de que la marca termine de trazarse, la salida espera a que acabe.
+            // El inicio se mide con el reloj de `SystemClock.uptimeMillis()`, como documenta AndroidX.
+            val start = view.iconAnimationStart?.toEpochMilli()
+            val duration = view.iconAnimationDuration?.toMillis()
+            val drawn = if (start != null && duration != null) start + duration - android.os.SystemClock.uptimeMillis() else 0L
+            val wait = drawn.coerceIn(0L, SPLASH_MAX_WAIT_MS)
+            view.iconView?.animate()?.scaleX(1.08f)?.scaleY(1.08f)?.setStartDelay(wait)?.setDuration(SPLASH_EXIT_MS)?.start()
+            view.animate().alpha(0f).setStartDelay(wait).setDuration(SPLASH_EXIT_MS)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .withEndAction { view.remove() }.start()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // El tema de arranque solo pinta el splash; la app usa el tema normal en cuanto se crea la actividad.
+        setTheme(R.style.Theme_Ondara)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) splashExit()
         inPip = isInPictureInPictureMode
         if (supportsPip) {
             ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipAction), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -534,6 +558,7 @@ private fun OndaraRoot(
                 LocalHapticsEnabled provides state.haptics,
                 LocalNowPlaying provides state.nowPlaying,
                 LocalAudioAmplitude provides viewModel.amplitude,
+                LocalPlaybackActive provides state.nowPlaying.isPlaying,
                 LocalThemeTransition provides transition,
                 LocalProfileBadge provides state.profile,
                 LocalDitherArtwork provides state.ditherArtwork,
@@ -802,7 +827,7 @@ private fun AppScaffold(
                 MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = false; namingPlaylist = true })
                 MenuAction(OndaraIcons.Spotify, "Importar de Spotify", {
                     creating = false
-                    navController.navigate(SpotifyConnectRoute) { launchSingleTop = true }
+                    navController.navigate(SpotifyConnectRoute(forImport = true)) { launchSingleTop = true }
                 })
             }
             if (spotify && namingPlaylist) NameDialog(
@@ -828,6 +853,10 @@ private fun AppScaffold(
 }
 
 private const val NOTICE_MS = 4_000L
+private const val SPLASH_EXIT_MS = 240L
+
+/** Espera máxima para que la marca termine de trazarse antes de salir (duración del vector del splash). */
+private const val SPLASH_MAX_WAIT_MS = 820L
 private const val PIP_COMMAND = "comando"
 private const val PIP_PREVIOUS = 1
 private const val PIP_PLAY_PAUSE = 2

@@ -180,7 +180,20 @@ data class MotionTokens(
     val pressScale: Float = 0.96f,
     /** Retardo entre elementos en la entrada escalonada de listas. */
     val staggerMs: Int = 30,
+    /**
+     * Carácter de movimiento del tema: decide la respuesta al toque, la entrada del contenido, los marcadores de
+     * carga y los momentos de firma. `STANDARD` conserva el comportamiento anterior (temas del editor y Spotify).
+     */
+    val character: MotionCharacter = MotionCharacter.STANDARD,
+    /**
+     * Intensidad 0..1 de los efectos de firma del carácter (0 = sin firma). Los fondos vivos y los marcadores de carga
+     * que ya existían antes de los caracteres siguen el nivel de rendimiento y el movimiento reducido, no este valor.
+     */
+    val signature: Float = 1f,
 )
+
+/** Personalidad de movimiento de cada tema incluido (ver `branding/motion/MOTION.md`). */
+enum class MotionCharacter { STANDARD, ONDARA, CUPERTINO, MONO, VINILO, NEON, DINAMICO, TINTA }
 
 object ThemeJson {
     val format: Json = Json {

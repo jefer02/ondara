@@ -55,7 +55,8 @@ internal fun OndaraPlayerLayout(
     var coverHeightPx by remember { mutableIntStateOf(0) }
     BackHandler(panel.isNotEmpty()) { panel = "" }
     Box(Modifier.fillMaxSize()) {
-        OndaraPlayerBackdrop(song.thumbnailUrl, base, state.settings.blurDisabled || !showBlur, { coverHeightPx }, Modifier.matchParentSize())
+        OndaraPlayerBackdrop(song.thumbnailUrl, base, state.settings.blurDisabled || !showBlur, { coverHeightPx }, Modifier.matchParentSize(),
+            playing = state.player.isPlaying)
         PlayerDetails(song, lyrics, { panel = "Letra" }, onNavigate,
             onPullDown = onCollapse.takeIf { panel.isEmpty() && !fullscreen }, actions = {
             PlayerBottomActions(song, { panel = it }, Color.White) { onNavigate(Nav.AudioEffects) }

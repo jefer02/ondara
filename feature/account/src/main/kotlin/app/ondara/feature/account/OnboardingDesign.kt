@@ -2,6 +2,7 @@
 // Origen: ui/screens/setup/onboarding/OnboardingDesign.kt (colores, medidas y componentes del onboarding).
 package app.ondara.feature.account
 
+import app.ondara.core.designsystem.icon.OndaraBrandMark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -97,6 +98,7 @@ internal fun OnboardingPage(
     icon: ImageVector,
     title: String,
     modifier: Modifier = Modifier,
+    brand: Boolean = false,
     subtitle: String? = null,
     footer: @Composable ColumnScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit = {},
@@ -108,7 +110,7 @@ internal fun OnboardingPage(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = side).padding(top = Onb.TopClearance + 18.dp, bottom = 16.dp),
             ) {
-                PageBadge(icon)
+                if (brand) BrandBadge() else PageBadge(icon)
                 Spacer(Modifier.height(22.dp))
                 OnbTitle(title)
                 if (subtitle != null) {
@@ -144,6 +146,14 @@ internal fun OnbPrompt(text: String) = Text(text, style = onbStyle(18.sp), color
 internal fun PageBadge(icon: ImageVector, size: Dp = 40.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(Onb.Badge), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = Onb.BadgeGlyph, size = size * 0.52f)
+    }
+}
+
+/** Insignia de bienvenida: la marca de Ondara se traza al entrar, igual que en el splash. */
+@Composable
+internal fun BrandBadge(size: Dp = 40.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(Onb.Badge), contentAlignment = Alignment.Center) {
+        OndaraBrandMark(size = size * 0.56f, color = Onb.BadgeGlyph)
     }
 }
 

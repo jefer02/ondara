@@ -1,5 +1,6 @@
 package app.ondara.feature.account
 
+import app.ondara.core.designsystem.icon.OndaraBrandMark
 import androidx.compose.ui.res.stringResource
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -28,7 +29,6 @@ import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.ScreenScaffold
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
-import app.ondara.core.designsystem.icon.Icon
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.ui.Nav
@@ -64,7 +64,7 @@ internal fun openExternalLink(context: Context, url: String, preferredPackage: S
     }
 }
 
-/** Logotipo de Ondara dibujado con los tokens del tema activo (la onda sobre un degradado del acento). */
+/** Logotipo de Ondara con los tokens del tema activo: la marca «Espira» se traza sobre un degradado del acento. */
 @Composable
 internal fun OndaraLogo(modifier: Modifier = Modifier, size: Dp = 88.dp) {
     val colors = OndaraTheme.colors
@@ -75,7 +75,7 @@ internal fun OndaraLogo(modifier: Modifier = Modifier, size: Dp = 88.dp) {
             .background(Brush.linearGradient(listOf(colors.accent, colors.blockPrimary))),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(OndaraIcons.Wave, "Logotipo de Ondara", tint = colors.onAccent, size = size * 0.5f)
+        OndaraBrandMark(size = size * 0.5f, color = colors.onAccent)
     }
 }
 
