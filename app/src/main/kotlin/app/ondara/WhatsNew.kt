@@ -23,6 +23,12 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.20", 3020,
+        listOf(
+            "Corrige el cierre de la aplicación al tocar una canción para reproducirla.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.19", 3019,
         listOf(
             "Al tocar una canción de Escuchado recientemente o Más escuchado suena solo esa; Ondara Flow sigue si está activado.",
