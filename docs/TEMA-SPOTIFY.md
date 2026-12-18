@@ -25,7 +25,7 @@ Toda función, arreglo o pantalla nueva debe funcionar con el tema Spotify activ
 
 No se cambia el aspecto del tema Spotify. Esto incluye, sin excepción:
 
-- Paleta (`spotify.json`): negro `#121212`, verde `#1DB954`, grises y rojo de error.
+- Paleta (`spotify.json`): negro `#121212`, verde `#1ED760` (v9, medido en la app de 2026), grises y rojo de error.
 - Tipografía (Inter, pesos, escala, tracking) y etiquetas en mayúsculas.
 - Formas: radios 4 / 6 / 10, portadas a 4, controles tipo píldora.
 - Materiales (sin desenfoque, opacidad y saturación a 1, sin borde fino ni ruido) y movimiento.
