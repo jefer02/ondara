@@ -23,6 +23,15 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.19", 3019,
+        listOf(
+            "Al tocar una canción de Escuchado recientemente o Más escuchado suena solo esa; Ondara Flow sigue si está activado.",
+            "El aleatorio de playlists ya no empieza siempre por la primera canción y la cola conserva los duplicados.",
+            "Recomendaciones locales a partir de tu historial y tus bibliotecas de YouTube Music y Spotify, con «No me interesa».",
+            "Reproducción más estable en redes lentas, rediseño de los temas Cupertino y Spotify y Ajustes con buscador.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.18", 3018,
         listOf(
             "Ondara Flow ya no repite canciones que escuchaste hace poco al elegir una canción ni en sesiones largas.",
