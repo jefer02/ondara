@@ -23,6 +23,14 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.18", 3018,
+        listOf(
+            "Ondara Flow ya no repite canciones que escuchaste hace poco al elegir una canción ni en sesiones largas.",
+            "Tampoco cuela otra versión de la misma canción (vídeo oficial, letra o audio) en la cola.",
+            "Si la radio se queda corta, busca más relacionadas antes de recurrir a tus más escuchadas, ahora mezcladas.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.17", 3017,
         listOf(
             "Nueva identidad visual: la marca «Espira» en el ícono (también monocromo en Android 13+), la notificación, el widget y el arranque.",

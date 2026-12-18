@@ -779,3 +779,8 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     (JSON de cada tema), `MotionPolicy`/`MotionBudget` según FULL/LIGHT/MINIMAL y movimiento reducido, indicación de
     toque, entrada escalonada, marcadores de carga y Me gusta por carácter, onda de progreso de Ondara y fondos que solo
     piden fotogramas mientras suena algo. Guía en `branding/BRAND.md` y `branding/motion/MOTION.md`.
+111. **Ondara Flow sin repeticiones** (0.3.18, 2026-12-17) — *Claude + Codex (gpt-6.3-astra)*. `BuildFlowQueueUseCase`
+    bloquea, además de la cola, las 150 canciones más recientes del historial y otras versiones de la misma canción
+    (`Song.identityKey()` en `SongEquivalence.kt`: título sin decoración ni «feat» y artista principal). Si la radio
+    queda por debajo de la mitad del límite prueba hasta dos semillas más y luego `mostPlayed` barajado. Solo con la
+    cola vacía relaja el bloqueo y recupera historial más allá de las últimas 30, de la más antigua a la más reciente.
