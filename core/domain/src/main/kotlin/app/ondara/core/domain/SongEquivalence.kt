@@ -40,6 +40,12 @@ private fun Song.signature(): Pair<String, String>? {
     return if (titleKey.isEmpty() || artistKey.isEmpty()) null else titleKey to artistKey
 }
 
+/** Clave estable de artista entre proveedores (minúsculas, sin tildes ni espacios dobles). O(l). */
+fun artistKey(name: String): String = normalized(name)
+
+/** Clave de canción para el perfil: identidad de título y artista, o el id si faltan metadatos. O(l). */
+fun Song.songKey(): String = identityKey() ?: id
+
 /** Identifica versiones de una canción por título y artista principal en O(l). */
 fun Song.identityKey(): String? = signature()?.let { (title, artist) -> "$title\u0000$artist" }
 

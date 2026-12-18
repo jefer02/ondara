@@ -18,6 +18,12 @@ data class PersonalHome(
     val stations: List<Artist> = emptyList(),
     val replay: List<Song> = emptyList(),
     val replayYear: Int = 0,
+    /** «Canciones que podrían gustarte»: candidatas clasificadas por el perfil y diversificadas (v9). */
+    val forYou: List<RecommendedSong> = emptyList(),
+    /** «Joyas olvidadas»: canciones muy escuchadas que no suenan desde hace semanas (v9). */
+    val forgotten: List<Song> = emptyList(),
+    /** Versión de las señales explícitas con la que se calculó; si cambia, Inicio se recalcula. */
+    val feedbackVersion: Long = 0,
 )
 
 /** Ids reservados de playlists virtuales (no viven en Room ni en YouTube). */

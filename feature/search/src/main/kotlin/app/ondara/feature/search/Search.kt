@@ -209,7 +209,7 @@ class SearchViewModel @Inject constructor(
             is SearchEvent.Open -> {
                 viewModelScope.launch { library.addRecentSearchItem(event.songEquivalent?.let(MusicItem::SongItem) ?: event.item) }
                 event.item.toNav()?.let { emit(SearchEffect.Navigate(it)) }
-                    ?: player.startRadio(event.songEquivalent ?: (event.item as MusicItem.SongItem).song)
+                    ?: player.playSelectedSong(event.songEquivalent ?: (event.item as MusicItem.SongItem).song)
             }
             SearchEvent.Clear -> {
                 query.value = ""

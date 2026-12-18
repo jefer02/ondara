@@ -69,6 +69,9 @@ object OndaraTheme {
     val cupertinoPlayer: CupertinoPlayerTokens get() = CupertinoPlayerTokens
 
     val cupertinoChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesCupertinoChrome
+
+    /** Si Inicio muestra el bloque de reproducciones aleatorias en el layout genérico. */
+    val homeRandomHero: Boolean @Composable @ReadOnlyComposable get() = spec.homeRandomHero
     val mochyChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesMochyChrome
     val spotifyChrome: Boolean @Composable @ReadOnlyComposable get() = spec.usesSpotifyChrome
 

@@ -117,7 +117,8 @@ internal fun TypographyTokens.resolve(cupertino: Boolean = false): OndaraTypogra
         label = style(bodyFamily, 12f, 15f, 600, if (uppercaseLabels) 0.08f else 0.01f),
         mono = style(monoFamily, if (mono == FontToken.DOT) 14f else 12f, 16f, if (mono == FontToken.DOT) 800 else 500, 0.02f),
         monoLarge = style(monoFamily, if (mono == FontToken.DOT) 30f else 24f, 32f, if (mono == FontToken.DOT) 900 else 500),
-        lyric = style(displayFamily, 26 * wide, 34 * wide, displayWeight, displayTracking),
+        // Cupertino: letras de 28/34 en negrita como Apple Music en iOS 26 (docs/v9/REFERENCIAS_APPLE_MUSIC.md §5.14).
+        lyric = if (cupertino) style(displayFamily, 28f, 34f, 700, displayTracking) else style(displayFamily, 26 * wide, 34 * wide, displayWeight, displayTracking),
         uppercaseLabels = uppercaseLabels,
         largeTitle = style(displayFamily, 34 * wide, 40 * wide, largeTitleWeight, displayTracking),
         code = style(monoFont, 14f, 18f, 600, 0.02f),

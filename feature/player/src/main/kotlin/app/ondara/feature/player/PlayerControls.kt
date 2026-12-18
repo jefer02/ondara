@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -79,9 +80,11 @@ internal fun PlayerTransport(
                 enabled = player.canSkipNext, disabledAlpha = tokens.foreground.alpha)
         } else {
             OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) }, tint = foreground)
+            // Spotify (2026): play blanco de 64 dp con el glifo negro (docs/v9/REFERENCIAS_SPOTIFY.md §4.3).
+            val spotify = OndaraTheme.spotifyChrome
             PlayPauseButton(player.isPlayingOrBuffering, { onEvent(PlayerEvent.TogglePlay) }, playModifier,
-                size = OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
-                container = colors.accent, content = colors.onAccent)
+                size = if (spotify) 64.dp else OndaraTheme.spacing.touch + OndaraTheme.spacing.xxl,
+                container = if (spotify) Color.White else colors.accent, content = if (spotify) Color.Black else colors.onAccent)
             OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.canSkipNext)
         }
         OndaraIconButton(if (player.repeatMode == RepeatMode.ONE) OndaraIcons.RepeatOne else OndaraIcons.Repeat,

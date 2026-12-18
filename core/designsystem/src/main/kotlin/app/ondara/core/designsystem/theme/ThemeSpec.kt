@@ -43,6 +43,11 @@ data class ThemeSpec(
     val lyricsEffects: LyricsEffectsTokens = LyricsEffectsTokens(),
     /** Interfaz inspirada en Spotify: inicio, búsqueda, biblioteca, detalles y mini-reproductor. */
     val spotifyChrome: Boolean = false,
+    /**
+     * Bloque «¡Gacha por aquí!» de reproducciones aleatorias al principio de Inicio (layout genérico). Cupertino
+     * lo desactiva para que la primera sección musical empiece justo bajo el encabezado (v9).
+     */
+    val homeRandomHero: Boolean = true,
 ) {
     internal val usesCupertinoChrome: Boolean get() = cupertinoChrome && !custom
     internal val usesMochyChrome: Boolean get() = mochyChrome && !custom

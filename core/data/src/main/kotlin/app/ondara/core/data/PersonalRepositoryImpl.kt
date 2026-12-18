@@ -8,6 +8,14 @@ import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PersonalRepository
 import app.ondara.core.domain.Resource
+import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.taste.Candidate
+import app.ondara.core.domain.taste.CandidateOrigin
+import app.ondara.core.domain.taste.RecommendationRanker
+import app.ondara.core.domain.taste.TasteRepository
+import app.ondara.core.model.PersonalizationSettings
+import app.ondara.core.model.RecommendedSong
+import app.ondara.core.model.TasteProfile
 import app.ondara.core.model.Artist
 import app.ondara.core.model.ArtistPage
 import app.ondara.core.model.ArtistRef
@@ -139,6 +147,8 @@ class PersonalRepositoryImpl @Inject constructor(
     private val catalog: CatalogRepository,
     private val cache: CacheDao,
     private val genres: GenreResolver,
+    private val taste: TasteRepository,
+    private val settings: SettingsRepository,
 ) : PersonalRepository {
     private val json = Json { ignoreUnknownKeys = true }
     private val songList = ListSerializer(Song.serializer())
@@ -147,7 +157,8 @@ class PersonalRepositoryImpl @Inject constructor(
         val row = cache.page(HOME_KEY)
         val stored = row?.let { runCatching { json.decodeFromString(PersonalHome.serializer(), it.json) }.getOrNull() }
         if (stored != null) emit(stored)
-        val fresh = row != null && System.currentTimeMillis() - row.updatedAt < HOME_TTL_MS
+        val fresh = row != null && System.currentTimeMillis() - row.updatedAt < HOME_TTL_MS &&
+            stored?.feedbackVersion == taste.feedback.value.version
         if (stored != null && fresh && !forceRefresh) return@flow
         val computed = buildHome()
         cache.putPage(PageCacheEntity(HOME_KEY, json.encodeToString(PersonalHome.serializer(), computed), System.currentTimeMillis()))
@@ -162,7 +173,9 @@ class PersonalRepositoryImpl @Inject constructor(
         val now = System.currentTimeMillis()
         val plays = library.playsSince(now - RECENT_WINDOW_MS)
         val favorites = library.favorites().first()
-        val artists = topArtistRefs(plays, STATIONS)
+        val profile = runCatching { taste.profile() }.getOrElse { if (it is CancellationException) throw it else TasteProfile() }
+        val prefs = settings.settings.first().personalization
+        val artists = (topArtistRefs(plays, STATIONS) + profileArtistRefs(profile, STATIONS)).distinctBy { it.id }.take(STATIONS)
         val pages = artists.mapNotNull { ref -> ref.id?.let { id -> artistPage(id)?.let { ref to it } } }
         val stations = artists.map { ref ->
             val page = pages.firstOrNull { it.first.id == ref.id }?.second
@@ -183,6 +196,9 @@ class PersonalRepositoryImpl @Inject constructor(
             picks += TopPick("Música nueva para ti", MusicItem.PlaylistItem(it))
         }
         return PersonalHome(
+            forYou = forYou(plays, favorites, pages.map { it.second }, profile, prefs),
+            forgotten = forgotten(now),
+            feedbackVersion = profile.feedback.version,
             topPicks = picks,
             mixes = mixes,
             releases = pages.flatMap { (_, page) -> latestReleases(page) }
@@ -212,6 +228,47 @@ class PersonalRepositoryImpl @Inject constructor(
     /** Los dos lanzamientos más recientes de las estanterías de álbumes y sencillos del artista. */
     private fun latestReleases(page: ArtistPage): List<MusicItem> =
         page.shelves.flatMap { it.items }.filterIsInstance<MusicItem.AlbumItem>().distinctBy { it.key }.sortedByDescending { it.album.year ?: 0 }.take(2)
+
+    /**
+     * Artistas del perfil (biblioteca e importaciones de Spotify y YouTube Music) con id conocido, para usuarios
+     * con poco historial. O(a log a).
+     */
+    private fun profileArtistRefs(profile: TasteProfile, limit: Int): List<ArtistRef> = profile.topArtists(limit * 2)
+        .filterNot { it in profile.feedback.lessArtists }
+        .mapNotNull { key -> profile.artistIds[key]?.let { ArtistRef(it, profile.artistNames[key] ?: key) } }
+        .take(limit)
+
+    /**
+     * «Canciones que podrían gustarte»: relacionadas de dos semillas reales (lo más escuchado y un favorito del día)
+     * y las canciones populares de los artistas del perfil, clasificadas por [RecommendationRanker] y diversificadas.
+     * O(s) peticiones cacheadas con s ≤ 2 semillas y O(k·n) la selección.
+     */
+    private suspend fun forYou(
+        plays: List<Song>, favorites: List<Song>, pages: List<ArtistPage>, profile: TasteProfile, prefs: PersonalizationSettings,
+    ): List<RecommendedSong> {
+        if (profile.isEmpty) return emptyList()
+        val day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+        val seeds = (plays.filterNot(Song::isLocal).rankBy { it.id }.take(1).map { it.first } +
+            favorites.filterNot(Song::isLocal).let { if (it.isEmpty()) emptyList() else listOf(it[day % it.size]) }).distinctBy { it.id }
+        val candidates = ArrayList<Candidate>()
+        for (seed in seeds) {
+            val radio = runCatching { catalog.radio(seed.id) }.getOrElse { if (it is CancellationException) throw it else emptyList() }
+            radio.forEachIndexed { i, song -> candidates += Candidate(song, CandidateOrigin.PROFILE, i, seed.artists.firstOrNull()?.name) }
+        }
+        for (page in pages) page.topSongs.take(STATION_TOP).forEachIndexed { i, song ->
+            candidates += Candidate(song, CandidateOrigin.PROFILE, i, page.artist.name)
+        }
+        val known = favorites.mapTo(HashSet()) { it.id }
+        return RecommendationRanker.rank(candidates, profile, FOR_YOU, exclude = known, settings = prefs)
+    }
+
+    /** Canciones con ≥ 3 escuchas en el último año que no suenan desde hace 30 días. O(h). */
+    private suspend fun forgotten(now: Long): List<Song> {
+        val recentIds = library.playsSince(now - FORGOTTEN_GAP_MS).mapTo(HashSet()) { it.id }
+        val year = library.playsSince(now - YEAR_MS).filterNot(Song::isLocal)
+        val gems = year.rankBy { it.id }.filter { (song, count) -> count >= FORGOTTEN_MIN_PLAYS && song.id !in recentIds }.map { it.first }
+        return if (gems.size >= FORGOTTEN_MIN) gems.take(FORGOTTEN_SIZE) else emptyList()
+    }
 
     private fun topArtistRefs(plays: List<Song>, limit: Int): List<ArtistRef> =
         plays.mapNotNull { it.artists.firstOrNull { a -> a.id != null } }.rankBy { it.id }.take(limit).map { it.first }
@@ -293,11 +350,20 @@ class PersonalRepositoryImpl @Inject constructor(
         return when (id) {
             MixIds.FAVORITES_MIX -> (library.favorites().first() + top.take(MIX_SIZE).ifEmpty { newsSongs() })
                 .distinctBy { it.id }.shuffled(Random(seed)).take(MIX_SIZE)
-            MixIds.DISCOVER -> related(top.take(SEEDS).ifEmpty { fallbackSeeds() }, heard)
+            MixIds.DISCOVER -> discover(related(top.take(SEEDS).ifEmpty { fallbackSeeds() }, heard))
             MixIds.NEW -> (newsSongs() + related(played.distinctBy { it.id }.take(SEEDS), heard)).distinctBy { it.id }.take(MIX_SIZE)
             MixIds.CALM -> calmSongs().ifEmpty { related(fallbackSeeds(), emptySet()) }
             else -> emptyList()
         }
+    }
+
+    /** Reordena el mix Descubrir con el perfil, priorizando artistas nuevos y sin ráfagas del mismo artista. O(k·n). */
+    private suspend fun discover(songs: List<Song>): List<Song> {
+        val profile = runCatching { taste.profile() }.getOrElse { if (it is CancellationException) throw it else return songs }
+        if (profile.isEmpty) return songs
+        val prefs = settings.settings.first().personalization.copy(discovery = PersonalizationSettings.DISCOVERY_HIGH)
+        val candidates = songs.mapIndexed { i, song -> Candidate(song, CandidateOrigin.DISCOVERY, i) }
+        return RecommendationRanker.rank(candidates, profile, MIX_SIZE, settings = prefs).map { it.song }.ifEmpty { songs }
     }
 
     /** Intercala las radios de cada semilla sin repetir ni incluir [exclude]. */
@@ -362,7 +428,7 @@ class PersonalRepositoryImpl @Inject constructor(
     }
 
     private companion object {
-        const val HOME_KEY = "personal_home_artwork_v2"
+        const val HOME_KEY = "personal_home_v3"
         const val HOME_TTL_MS = 6 * 3_600_000L
         const val RECENT_WINDOW_MS = 90L * 24 * 3_600_000
         const val WEEK_MS = 7L * 24 * 3_600_000
@@ -374,6 +440,12 @@ class PersonalRepositoryImpl @Inject constructor(
         const val STATION_TOP = 5
         const val GENRE_ARTISTS = 3
         const val SONG_OF_DAY_POOL = 30
+        const val FOR_YOU = 20
+        const val YEAR_MS = 365L * 24 * 3_600_000
+        const val FORGOTTEN_GAP_MS = 30L * 24 * 3_600_000
+        const val FORGOTTEN_MIN_PLAYS = 3
+        const val FORGOTTEN_MIN = 5
+        const val FORGOTTEN_SIZE = 20
         val CALM_WORDS = listOf("calma", "chill", "relax", "relaj", "tranquil")
         val MIXES = listOf(
             MixIds.FAVORITES_MIX to "Mix Favoritos",

@@ -791,7 +791,7 @@ private fun AppScaffold(
                     when {
                         ondara -> OndaraPillSide
                         collapsed -> NavPillMargin + NavPillHeight + 8.dp
-                        cupertino -> OndaraTheme.spacing.sm
+                        cupertino && !pill -> OndaraTheme.spacing.sm
                         else -> NavPillMargin
                     },
                     motion.spring(),
@@ -800,7 +800,7 @@ private fun AppScaffold(
                 val bottom by animateDpAsState(
                     systemBottom + when {
                         collapsed -> NavPillMargin + (NavPillHeight - MiniPlayerHeight) / 2
-                        cupertino -> navHeight + OndaraTheme.spacing.xs
+                        cupertino -> navHeight + OndaraTheme.spacing.sm
                         else -> navHeight + 8.dp
                     },
                     motion.spring(),

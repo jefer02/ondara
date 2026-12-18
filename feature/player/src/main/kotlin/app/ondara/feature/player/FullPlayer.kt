@@ -329,7 +329,7 @@ private fun HeroArtwork(song: Song, playing: Boolean, modifier: Modifier, edgePa
         song.thumbnailUrl,
         Modifier
             .padding(
-                horizontal = if (cupertino) OndaraTheme.spacing.screen else edgePadding.dp,
+                horizontal = if (cupertino) 28.dp else edgePadding.dp,
                 vertical = if (cupertino) OndaraTheme.spacing.md else 12.dp,
             )
             .graphicsLayer {

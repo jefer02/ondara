@@ -121,6 +121,12 @@ data class UserSettings(
     val autoDownloadLikes: Boolean = true,
     /** Momento en que se fijó «Tus me gusta» por última vez; 0 = fijada por defecto, detrás de las playlists fijadas. */
     val likesPinnedAt: Long = 0,
+    // --- v9 (personalización) ---
+    /** Fuentes del perfil musical, aprendizaje del historial y nivel de descubrimiento. */
+    val personalization: PersonalizationSettings = PersonalizationSettings(),
+    /** Selección automática de streaming de catálogo. Los valores fijos se conservan para servidores y rutas limpias. */
+    val automaticStreamQuality: Boolean = false,
+    val automaticStreamQualityMobile: Boolean = false,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

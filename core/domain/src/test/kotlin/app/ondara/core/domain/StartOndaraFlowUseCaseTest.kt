@@ -7,21 +7,25 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class StartOndaraFlowUseCaseTest {
+    private val player = mockk<PlayerController>(relaxed = true).also {
+        every { it.pendingPlayback } returns PendingPlayback()
+    }
     private val seed = Song("seed", "Semilla")
     private val related = Song("next", "Siguiente")
 
     @Test
     fun `uses the current song as seed and plays the flow`() = runTest {
-        val player = mockk<PlayerController>(relaxed = true)
         every { player.state } returns MutableStateFlow(PlayerState(queue = listOf(seed), currentIndex = 0))
         val library = mockk<LibraryRepository>()
         val catalog = mockk<CatalogRepository>()
@@ -38,7 +42,6 @@ class StartOndaraFlowUseCaseTest {
 
     @Test
     fun `falls back to the most played song when nothing is playing`() = runTest {
-        val player = mockk<PlayerController>(relaxed = true)
         every { player.state } returns MutableStateFlow(PlayerState())
         val library = mockk<LibraryRepository>()
         val catalog = mockk<CatalogRepository>()
@@ -55,8 +58,30 @@ class StartOndaraFlowUseCaseTest {
     }
 
     @Test
+    fun `un inicio de Flow lento no reemplaza una canción seleccionada después`() = runTest {
+        val pending = player.pendingPlayback
+        every { player.state } returns MutableStateFlow(PlayerState(queue = listOf(seed), currentIndex = 0))
+        every { player.play(any(), any(), any(), any()) } answers { pending.cancel() }
+        val reading = CompletableDeferred<Unit>()
+        val catalog = mockk<CatalogRepository>()
+        val library = mockk<LibraryRepository>()
+        every { library.history(any()) } returns flowOf(emptyList())
+        coEvery { catalog.radio(seed.id, null) } coAnswers {
+            reading.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val useCase = StartOndaraFlowUseCase(player, library, catalog, BuildFlowQueueUseCase(catalog, library))
+        val old = launch { useCase("Inicio") }
+        reading.await()
+        player.playSelectedSong(related)
+        old.join()
+        assertTrue(old.isCancelled)
+        verify(exactly = 1) { player.play(any(), any(), any(), any()) }
+        verify { player.play(listOf(related), 0, false, null) }
+    }
+
+    @Test
     fun `without history or catalog there is nothing to start`() = runTest {
-        val player = mockk<PlayerController>(relaxed = true)
         every { player.state } returns MutableStateFlow(PlayerState())
         val library = mockk<LibraryRepository>()
         val catalog = mockk<CatalogRepository>()

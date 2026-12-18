@@ -2,8 +2,6 @@ package app.ondara.playback
 
 import android.content.ContentResolver
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.OptIn
@@ -24,7 +22,6 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.ExoPlayer
@@ -59,6 +56,7 @@ import app.ondara.core.domain.provider.pickCandidate
 import app.ondara.core.domain.provider.toStreamingTier
 import app.ondara.core.model.ArtistRef
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.AudioRouteKind
 import app.ondara.core.domain.audio.engine.allowsMixer
 import app.ondara.playback.audio.EffectsHub
 import app.ondara.playback.audio.FlacReference
@@ -75,6 +73,9 @@ import app.ondara.playback.audio.UsbRouteInfo
 import app.ondara.playback.audio.directAlts
 import app.ondara.playback.audio.dopMarker
 import app.ondara.source.resolver.StreamResolver
+import app.ondara.source.resolver.StreamProbe
+import app.ondara.core.domain.KeyedMutex
+import kotlinx.coroutines.Dispatchers
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
@@ -82,6 +83,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.sqrt
@@ -127,7 +129,7 @@ internal fun MediaItem.toSong(): Song = Song(
 /** Las dos cachés en disco: descargas (permanente) y streaming (LRU de 256 MB). */
 @OptIn(UnstableApi::class)
 @Singleton
-class PlaybackCaches @Inject constructor(@ApplicationContext context: Context) {
+class PlaybackCaches @Inject constructor(@ApplicationContext context: Context, internal val probe: StreamProbe) {
     private val database = StandaloneDatabaseProvider(context)
     val downloads = SimpleCache(File(context.filesDir, "downloads"), NoOpCacheEvictor(), database)
     internal val files = DownloadFiles(downloads)
@@ -205,14 +207,15 @@ class PlayerFactory @Inject constructor(
     private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
     private val isoStreamFactory: Optional<IsoStreamFactory>,
 ) {
-    internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream) {
-        val cacheId = catalogStreamCacheId(stream.url)
+    internal data class StreamSelection(val quality: AudioQuality, val stream: ResolvedStream, val endpoint: String = "") {
+        val cacheId = streamKey(catalogStreamCacheId(stream, endpoint), quality)
     }
 
     /** Versión elegida de una canción de servidor/extensión (lo que el servidor declara). */
-    internal data class ProviderSelection(val quality: AudioQuality, val candidate: StreamCandidate)
+    internal data class ProviderSelection(val quality: AudioQuality, val candidate: StreamCandidate, val expiresMs: Long)
 
-    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    internal val network = PlaybackNetwork(context)
+    private val providerLocks = KeyedMutex()
     private val catalogVideos = LruCache<String, Song>(512)
 
     internal fun rememberCatalogVideo(song: Song) {
@@ -220,15 +223,13 @@ class PlayerFactory @Inject constructor(
     }
 
     private val selections = LruCache<String, StreamSelection>(128)
+    private data class Renewal(val id: String, val selection: StreamSelection, val untilMs: Long)
+    private val renewal = AtomicReference<Renewal?>()
     private val providerSelections = LruCache<String, ProviderSelection>(128)
 
-    internal fun isUnmetered(): Boolean =
-        connectivity?.let { manager -> manager.activeNetwork?.let(manager::getNetworkCapabilities) }
-            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
-
-    internal fun effectiveStreamQuality(): AudioQuality {
-        val preferences = settings.value
-        return if (isUnmetered()) preferences.streamQuality else preferences.streamQualityMobile
+    internal fun effectiveStreamQuality(server: Boolean = false): AudioQuality {
+        val clean = routes.cleanAudioRequested || routes.usbDirect.value.claimed || routes.route.value?.kind == AudioRouteKind.USB_DAC
+        return network.estimator.state.value.quality(settings.value, clean, server)
     }
 
     internal fun streamSelection(id: String): StreamSelection? = selections.get(id)
@@ -239,29 +240,30 @@ class PlayerFactory @Inject constructor(
     private fun providerFor(id: String): MusicProvider? =
         if (id.startsWith(SERVER_PREFIX)) servers.providers.value.firstOrNull { id.startsWith(it.id + ":") } else null
 
-    /** Clave de caché: YouTube nunca distingue LOSSLESS de HIGH (no tiene flujos sin pérdida). */
-    private fun keyQuality(id: String, quality: AudioQuality) = if (id.startsWith(SERVER_PREFIX)) quality else quality.forYouTube()
-
     /**
-     * La caché de catálogo usa la huella de la fuente resuelta y la calidad. Así la precarga y la
-     * reproducción comparten bytes solo cuando usan el mismo enlace. O(1) por consulta de caché.
+     * Precarga y reproducción comparten la misma representación aunque rote la firma. O(1).
      */
-    private fun streamingFactory(upstream: DataSource.Factory, quality: AudioQuality) =
+    private fun streamingFactory(upstream: DataSource.Factory, serverQuality: AudioQuality) =
         CacheDataSource.Factory()
             .setCache(caches.streaming).setUpstreamDataSourceFactory(upstream)
-            .setCacheKeyFactory { spec -> (spec.key ?: spec.uri.toString()).let { key -> streamKey(key, keyQuality(key, quality)) } }
+            .setCacheKeyFactory { spec ->
+                val id = requireNotNull(spec.key ?: spec.streamSongId())
+                if (id.startsWith(SERVER_PREFIX)) streamKey(id, serverQuality) else id
+            }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /** Las descargas completas y documentos locales se abren antes de resolver fuentes de catálogo. */
     fun dataSourceFactory(): DataSource.Factory {
-        val http = OkHttpDataSource.Factory(okHttp)
+        val upstream = OkHttpDataSource.Factory(okHttp)
+        val http = DataSource.Factory { TimedAudioSource(upstream.createDataSource(), network.estimator) }
         return DataSource.Factory {
             val quality = effectiveStreamQuality()
+            val serverQuality = effectiveStreamQuality(server = true)
             val providers = ResolvingDataSource.Factory(http) { spec ->
                 val id = spec.streamSongId()
-                if (id != null && id.startsWith(SERVER_PREFIX)) resolveProvider(spec, id, quality) else spec
+                if (id != null && id.startsWith(SERVER_PREFIX)) resolveProvider(spec, id, serverQuality) else spec
             }
-            val streaming = streamingFactory(providers, quality)
+            val streaming = streamingFactory(providers, serverQuality)
             var pinned: Pair<String, StreamSelection>? = null
             val catalog = ResolvingDataSource.Factory(streaming) { spec ->
                 val id = spec.streamSongId()
@@ -276,7 +278,7 @@ class PlayerFactory @Inject constructor(
             val uncached = DefaultDataSource.Factory(context, providers)
             val cached = downloadOrStream(caches.downloads, remote.createDataSource())
             FirstByteSource(RoutingDataSource(cached, uncached.createDataSource()) { spec ->
-                spec.key?.let(::providerFor)?.capabilities?.cacheAllowed == false
+                spec.streamSongId() == null || spec.key?.let(::providerFor)?.capabilities?.cacheAllowed == false
             })
         }
     }
@@ -286,23 +288,29 @@ class PlayerFactory @Inject constructor(
      * que reproduzcan o analicen la pista.
      */
     suspend fun prefetch(id: String, requested: AudioQuality, maxBytes: Long) {
-        if (settings.value.offlineMode) return
+        if (settings.value.offlineMode || id.startsWith(Song.LOCAL_PREFIX) || caches.downloads.completeLength(id) > 0) return
         // Media3 se encarga de precargar muestras del servidor; aquí solo adelantamos la resolución.
         if (id.startsWith(SERVER_PREFIX)) {
-            providerFor(id)?.let { selectProvider(it, id, requested) }
+            providerFor(id)?.let { selectProvider(it, id, effectiveStreamQuality(server = true)) }
             return
         }
         val quality = requested.forYouTube()
-        if (caches.downloads.completeLength(id) > 0) return
+        if (maxBytes == 0L) return resolver.prefetchMetadata(id, quality)
         val stream = resolver.resolve(id, quality, catalogVideos.get(id))
         val bytes = minOf(maxBytes, stream.contentLength?.takeIf { it > 0 } ?: Long.MAX_VALUE)
-        val selection = StreamSelection(quality, stream)
+        val selection = selection(quality, stream)
         val spec = DataSpec.Builder().setUri(stream.url).setKey(selection.cacheId).setLength(bytes)
             .setHttpRequestHeaders(stream.headers).build()
         streamingFactory(OkHttpDataSource.Factory(okHttp), quality).warm(spec)
     }
 
-    /** Un 403 puede cambiar de contenedor al cambiar de estrategia; descartar los spans del intento anterior. */
+    private fun selection(quality: AudioQuality, stream: ResolvedStream): StreamSelection {
+        val selection = StreamSelection(quality, stream, settings.value.extensionEndpoint.takeIf { stream.source == "extension" }.orEmpty())
+        caches.probe.takePrefix(stream)?.let { caches.streaming.seedPrefix(selection.cacheId, it) }
+        return selection
+    }
+
+    /** Los spans válidos sobreviven a una renovación de firma. El formato forma parte de la clave. */
     suspend fun recover(id: String, requested: AudioQuality) {
         if (settings.value.offlineMode) return
         if (id.startsWith(SERVER_PREFIX)) {
@@ -312,21 +320,26 @@ class PlayerFactory @Inject constructor(
         }
         val quality = requested.forYouTube()
         val failed = selections.remove(id) ?: resolver.cached(id, quality)?.let { StreamSelection(quality, it) }
-        if (failed != null) caches.streaming.removeResource(streamKey(failed.cacheId, failed.quality))
-        resolver.resolveAfterFailure(id, quality, failed?.stream, catalogVideos.get(id))
+        val fresh = resolver.resolveAfterFailure(id, quality, failed?.stream, catalogVideos.get(id))
+        // prepare() puede crear otra fuente con la nueva estimación de red. Consumir una vez la variante renovada.
+        renewal.set(Renewal(id, selection(quality, fresh), PerfLog.now() + 30_000))
     }
 
     private fun selectCatalog(id: String, requested: AudioQuality): StreamSelection {
         if (settings.value.offlineMode) throw java.io.IOException("Modo sin conexión: esta canción no está descargada")
+        val pending = renewal.get()
+        if (pending?.id == id && PerfLog.now() < pending.untilMs && !pending.selection.stream.isExpired() &&
+            renewal.compareAndSet(pending, null)
+        ) return pending.selection.also { selections.put(id, it) }
         val quality = requested.forYouTube()
         PerfLog.event(id)?.once("inicio_resolucion")
         val stream = try {
-            resolver.cached(id, quality) ?: runBlocking { resolver.resolve(id, quality, catalogVideos.get(id)) }
+            resolver.cached(id, quality) ?: runBlocking(Dispatchers.IO) { resolver.resolve(id, quality, catalogVideos.get(id)) }
         } catch (e: Exception) {
             throw IOException("No se pudo resolver la fuente de audio", e)
         }
         PerfLog.event(id)?.once("candidato_elegido")
-        return StreamSelection(quality, stream).also { selections.put(id, it) }
+        return selection(quality, stream).also { selections.put(id, it) }
     }
 
     /**
@@ -346,10 +359,12 @@ class PlayerFactory @Inject constructor(
     }
 
     private suspend fun selectProvider(provider: MusicProvider, id: String, quality: AudioQuality): StreamCandidate? =
-        providerSelections.get(id)?.takeIf { it.quality == quality }?.candidate
-            ?: pickCandidate(provider.streamCandidates(id), quality.toStreamingTier())?.also {
-                providerSelections.put(id, ProviderSelection(quality, it))
-            }
+        providerLocks.withKey(id) {
+            providerSelections.get(id)?.takeIf { it.quality == quality && it.expiresMs > PerfLog.now() }?.candidate
+                ?: pickCandidate(provider.streamCandidates(id), quality.toStreamingTier())?.also {
+                    providerSelections.put(id, ProviderSelection(quality, it, PerfLog.now() + 5 * 60_000))
+                }
+        }
 
     fun create(handleAudioFocus: Boolean): ExoPlayer = create(handleAudioFocus, null)
 
@@ -418,10 +433,11 @@ class PlayerFactory @Inject constructor(
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         return ExoPlayer.Builder(context, renderers)
             .experimentalSetDynamicSchedulingEnabled(soundMixer != null)
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 600, 2_000).build())
+            .setBandwidthMeter(network.meter)
+            .setLoadControl(NetworkLoadControl(network.estimator.state))
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(dataSourceFactory(), app.ondara.playback.audio.OndaraExtractorsFactory())
-                    .setLoadErrorHandlingPolicy(AudioLoadErrors()),
+                    .setLoadErrorHandlingPolicy(NetworkLoadErrors(network.estimator)),
             )
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -462,9 +478,36 @@ internal fun DataSpec.streamSongId(): String? = uri.takeIf { it.scheme == SONG_S
 
 internal fun streamKey(id: String, quality: AudioQuality) = "$id@${quality.name}"
 
-/** Identifica los bytes del enlace sin guardar parámetros firmados en claves de disco. */
-internal fun catalogStreamCacheId(url: String): String =
-    "catalog/" + MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8)).toHexString()
+/** Huella estable del proveedor, grabación y formato, sin la URL temporal ni sus credenciales. O(n) en los metadatos. */
+internal fun catalogStreamCacheId(stream: ResolvedStream, endpoint: String = ""): String {
+    val identity = listOf(endpoint, stream.source, stream.videoId, stream.itag, stream.mimeType, stream.bitrate, stream.contentLength)
+        .joinToString { "${it.toString().length}:$it" }
+    return "catalog/" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8)).toHexString()
+}
+
+/** O(b), b ≤ 4096. Un lector concurrente nunca espera el bloqueo de una escritura de precarga. */
+@OptIn(UnstableApi::class)
+internal fun SimpleCache.seedPrefix(key: String, prefix: ByteArray) {
+    try {
+        val hole = startReadWriteNonBlocking(key, 0, prefix.size.toLong()) ?: return
+        if (hole.isCached) return
+        try {
+            val length = minOf(prefix.size.toLong(), hole.length).toInt()
+            val file = startFile(key, 0, length.toLong())
+            try {
+                file.outputStream().use { it.write(prefix, 0, length) }
+                commitFile(file, length.toLong())
+            } catch (error: IOException) {
+                file.delete()
+                throw error
+            }
+        } finally {
+            releaseHoleSpan(hole)
+        }
+    } catch (_: IOException) {
+        // El fallo de la caché opcional no impide abrir la fuente HTTP.
+    }
+}
 
 /** Resuelve URI y clave antes de abrir la caché, conservando el rango original de Media3. */
 @OptIn(UnstableApi::class)

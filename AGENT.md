@@ -784,3 +784,9 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     (`Song.identityKey()` en `SongEquivalence.kt`: título sin decoración ni «feat» y artista principal). Si la radio
     queda por debajo de la mitad del límite prueba hasta dos semillas más y luego `mostPlayed` barajado. Solo con la
     cola vacía relaja el bloqueo y recupera historial más allá de las últimas 30, de la más antigua a la más reciente.
+112. **Etapa v9: colas, personalización local, red adaptativa y temas** (0.3.19, 2026-12-18) — *Claude + Codex
+    (gpt-6.3-astra)*. Recientes y Más escuchadas inician una cola de una canción (`playSelectedSong`); el aleatorio sortea
+    el inicio con `QueueShuffler.firstIndex` y `MediaQueue` instala una sola permutación; `PendingPlayback` cancela cargas
+    anteriores. Perfil de gustos local (`core/domain/taste`: `TasteProfileBuilder`, `RecommendationRanker` con MMR,
+    `TasteRepositoryImpl`) sin cambios de esquema. Red adaptativa en `PlaybackNetwork.kt`. Cupertino sin `homeRandomHero`,
+    rediseño de Cupertino y Spotify, Ajustes con buscador. Detalle en `docs/INFORME_v9.md` y `docs/v9/`.

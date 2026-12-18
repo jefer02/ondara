@@ -263,7 +263,9 @@ class LibraryViewModel @Inject constructor(
     }
 
     private fun playAudioDocument(uri: Uri) = viewModelScope.launch {
-        val song = withContext(Dispatchers.IO) { runCatching { context.readAudioDocument(uri) } }
+        val song = player.pendingPlayback.load {
+            withContext(Dispatchers.IO) { runCatching { context.readAudioDocument(uri) } }
+        }
         song.onSuccess { player.play(listOf(it), context = PlaybackContext("Biblioteca", "Archivo local")) }
             .onFailure { setState { copy(notice = "No se pudo abrir el archivo de audio") } }
     }

@@ -14,6 +14,7 @@ import app.ondara.source.innertube.InnerTubeClient
 import app.ondara.source.innertube.YouTubeClient
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import java.util.concurrent.PriorityBlockingQueue
@@ -35,7 +36,6 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -51,7 +51,7 @@ private inline fun <T> resultOf(block: () -> T): Result<T> = try {
 }
 
 /**
- * Motor de respaldo: NewPipeExtractor (descifra `signatureCipher` y el parámetro `n` ejecutando
+ * Motor de YouTube: NewPipeExtractor (descifra `signatureCipher` y el parámetro `n` ejecutando
  * el JS del reproductor con Rhino). Sus cachés estáticas se acceden en un hilo dedicado.
  */
 class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoStreamStrategy, VideoSearchStrategy {
@@ -75,9 +75,9 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         throw e
     } catch (e: ContentNotAvailableException) {
         throw e
-    } catch (e: ReCaptchaException) {
-        throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        // Ante limitación, DNS o timeout no se invalida el JS ni se repite la petición inmediatamente.
+        if (generateSequence<Throwable>(e) { it.cause }.any { it is java.io.IOException }) throw e
         refresh()
         load()
     }
@@ -227,7 +227,9 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
             val call = client.newCall(builder.build())
             beforeRequest.get()?.invoke(call)
             call.execute().use { response ->
-                if (response.code == 429) throw ReCaptchaException("reCaptcha", request.url())
+                if (response.code == 429 || response.code in 500..599) {
+                    throw StreamHttpException(response.code, response.header("Retry-After"))
+                }
                 return Response(
                     response.code, response.message, response.headers.toMultimap(),
                     response.body.string(), response.request.url.toString(),
@@ -396,10 +398,16 @@ class ExtensionStrategy(private val http: HttpClient, private val endpoint: () -
     override suspend fun resolve(videoId: String, quality: AudioQuality): Result<ResolvedStream> = resultOf {
         val base = endpoint().trim().trimEnd('/')
         check(base.startsWith("https://") || base.startsWith("http://")) { "extensión no configurada" }
-        val json: JsonObject = http.get("$base/stream") {
-            parameter("videoId", videoId)
-            parameter("quality", quality.name)
-        }.body()
+        val json: JsonObject = try {
+            http.get("$base/stream") {
+                parameter("videoId", videoId)
+                parameter("quality", quality.name)
+            }.body()
+        } catch (error: ResponseException) {
+            val code = error.response.status.value
+            if (code == 429 || code in 500..599) throw StreamHttpException(code, error.response.headers["Retry-After"])
+            throw error
+        }
         val url = json["url"].string ?: error("la extensión no devolvió url")
         ResolvedStream(
             videoId = videoId,
