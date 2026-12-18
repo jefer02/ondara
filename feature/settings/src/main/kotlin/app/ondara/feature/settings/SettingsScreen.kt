@@ -1,5 +1,10 @@
 package app.ondara.feature.settings
 
+import app.ondara.core.designsystem.component.OndaraTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.ondara.core.designsystem.component.OndaraDialog
+import app.ondara.core.model.AccountsState
+import app.ondara.core.model.PersonalizationSettings
 import android.content.pm.ApplicationInfo
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +42,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.designsystem.theme.PerformanceMode
 import app.ondara.core.designsystem.theme.labelEs
 import app.ondara.core.model.AudioQuality
+import app.ondara.core.model.UserSettings
 import app.ondara.core.model.PerformanceReason
 import app.ondara.core.model.PerformanceStatus
 import app.ondara.core.ui.CollectEffects
@@ -45,7 +51,7 @@ import app.ondara.core.ui.Nav
 
 private enum class Dialog {
     NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
-    STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY, DOWNLOAD_LIMIT, STORAGE_LIMIT,
+    STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY, DOWNLOAD_LIMIT, STORAGE_LIMIT, RESET_TASTE,
 }
 
 @Composable
@@ -56,6 +62,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     val context = LocalContext.current
     val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     var dialog by remember { mutableStateOf(Dialog.NONE) }
+    var query by rememberSaveable { mutableStateOf("") }
     var pendingCsv by remember { mutableStateOf<String?>(null) }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
     var exportBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -97,6 +104,13 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     }
 
     ScreenScaffold("Ajustes", modifier, onBack = { onNavigate(Nav.Back) }) {
+        item(key = "settings-search", contentType = "search") {
+            OndaraTextField(
+                query, { query = it },
+                Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
+                placeholder = "Buscar en Ajustes", leading = OndaraIcons.Search,
+            )
+        }
         state.busy?.let { busy ->
             item(key = "busy", contentType = "progress") {
                 Column(Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm)) {
@@ -105,12 +119,71 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 }
             }
         }
-        section("Apariencia")
-        item(key = "setting-1", contentType = "setting") {
+        section("Cuentas y fuentes", query)
+        setting("accounts", query, "Cuentas conectadas YouTube Music Spotify") {
+            val youtube = state.accounts.youtube.joinToString(", ") { it.name }.ifBlank { "sin conectar" }
+            val spotify = state.accounts.spotify?.name ?: "sin conectar"
+            SettingRow("Cuentas conectadas", subtitle = "YouTube Music: $youtube · Spotify: $spotify",
+                icon = OndaraIcons.Person,
+                onClick = { onNavigate(Nav.Account) })
+        }
+        setting("profile", query, "profile Perfil") {
+            SettingRow("Perfil",
+                icon = OndaraIcons.Person,
+                onClick = { onNavigate(Nav.Profile) })
+        }
+        if (state.accounts.activeYouTube != null) {
+            setting("syncLikes", query, "syncLikes Sincronizar Me gusta con YouTube Music") {
+                SettingRow("Sincronizar Me gusta con YouTube Music",
+                icon = OndaraIcons.Star) {
+                    OndaraSwitch(settings.syncLikes, { v -> update { it.copy(syncLikes = v) } })
+                }
+            }
+        }
+        if (state.accounts.spotify != null) {
+            setting("unmatched", query, "unmatched Canciones de Spotify sin coincidencia") {
+                SettingRow("Canciones de Spotify sin coincidencia",
+                icon = OndaraIcons.Spotify,
+                    onClick = { onNavigate(Nav.Unmatched) })
+            }
+        }
+        setting("servers", query, "servers Servidores y extensiones Navidrome, Jellyfin, Subsonic… streaming sin pérdida") {
+            SettingRow("Servidores y extensiones", subtitle = "Navidrome, Jellyfin, Subsonic… streaming sin pérdida",
+                icon = OndaraIcons.Library,
+                onClick = { onNavigate(Nav.Servers) })
+        }
+
+        personalizationSection(query, settings.personalization, state.accounts, { transform ->
+            update { it.copy(personalization = transform(it.personalization)) }
+        }, onRefresh = { viewModel.onEvent(SettingsEvent.RefreshRecommendations) }, onReset = { dialog = Dialog.RESET_TASTE })
+
+        section("Importación", query)
+        setting("import-card", query, "Mostrar tarjeta de importación en Biblioteca") { SettingRow("Mostrar tarjeta de importación en Biblioteca", trailing = {
+            OndaraSwitch(!settings.importBannerDismissed, { shown -> update { it.copy(importBannerDismissed = !shown) } })
+        }) }
+        setting("setting-12", query, "Importar playlist de YouTube Music Pega el enlace de la playlist") {
+            SettingRow("Importar playlist de YouTube Music", subtitle = "Pega el enlace de la playlist",
+                icon = OndaraIcons.Import,
+                onClick = { dialog = Dialog.YT_URL }) }
+        setting("setting-13", query, "Importar CSV (Spotify / Exportify) Columnas de título y artista text/*") {
+            SettingRow("Importar CSV (Spotify / Exportify)", subtitle = "Columnas de título y artista",
+                icon = OndaraIcons.Import,
+                onClick = { openCsv.launch(arrayOf("text/*", "application/csv", "application/octet-stream")) }) }
+        setting("setting-14", query, "País del contenido") {
+            SettingRow("País del contenido", subtitle = "${settings.contentCountry} · idioma ${settings.contentLanguage}",
+                icon = OndaraIcons.Home,
+                onClick = { dialog = Dialog.COUNTRY }) }
+        setting("setting-15", query, "Servidor de extensión de audio Desactivado · se usa YouTube") {
+            SettingRow("Servidor de extensión de audio", subtitle = settings.extensionEndpoint.ifBlank { "Desactivado · se usa YouTube" },
+                icon = OndaraIcons.Bolt,
+                onClick = { dialog = Dialog.EXTENSION }) }
+
+        section("Apariencia", query)
+        setting("setting-1", query, "Temas Galería, editor y temas compartidos") {
             SettingRow("Temas", subtitle = "Galería, editor y temas compartidos",
                 icon = OndaraIcons.Palette,
                 onClick = { onNavigate(Nav.Themes) }) }
-        item(key = "appearance", contentType = "setting") {
+        setting("appearance", query, "appearance Modo claro u oscuro En los temas que tienen versión clara, como Ondara") {
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
                 SettingRow("Modo claro u oscuro", subtitle = "En los temas que tienen versión clara, como Ondara", icon = OndaraIcons.Palette)
                 Row(
@@ -123,7 +196,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 }
             }
         }
-        item(key = "performance", contentType = "setting") {
+        setting("performance", query, "performance Modo ligero") {
             Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
                 SettingRow("Modo ligero", subtitle = buildString {
                     append("Nivel: ${state.performance.tier.labelEs}")
@@ -144,75 +217,71 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 if (debuggable) PerformanceDetails(state.performance)
             }
         }
-        item(key = "blur-disabled", contentType = "setting") {
+        setting("blur-disabled", query, "blur-disabled Desactivar desenfoque") {
             SettingRow("Desactivar desenfoque", icon = OndaraIcons.Palette) {
                 OndaraSwitch(settings.blurDisabled, { value -> update { it.copy(blurDisabled = value) } })
             }
         }
-        item(key = "setting-2", contentType = "setting") {
+        setting("setting-2", query, "Showcase de componentes Todo el sistema de diseño con el tema activo") {
             SettingRow("Showcase de componentes", subtitle = "Todo el sistema de diseño con el tema activo",
                 icon = OndaraIcons.Wave,
                 onClick = { onNavigate(Nav.Showcase) }) }
-        item(key = "setting-3", contentType = "setting") {
+        setting("setting-3", query, "Vibración sutil Hápticos al reproducir, saltar y deslizar") {
             SettingRow("Vibración sutil", subtitle = "Hápticos al reproducir, saltar y deslizar",
                 icon = OndaraIcons.Bolt) { OndaraSwitch(settings.haptics, { v -> update { it.copy(haptics = v) } }) } }
 
         if (supportsDither) {
-            item(key = "dither", contentType = "setting") {
+            setting("dither", query, "dither Portadas tramadas") {
                 SettingRow("Portadas tramadas",
                 icon = OndaraIcons.Palette) {
                     OndaraSwitch(settings.ditherArtwork, { v -> update { it.copy(ditherArtwork = v) } })
                 }
             }
         }
-        item(key = "player", contentType = "setting") {
+        setting("player", query, "player Reproductor Layout, vídeo de fondo") {
             SettingRow("Reproductor", subtitle = "Layout, vídeo de fondo",
                 icon = OndaraIcons.Play,
                 onClick = { onNavigate(Nav.PlayerSettings) })
         }
-        item(key = "translation", contentType = "setting") {
+        setting("translation", query, "translation Traducir letras Usa el traductor de Google; el texto de la letra se envía a sus servidores") {
             SettingRow("Traducir letras", subtitle = "Usa el traductor de Google; el texto de la letra se envía a sus servidores",
                 icon = OndaraIcons.Translate) {
                 OndaraSwitch(settings.translateLyrics, { v -> update { it.copy(translateLyrics = v) } })
             }
         }
 
-        section("Reproducción")
-        item(key = "setting-4", contentType = "setting") {
-            SettingRow("Calidad de streaming", subtitle = "Wi-Fi: ${qualityLabel(settings.streamQuality)} · Datos: ${qualityLabel(settings.streamQualityMobile)}",
+        section("Reproducción", query)
+        setting("setting-4", query, "Calidad de streaming Wi-Fi datos audio") {
+            SettingRow("Calidad de streaming", subtitle = "Wi-Fi: ${settings.streamQualityLabel(wifi = true)} · Datos: ${settings.streamQualityLabel(wifi = false)}",
                 icon = OndaraIcons.Wave,
                 onClick = { dialog = Dialog.STREAM_QUALITY }) }
-        item(key = "setting-5", contentType = "setting") {
+        setting("setting-5", query, "Transiciones") {
             SettingRow("Transiciones", icon = OndaraIcons.Shuffle, onClick = { onNavigate(Nav.CrossmixSettings) })
         }
-        item(key = "setting-6", contentType = "setting") {
+        setting("setting-6", query, "Normalizar volumen Iguala la sonoridad entre canciones") {
             SettingRow("Normalizar volumen", subtitle = "Iguala la sonoridad entre canciones",
                 icon = OndaraIcons.Equalizer) { OndaraSwitch(settings.normalizeVolume, { v -> update { it.copy(normalizeVolume = v) } }) } }
-        item(key = "setting-7", contentType = "setting") {
+        setting("setting-7", query, "Saltar silencios") {
             SettingRow("Saltar silencios",
                 icon = OndaraIcons.Next) { OndaraSwitch(settings.skipSilence, { v -> update { it.copy(skipSilence = v) } }) } }
-        item(key = "setting-8", contentType = "setting") {
+        setting("setting-8", query, "Ondara Flow Radio infinita cuando se acaba la cola") {
             SettingRow("Ondara Flow", subtitle = "Radio infinita cuando se acaba la cola",
                 icon = OndaraIcons.Radio) { OndaraSwitch(settings.ondaraFlow, { v -> update { it.copy(ondaraFlow = v) } }) } }
 
-        item(key = "servers", contentType = "setting") {
-            SettingRow("Servidores y extensiones", subtitle = "Navidrome, Jellyfin, Subsonic… streaming sin pérdida",
-                icon = OndaraIcons.Library,
-                onClick = { onNavigate(Nav.Servers) })
-        }
-        item(key = "audio-engine", contentType = "setting") {
+        section("Audio y salida", query)
+        setting("audio-engine", query, "Motor de audio salida DAC USB bit-perfect") {
             SettingRow("Motor de audio", subtitle = state.audioEngineSummary,
                 icon = OndaraIcons.Equalizer,
                 onClick = { onNavigate(Nav.AudioEngine) })
         }
-        item(key = "audio-effects", contentType = "setting") {
+        setting("audio-effects", query, "audio-effects Ecualizador y efectos Curva por salida de audio, AutoEQ, espacialidad y efectos") {
             SettingRow("Ecualizador y efectos", subtitle = "Curva por salida de audio, AutoEQ, espacialidad y efectos",
                 icon = OndaraIcons.Equalizer,
                 onClick = { onNavigate(Nav.AudioEffects) })
         }
 
-        section("Descargas")
-        item(key = "download-usage", contentType = "setting") {
+        section("Descargas y almacenamiento", query)
+        setting("download-usage", query, "Uso de descargas espacio almacenamiento") {
             val usage = state.downloads
             val used = android.text.format.Formatter.formatFileSize(context, usage.bytes)
             val count = if (usage.hasSongLimit) "${usage.songs} de ${usage.limitSongs}" else "${usage.songs}"
@@ -223,7 +292,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
             SettingRow("Uso de descargas", subtitle = "$count canciones · $used$warning", icon = OndaraIcons.Download)
         }
-        item(key = "download-limit", contentType = "setting") {
+        setting("download-limit", query, "Límite de canciones descargas") {
             SettingRow(
                 "Límite de canciones",
                 subtitle = if (state.downloads.hasSongLimit) "Hasta ${state.downloads.limitSongs} por dispositivo" else "Sin límite",
@@ -231,7 +300,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 onClick = { dialog = Dialog.DOWNLOAD_LIMIT },
             )
         }
-        item(key = "download-storage-limit", contentType = "setting") {
+        setting("download-storage-limit", query, "download-storage-limit Tope de almacenamiento Sin tope") {
             SettingRow(
                 "Tope de almacenamiento",
                 subtitle = if (state.downloads.hasByteLimit) android.text.format.Formatter.formatFileSize(context, state.downloads.limitBytes) else "Sin tope",
@@ -239,118 +308,72 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
                 onClick = { dialog = Dialog.STORAGE_LIMIT },
             )
         }
-        item(key = "setting-11", contentType = "setting") {
+        setting("setting-11", query, "Calidad de descarga") {
             SettingRow("Calidad de descarga", subtitle = qualityLabel(settings.downloadQuality),
                 icon = OndaraIcons.Download,
                 onClick = { dialog = Dialog.DOWNLOAD_QUALITY }) }
 
-        item(key = "download-wifi", contentType = "setting") {
+        setting("download-wifi", query, "download-wifi Solo con Wi-Fi Descargar en redes sin coste medido") {
             SettingRow("Solo con Wi-Fi", subtitle = "Descargar en redes sin coste medido", icon = OndaraIcons.Download) {
                 OndaraSwitch(settings.downloadsWifiOnly, { value -> update { it.copy(downloadsWifiOnly = value) } })
             }
         }
-        item(key = "download-offline", contentType = "setting") {
+        setting("download-offline", query, "download-offline Modo sin conexión Reproduce y navega solo lo descargado; no se usa la red") {
             SettingRow("Modo sin conexión", subtitle = "Reproduce y navega solo lo descargado; no se usa la red", icon = OndaraIcons.Download) {
                 OndaraSwitch(settings.offlineMode, { value -> viewModel.onEvent(SettingsEvent.SetOffline(value)) })
             }
         }
-        item(key = "download-auto", contentType = "setting") {
+        setting("download-auto", query, "download-auto Descargar «Tus me gusta» Al marcar el corazón, la canción se descarga sola") {
             SettingRow("Descargar «Tus me gusta»", subtitle = "Al marcar el corazón, la canción se descarga sola", icon = OndaraIcons.Heart) {
                 OndaraSwitch(settings.autoDownloadLikes, { value -> update { it.copy(autoDownloadLikes = value) } })
             }
         }
 
-        section("Cuentas")
-        item(key = "accounts", contentType = "setting") {
-            val youtube = state.accounts.youtube.joinToString(", ") { it.name }.ifBlank { "sin conectar" }
-            val spotify = state.accounts.spotify?.name ?: "sin conectar"
-            SettingRow("Cuentas conectadas", subtitle = "YouTube Music: $youtube · Spotify: $spotify",
-                icon = OndaraIcons.Person,
-                onClick = { onNavigate(Nav.Account) })
-        }
-        item(key = "profile", contentType = "setting") {
-            SettingRow("Perfil",
-                icon = OndaraIcons.Person,
-                onClick = { onNavigate(Nav.Profile) })
-        }
-        if (state.accounts.activeYouTube != null) {
-            item(key = "syncLikes", contentType = "setting") {
-                SettingRow("Sincronizar Me gusta con YouTube Music",
-                icon = OndaraIcons.Star) {
-                    OndaraSwitch(settings.syncLikes, { v -> update { it.copy(syncLikes = v) } })
-                }
-            }
-        }
-        if (state.accounts.spotify != null) {
-            item(key = "unmatched", contentType = "setting") {
-                SettingRow("Canciones de Spotify sin coincidencia",
-                icon = OndaraIcons.Spotify,
-                    onClick = { onNavigate(Nav.Unmatched) })
-            }
-        }
-        section("Importación")
-        item { SettingRow("Mostrar tarjeta de importación en Biblioteca", trailing = {
-            OndaraSwitch(!settings.importBannerDismissed, { shown -> update { it.copy(importBannerDismissed = !shown) } })
-        }) }
-        item(key = "setting-12", contentType = "setting") {
-            SettingRow("Importar playlist de YouTube Music", subtitle = "Pega el enlace de la playlist",
-                icon = OndaraIcons.Import,
-                onClick = { dialog = Dialog.YT_URL }) }
-        item(key = "setting-13", contentType = "setting") {
-            SettingRow("Importar CSV (Spotify / Exportify)", subtitle = "Columnas de título y artista",
-                icon = OndaraIcons.Import,
-                onClick = { openCsv.launch(arrayOf("text/*", "application/csv", "application/octet-stream")) }) }
-        item(key = "setting-14", contentType = "setting") {
-            SettingRow("País del contenido", subtitle = "${settings.contentCountry} · idioma ${settings.contentLanguage}",
-                icon = OndaraIcons.Home,
-                onClick = { dialog = Dialog.COUNTRY }) }
-        item(key = "setting-15", contentType = "setting") {
-            SettingRow("Servidor de extensión de audio", subtitle = settings.extensionEndpoint.ifBlank { "Desactivado · se usa YouTube" },
-                icon = OndaraIcons.Bolt,
-                onClick = { dialog = Dialog.EXTENSION }) }
-
-        section("Copia de seguridad")
-        item(key = "setting-16", contentType = "setting") {
+        section("Copia de seguridad", query)
+        setting("setting-16", query, "Exportar backup Biblioteca y ajustes en JSON, con cifrado opcional") {
             SettingRow("Exportar backup", subtitle = "Biblioteca y ajustes en JSON, con cifrado opcional",
                 icon = OndaraIcons.Share,
                 onClick = { dialog = Dialog.EXPORT_PASSWORD }) }
-        item(key = "setting-17", contentType = "setting") {
+        setting("setting-17", query, "Restaurar backup application/json application/octet-stream") {
             SettingRow("Restaurar backup",
                 icon = OndaraIcons.Import,
                 onClick = { openBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) }
 
-        item(key = "tutorial", contentType = "setting") {
-            SettingRow("Ver tutorial", subtitle = "Los gestos del reproductor, paso a paso",
-                icon = OndaraIcons.Play, onClick = { onNavigate(Nav.Tutorial) }) }
-        item(key = "updates", contentType = "setting") {
-            SettingRow("Buscar actualizaciones", subtitle = "Comprueba si hay una nueva versión de Ondara",
-                icon = OndaraIcons.Download,
-                onClick = { onNavigate(Nav.CheckUpdates) })
-        }
-        item(key = "about", contentType = "setting") {
-            SettingRow("Acerca de Ondara",
-                icon = OndaraIcons.Info,
-                onClick = { onNavigate(Nav.About) })
-        }
-        section("Privacidad")
-        item(key = "setting-18", contentType = "setting") {
+        section("Privacidad", query)
+        setting("setting-18", query, "Informes de fallos Desactivado por defecto. Guarda los informes en este dispositivo para consultarlos en Último fallo. Se aplica al reiniciar.") {
             SettingRow("Informes de fallos", subtitle = "Desactivado por defecto. Guarda los informes en este dispositivo para consultarlos en Último fallo. Se aplica al reiniciar.",
                 icon = OndaraIcons.Check) {
                 OndaraSwitch(settings.crashReports, { v -> update { it.copy(crashReports = v) } })
             }
         }
-        item(key = "last-crash", contentType = "setting") {
+        setting("last-crash", query, "last-crash Último fallo") {
             SettingRow("Último fallo", icon = OndaraIcons.Info, onClick = { onNavigate(Nav.LastCrash) })
         }
-        item(key = "setting-19", contentType = "setting") {
+        if (query.isBlank()) item(key = "setting-19", contentType = "setting") {
             Text(
                 "Ondara no incluye telemetría ni anuncios. No aloja contenido: reproduce enlaces públicos de YouTube Music, que pertenecen a sus dueños. " +
                     "Apoya a los artistas. Software libre bajo GPL-3.0.",
                 Modifier.padding(OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted, maxLines = 8,
             )
         }
-        section("Depuración")
-        item(key = "perf-overlay", contentType = "setting") {
+
+        section("Ayuda e información", query)
+        setting("tutorial", query, "tutorial Ver tutorial Los gestos del reproductor, paso a paso") {
+            SettingRow("Ver tutorial", subtitle = "Los gestos del reproductor, paso a paso",
+                icon = OndaraIcons.Play, onClick = { onNavigate(Nav.Tutorial) }) }
+        setting("updates", query, "updates Buscar actualizaciones Comprueba si hay una nueva versión de Ondara") {
+            SettingRow("Buscar actualizaciones", subtitle = "Comprueba si hay una nueva versión de Ondara",
+                icon = OndaraIcons.Download,
+                onClick = { onNavigate(Nav.CheckUpdates) })
+        }
+        setting("about", query, "about Acerca de Ondara") {
+            SettingRow("Acerca de Ondara",
+                icon = OndaraIcons.Info,
+                onClick = { onNavigate(Nav.About) })
+        }
+
+        section("Depuración", query)
+        setting("perf-overlay", query, "perf-overlay Superposición de FPS y tirones") {
             SettingRow("Superposición de FPS y tirones", icon = OndaraIcons.Wave) {
                 OndaraSwitch(settings.perfOverlay, { value -> update { it.copy(perfOverlay = value) } })
             }
@@ -359,6 +382,15 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
 
     when (dialog) {
         Dialog.NONE -> Unit
+        Dialog.RESET_TASTE -> OndaraDialog(
+            "Restablecer perfil musical", { dialog = Dialog.NONE }, "Restablecer",
+            {
+                dialog = Dialog.NONE
+                viewModel.onEvent(SettingsEvent.ResetTaste)
+            },
+            text = "Las recomendaciones dejarán de usar lo que has escuchado hasta ahora y tus «No me interesa». " +
+                "El historial, los favoritos y las playlists no se borran.",
+        )
         Dialog.YT_URL -> NameDialog("Importar de YouTube Music", "Importar", { dialog = Dialog.NONE }, placeholder = "https://music.youtube.com/playlist?list=…") {
             dialog = Dialog.NONE
             viewModel.onEvent(SettingsEvent.ImportYouTube(it))
@@ -412,41 +444,57 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
             }
         }
         Dialog.STREAM_QUALITY -> OndaraSheet({ dialog = Dialog.NONE }, title = "Calidad de streaming") {
-            SettingRow("Calidad con Wi-Fi", subtitle = qualityLabel(settings.streamQuality), onClick = { dialog = Dialog.WIFI_QUALITY })
-            SettingRow("Calidad con datos", subtitle = qualityLabel(settings.streamQualityMobile), onClick = { dialog = Dialog.MOBILE_QUALITY })
+            SettingRow("Calidad con Wi-Fi", subtitle = settings.streamQualityLabel(wifi = true), onClick = { dialog = Dialog.WIFI_QUALITY })
+            SettingRow("Calidad con datos", subtitle = settings.streamQualityLabel(wifi = false), onClick = { dialog = Dialog.MOBILE_QUALITY })
         }
-        Dialog.WIFI_QUALITY, Dialog.MOBILE_QUALITY, Dialog.DOWNLOAD_QUALITY -> {
-            val target = dialog
-            val (title, current) = when (target) {
-                Dialog.WIFI_QUALITY -> "Calidad con Wi-Fi" to settings.streamQuality
-                Dialog.MOBILE_QUALITY -> "Calidad con datos" to settings.streamQualityMobile
-                else -> "Calidad de descarga" to settings.downloadQuality
+        Dialog.WIFI_QUALITY, Dialog.MOBILE_QUALITY -> {
+            val wifi = dialog == Dialog.WIFI_QUALITY
+            OndaraSheet({ dialog = Dialog.NONE }, title = if (wifi) "Calidad con Wi-Fi" else "Calidad con datos") {
+                StreamQualityRows(settings, wifi, ::update) { dialog = Dialog.NONE }
             }
-            OndaraSheet({ dialog = Dialog.NONE }, title = title) {
-                SettingsViewModel.QUALITIES.forEach { (quality, label, details) ->
-                    SettingRow(
-                        label, subtitle = details,
-                        icon = OndaraIcons.Check.takeIf { quality == current },
-                        onClick = {
-                            update {
-                                when (target) {
-                                    Dialog.WIFI_QUALITY -> it.copy(streamQuality = quality)
-                                    Dialog.MOBILE_QUALITY -> it.copy(streamQualityMobile = quality)
-                                    else -> it.copy(downloadQuality = quality)
-                                }
-                            }
-                            dialog = Dialog.NONE
-                        },
-                    )
-                }
+        }
+        Dialog.DOWNLOAD_QUALITY -> OndaraSheet({ dialog = Dialog.NONE }, title = "Calidad de descarga") {
+            SettingsViewModel.QUALITIES.forEach { (quality, label, details) ->
+                SettingRow(label, subtitle = details, icon = OndaraIcons.Check.takeIf { quality == settings.downloadQuality }, onClick = {
+                    update { it.copy(downloadQuality = quality) }
+                    dialog = Dialog.NONE
+                })
             }
         }
     }
 }
 
+internal fun UserSettings.streamQualityLabel(wifi: Boolean): String {
+    val automatic = if (wifi) automaticStreamQuality else automaticStreamQualityMobile
+    return if (automatic) "Automático" else qualityLabel(if (wifi) streamQuality else streamQualityMobile)
+}
+
+@Composable
+internal fun StreamQualityRows(
+    settings: UserSettings, wifi: Boolean, update: ((UserSettings) -> UserSettings) -> Unit, dismiss: () -> Unit,
+) {
+    val automatic = if (wifi) settings.automaticStreamQuality else settings.automaticStreamQualityMobile
+    val current = if (wifi) settings.streamQuality else settings.streamQualityMobile
+    SettingRow("Automático", subtitle = "Adapta la calidad de YouTube Music a la conexión al iniciar cada canción.",
+        icon = OndaraIcons.Check.takeIf { automatic }, onClick = {
+            update { if (wifi) it.copy(automaticStreamQuality = true) else it.copy(automaticStreamQualityMobile = true) }
+            dismiss()
+        })
+    SettingsViewModel.QUALITIES.forEach { (quality, label, details) ->
+        SettingRow(label, subtitle = details, icon = OndaraIcons.Check.takeIf { !automatic && quality == current }, onClick = {
+            update {
+                if (wifi) it.copy(streamQuality = quality, automaticStreamQuality = false)
+                else it.copy(streamQualityMobile = quality, automaticStreamQualityMobile = false)
+            }
+            dismiss()
+        })
+    }
+}
+
 internal fun qualityLabel(quality: AudioQuality) = SettingsViewModel.QUALITIES.first { it.quality == quality }.label
 
-internal fun LazyListScope.section(title: String) {
+internal fun LazyListScope.section(title: String, query: String = "") {
+    if (query.isNotBlank()) return
     item(key = "section-$title", contentType = "section") {
         Spacer(Modifier.height(OndaraTheme.spacing.lg))
         Label(title, Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm), color = OndaraTheme.colors.accent)
@@ -475,4 +523,77 @@ private fun PerformanceDetails(status: PerformanceStatus) {
         "${status.tier.labelEs} · $reason · $automatic\nRendimiento: $metrics (presupuesto $budget)",
         Modifier.padding(horizontal = OndaraTheme.spacing.screen), style = OndaraTheme.type.caption, maxLines = 5,
     )
+}
+
+/**
+ * Fila de ajuste que se oculta si [query] no coincide con su título, descripción o palabras clave. La comparación
+ * ignora mayúsculas y tildes. O(l) por fila.
+ */
+internal fun LazyListScope.setting(key: String, query: String, words: String, content: @Composable () -> Unit) {
+    if (query.isNotBlank() && !normalizeSearch(words).contains(normalizeSearch(query.trim()))) return
+    item(key = key, contentType = "setting") { content() }
+}
+
+private fun normalizeSearch(text: String): String =
+    java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+/**
+ * Personalización (v9): fuentes del perfil musical, aprendizaje del historial y nivel de descubrimiento. Los gustos son
+ * independientes del tema visual. Todo se calcula en el dispositivo.
+ */
+private fun LazyListScope.personalizationSection(
+    query: String,
+    prefs: PersonalizationSettings,
+    accounts: AccountsState,
+    update: ((PersonalizationSettings) -> PersonalizationSettings) -> Unit,
+    onRefresh: () -> Unit,
+    onReset: () -> Unit,
+) {
+    section("Personalización", query)
+    setting("taste-history", query, "taste-history Aprender de lo que escucho Usa el historial de este dispositivo para Inicio, mixes y Ondara Flow") {
+        SettingRow(
+            "Aprender de lo que escucho", subtitle = "Usa el historial de este dispositivo para Inicio, mixes y Ondara Flow",
+            icon = OndaraIcons.Wave,
+        ) { OndaraSwitch(prefs.learnFromHistory, { v -> update { it.copy(learnFromHistory = v) } }) }
+    }
+    setting("taste-youtube", query, "Usar mi biblioteca de YouTube Music personalización") {
+        SettingRow(
+            "Usar mi biblioteca de YouTube Music",
+            subtitle = if (accounts.youtube.isEmpty()) "Sin cuenta conectada" else "Me gusta, playlists y suscripciones importadas",
+            icon = OndaraIcons.Library,
+        ) { OndaraSwitch(prefs.useYouTubeLibrary, { v -> update { it.copy(useYouTubeLibrary = v) } }) }
+    }
+    setting("taste-spotify", query, "Usar mi biblioteca de Spotify personalización") {
+        SettingRow(
+            "Usar mi biblioteca de Spotify",
+            subtitle = if (accounts.spotify == null) "Sin cuenta conectada" else "Canciones guardadas, playlists y artistas seguidos importados",
+            icon = OndaraIcons.Spotify,
+        ) { OndaraSwitch(prefs.useSpotifyLibrary, { v -> update { it.copy(useSpotifyLibrary = v) } }) }
+    }
+    setting("taste-discovery", query, "taste-discovery Nivel de descubrimiento Cuánta música nueva mezclan las recomendaciones") {
+        Column(Modifier.padding(vertical = OndaraTheme.spacing.xs)) {
+            SettingRow("Nivel de descubrimiento", subtitle = "Cuánta música nueva mezclan las recomendaciones", icon = OndaraIcons.Bolt)
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = OndaraTheme.spacing.screen),
+                horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+            ) {
+                listOf(
+                    PersonalizationSettings.DISCOVERY_LOW to "Lo conocido",
+                    PersonalizationSettings.DISCOVERY_BALANCED to "Equilibrado",
+                    PersonalizationSettings.DISCOVERY_HIGH to "Mucho nuevo",
+                ).forEach { (level, label) ->
+                    OndaraChip(label, prefs.discovery == level, { update { it.copy(discovery = level) } })
+                }
+            }
+        }
+    }
+    setting("taste-refresh", query, "taste-refresh Actualizar recomendaciones Recalcula Inicio y los mixes ahora") {
+        SettingRow("Actualizar recomendaciones", subtitle = "Recalcula Inicio y los mixes ahora", icon = OndaraIcons.Wave, onClick = onRefresh)
+    }
+    setting("taste-reset", query, "taste-reset Restablecer perfil musical Empieza de cero sin borrar historial ni biblioteca") {
+        SettingRow(
+            "Restablecer perfil musical", subtitle = "Empieza de cero sin borrar historial ni biblioteca",
+            icon = OndaraIcons.Info, onClick = onReset,
+        )
+    }
 }

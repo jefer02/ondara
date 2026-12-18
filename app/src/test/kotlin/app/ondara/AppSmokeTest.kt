@@ -154,9 +154,13 @@ class AppSmokeTest {
         scrollUntilComposed(hasText("Ajustes"))
         compose.onNodeWithText("Ajustes").performClick()
         settle()
-        compose.onNodeWithText("Calidad de streaming").assertIsDisplayed()
+        // Ajustes empieza por el buscador; la calidad y los temas quedan más abajo en sus grupos.
+        compose.onNodeWithText("Buscar en Ajustes").assertIsDisplayed()
         shot("settings_ondara")
+        scrollUntilComposed(hasText("Calidad de streaming"))
+        compose.onNodeWithText("Calidad de streaming").assertExists()
 
+        scrollUntilComposed(hasText("Temas"))
         compose.onNodeWithText("Temas").performClick()
         settle()
         shot("themes_gallery")

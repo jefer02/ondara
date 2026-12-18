@@ -46,6 +46,8 @@ class PlaybackService : MediaLibraryService() {
 
     @Inject lateinit var library: LibraryRepository
 
+    @Inject lateinit var factory: PlayerFactory
+
     @Inject lateinit var routes: app.ondara.playback.audio.AudioRouteMonitorImpl
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -61,6 +63,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        factory.network.start()
         controller.onPlaybackServiceCreated()
         // Teclas de volumen y barra del sistema → DAC mientras el driver propio lo tiene (DacVolumePlayer).
         val volumeStates = combine(routes.dacVolume.state, routes.usbDirect) { volume, direct ->
@@ -92,6 +95,7 @@ class PlaybackService : MediaLibraryService() {
         mediaButtons.cancel()
         controller.onPlayerReplaced = null
         session?.release()
+        factory.network.stop()
         controller.onPlaybackServiceDestroyed()
         routes.release()
         session = null

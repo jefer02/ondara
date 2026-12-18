@@ -1,5 +1,11 @@
 package app.ondara.core.domain
 
+import app.ondara.core.domain.taste.Candidate
+import app.ondara.core.domain.taste.CandidateOrigin
+import app.ondara.core.domain.taste.ListeningContext
+import app.ondara.core.domain.taste.RankingWeights
+import app.ondara.core.domain.taste.RecommendationRanker
+import app.ondara.core.domain.taste.TasteRepository
 import app.ondara.core.model.Song
 import javax.inject.Inject
 import kotlin.random.Random
@@ -19,6 +25,7 @@ import kotlinx.coroutines.flow.first
 class BuildFlowQueueUseCase @Inject constructor(
     private val catalog: CatalogRepository,
     private val library: LibraryRepository,
+    private val taste: TasteRepository? = null,
 ) {
     internal var random: Random = Random.Default
 
@@ -42,7 +49,29 @@ class BuildFlowQueueUseCase @Inject constructor(
             picker.block(recent.take(PROTECTED_WINDOW))
             picker.append(recent.drop(PROTECTED_WINDOW).asReversed())
         }
-        return picker.out
+        return personalize(base, picker.out)
+    }
+
+    /**
+     * v9: reordena las candidatas con el perfil musical. Pesos de Flow ≈ 60 % sesión (relacionadas + contexto),
+     * 25 % perfil (artistas, recientes, biblioteca) y 15 % descubrimiento. Quita «No me interesa» y canciones
+     * saltadas a menudo, y evita ráfagas del mismo artista (MMR). Sin perfil o si falla, conserva el orden. O(k·n).
+     */
+    private suspend fun personalize(seed: Song, songs: List<Song>): List<Song> {
+        if (songs.size < 2) return songs
+        val profile = try {
+            taste?.profile() ?: return songs
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return songs
+        }
+        if (profile.isEmpty) return songs
+        val seedArtist = seed.artists.firstOrNull()?.name?.let(::artistKey)
+        val context = ListeningContext(sessionArtists = setOfNotNull(seedArtist))
+        val candidates = songs.mapIndexed { i, song -> Candidate(song, CandidateOrigin.SESSION, i, seed.artists.firstOrNull()?.name) }
+        val ranked = RecommendationRanker.rank(candidates, profile.copy(recentSongIds = emptySet()), songs.size, context = context, weights = FLOW_WEIGHTS)
+        return ranked.map { it.song }.ifEmpty { songs }
     }
 
     /** Ejecuta una lectura que puede fallar sin red; la cancelación se propaga. */
@@ -91,6 +120,9 @@ class BuildFlowQueueUseCase @Inject constructor(
     }
 
     private companion object {
+        val FLOW_WEIGHTS = RankingWeights(
+            artist = 0.12f, related = 0.45f, recent = 0.08f, genre = 0.05f, library = 0.05f, context = 0.15f, discovery = 0.10f, novelty = 0f,
+        )
         const val RECENT_WINDOW = 150
         const val PROTECTED_WINDOW = 30
         const val MAX_RADIOS = 3

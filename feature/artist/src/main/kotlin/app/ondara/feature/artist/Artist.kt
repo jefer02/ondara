@@ -22,6 +22,7 @@ import app.ondara.core.domain.*
 import app.ondara.core.model.*
 import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -108,7 +109,15 @@ class ArtistViewModel @Inject constructor(
         val page = state.value.page ?: return
         val seed = page.topSongs.firstOrNull() ?: return
         viewModelScope.launch {
-            val songs = runCatching { catalog.radio(seed.id, page.radioPlaylistId) }.getOrDefault(emptyList())
+            val songs = player.pendingPlayback.load {
+                try {
+                    catalog.radio(seed.id, page.radioPlaylistId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
             if (songs.isEmpty()) player.startRadio(seed) else player.play(songs, context = PlaybackContext("Artista", page.artist.name))
         }
     }

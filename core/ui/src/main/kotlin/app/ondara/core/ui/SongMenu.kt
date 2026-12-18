@@ -60,6 +60,7 @@ class SongActionsViewModel @Inject constructor(
     private val downloads: DownloadRepository,
     private val player: PlayerController,
     private val settings: SettingsRepository,
+    private val taste: app.ondara.core.domain.taste.TasteRepository? = null,
 ) : ViewModel() {
     val playlists = library.playlists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val favorites = library.favorites().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -93,6 +94,15 @@ class SongActionsViewModel @Inject constructor(
     fun addToLikes(songs: List<Song>) = viewModelScope.launch { songs.filterNot { it.isLocal }.forEach { library.addFavorite(it) } }
 
     fun createPlaylist(name: String, songs: List<Song>) = viewModelScope.launch { library.createPlaylist(name, songs) }
+
+    /** «No me interesa»: deja de recomendarse esta canción y sus otras versiones (v9). */
+    fun dislike(song: Song) = viewModelScope.launch { taste?.dislike(song) }
+
+    fun lessOfArtist(name: String) = viewModelScope.launch { taste?.lessOfArtist(name) }
+
+    fun moreLike(song: Song) = viewModelScope.launch { taste?.moreLike(song) }
+
+    val canTuneTaste: Boolean get() = taste != null
 
     /** Canciones de una playlist, para dibujar su mosaico de portadas en el selector. */
     fun playlistSongs(playlistId: String): Flow<List<Song>> = library.playlistSongs(playlistId)
@@ -168,6 +178,14 @@ fun SongMenuSheet(
         }
         song.album?.let { album -> MenuAction(OndaraIcons.Album, "Ir al álbum", { onDismiss(); onAlbum(album.id) }) }
         extra()
+        // Ajuste fino de recomendaciones (v9). Se guarda en el dispositivo; se deshace desde Ajustes › Personalización.
+        if (!song.isLocal && viewModel.canTuneTaste) {
+            MenuAction(OndaraIcons.Wave, "Recomendar más contenido similar", { viewModel.moreLike(song); onDismiss() })
+            MenuAction(OndaraIcons.Close, "No me interesa", { viewModel.dislike(song); onDismiss() })
+            song.artists.firstOrNull()?.let { artist ->
+                MenuAction(OndaraIcons.Close, "Recomendar menos a ${artist.name}", { viewModel.lessOfArtist(artist.name); onDismiss() })
+            }
+        }
     }
 }
 

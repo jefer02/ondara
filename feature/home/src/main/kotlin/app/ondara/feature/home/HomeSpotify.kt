@@ -28,12 +28,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ondara.core.designsystem.component.EmptyState
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.OndaraFlowCover
 import app.ondara.core.designsystem.component.SpotifyChip
+import app.ondara.core.designsystem.component.SpotifyGutter
 import app.ondara.core.designsystem.component.SpotifySectionTitle
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.component.pressable
@@ -87,23 +91,19 @@ internal fun SpotifyHomeContent(
         contentPadding = PaddingValues(bottom = LocalBottomInset.current + OndaraTheme.spacing.xxl),
     ) {
         item(key = "__spotify-home-header", contentType = "header") {
-            Column(Modifier.statusBarsPadding().padding(top = OndaraTheme.spacing.sm)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) })
-                    Spacer(Modifier.width(OndaraTheme.spacing.md))
-                    Text(
-                        "Inicio",
-                        style = OndaraTheme.type.display.copy(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
-                        maxLines = 1,
-                    )
-                }
+            // Spotify 2026: sin título «Inicio»; avatar y píldoras de filtro en la misma fila (REFERENCIAS_SPOTIFY §4.5).
+            Row(
+                Modifier.statusBarsPadding().padding(top = OndaraTheme.spacing.sm, bottom = OndaraTheme.spacing.sm).fillMaxWidth()
+                    .semantics { heading(); contentDescription = "Inicio" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spacer(Modifier.width(SpotifyGutter - OndaraTheme.spacing.xs))
+                AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) })
                 LazyRow(
-                    Modifier.padding(top = OndaraTheme.spacing.md),
-                    contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen),
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = OndaraTheme.spacing.xs, end = SpotifyGutter),
                     horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     items(HomeFeed.entries.toList(), key = { it.name }) { option ->
                         SpotifyChip(option.label, feed == option, { feed = option })
@@ -112,10 +112,10 @@ internal fun SpotifyHomeContent(
             }
         }
         if (state.loading && pool.isEmpty()) items(2, key = { "grid-skeleton-$it" }, contentType = { "skeleton" }) {
-            Row(Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm)) {
+            Row(Modifier.padding(horizontal = SpotifyGutter, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm)) {
                 repeat(2) {
                     androidx.compose.foundation.layout.Box(
-                        Modifier.weight(1f).height(56.dp).clip(OndaraTheme.shapes.small)
+                        Modifier.weight(1f).height(SpotifyTileHeight).clip(OndaraTheme.shapes.small)
                             .background(OndaraTheme.colors.surfaceHigh),
                     )
                 }
@@ -123,7 +123,7 @@ internal fun SpotifyHomeContent(
         }
         if (pool.isNotEmpty()) items(pool.chunked(2), key = { "grid-${it.first().key}" }, contentType = { "tile-row" }) { row ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = SpotifyGutter, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm),
             ) {
                 row.forEach { item ->
@@ -134,9 +134,13 @@ internal fun SpotifyHomeContent(
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        spotifyShelf("picks", "Elegido para ti", state.personal.topPicks.map { it.item }, open)
+        if (feed == HomeFeed.ALL || feed == HomeFeed.MUSIC) {
+            spotifyShelf("picks", "Elegido para ti", state.personal.topPicks.map { it.item }, open)
+            spotifyShelf("for-you", "Canciones que podrían gustarte", state.personal.forYou.map { MusicItem.SongItem(it.song) }, open)
+        }
         spotifyShelf("mixes", "Hecho para ti", state.personal.mixes.map { MusicItem.PlaylistItem(it) }, open)
         spotifyShelf("recent", "Escuchado recientemente", state.recent, open)
+        if (feed != HomeFeed.NEWS) spotifyShelf("forgotten", "Joyas olvidadas", state.personal.forgotten.map { MusicItem.SongItem(it) }, open)
         spotifyShelf("playlists", "Tus playlists", state.playlists.map { MusicItem.PlaylistItem(it) }, open)
         spotifyShelf("releases", "Lanzamientos recientes", releaseItems(state), open)
         spotifyShelf("stations", "Estaciones para ti", state.personal.stations.map { MusicItem.ArtistItem(it) }, open)
@@ -155,6 +159,9 @@ private fun List<MusicItem>.withOndaraFlow(): List<MusicItem> {
     return if (clean.isEmpty()) listOf(ondaraFlowItem()) else listOf(clean.first(), ondaraFlowItem()) + clean.drop(1)
 }
 
+/** Alto de los accesos rápidos 2×4 (48 dp medidos en la app de 2026). */
+private val SpotifyTileHeight = 48.dp
+
 private fun LazyListScope.spotifyShelf(
     key: String,
     title: String,
@@ -167,11 +174,11 @@ private fun LazyListScope.spotifyShelf(
         Column(Modifier.padding(bottom = OndaraTheme.spacing.lg)) {
             SpotifySectionTitle(title)
             LazyRow(
-                contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen),
+                contentPadding = PaddingValues(horizontal = SpotifyGutter),
                 horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md),
             ) {
                 items(data, key = { it.key }, contentType = { it::class }) { item ->
-                    MusicCard(item, { onOpen(item, title) }, size = 132.dp)
+                    MusicCard(item, { onOpen(item, title) }, size = 150.dp)
                 }
             }
         }
@@ -183,15 +190,15 @@ private fun SpotifyHomeTile(item: MusicItem, modifier: Modifier = Modifier, onCl
     Row(
         modifier.clip(OndaraTheme.shapes.small).background(OndaraTheme.colors.surfaceHigh)
             .pressable(haptic = true, onClick = onClick)
-            .height(56.dp),
+            .height(SpotifyTileHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
-            item.isOndaraFlow -> OndaraFlowCover(Modifier.size(56.dp))
+            item.isOndaraFlow -> OndaraFlowCover(Modifier.size(SpotifyTileHeight))
             item is MusicItem.PlaylistItem -> PlaylistCover(
-                item.playlist, Modifier.size(56.dp), shape = OndaraTheme.shapes.small, showTitle = false,
+                item.playlist, Modifier.size(SpotifyTileHeight), shape = OndaraTheme.shapes.small, showTitle = false,
             )
-            else -> Artwork(item.thumbnail(), Modifier.size(56.dp), shape = OndaraTheme.shapes.small, sizePx = 160)
+            else -> Artwork(item.thumbnail(), Modifier.size(SpotifyTileHeight), shape = OndaraTheme.shapes.small, sizePx = 144)
         }
         Text(
             item.title(),

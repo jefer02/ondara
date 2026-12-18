@@ -54,7 +54,10 @@ class SearchViewModelTest {
             val item = MusicItem.SongItem(video)
             val equivalent = searchResults(listOf(item, MusicItem.SongItem(song)), SearchFilter.ALL).equivalents[video.id]
             model.onEvent(SearchEvent.Open(item, equivalent))
-            verify { player.startRadio(song) }
+            verify(exactly = 1) { player.play(listOf(song), 0, false, null) }
+            model.onEvent(SearchEvent.PlayLive(video))
+            verify(exactly = 1) { player.play(listOf(video), 0, false, null) }
+            verify(exactly = 0) { player.startRadio(any()) }
             for (query in listOf("blue yung kai", "canción ñandú", "🔥 bad bunny")) {
                 model.onEvent(SearchEvent.Submit(query))
                 runCurrent()

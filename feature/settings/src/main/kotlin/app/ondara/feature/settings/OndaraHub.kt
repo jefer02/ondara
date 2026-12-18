@@ -43,8 +43,8 @@ internal fun OndaraHubContent(settings: UserSettings, onNavigate: (Nav) -> Unit,
         item { SettingRow("Desactivar desenfoque") {
             OndaraSwitch(settings.blurDisabled, { value -> update { it.copy(blurDisabled = value) } })
         } }
-        item { SettingRow("Calidad con Wi-Fi", subtitle = qualityLabel(settings.streamQuality), onClick = { sheet = HubSheet.WIFI }) }
-        item { SettingRow("Calidad con datos", subtitle = qualityLabel(settings.streamQualityMobile), onClick = { sheet = HubSheet.MOBILE }) }
+        item { SettingRow("Calidad con Wi-Fi", subtitle = settings.streamQualityLabel(wifi = true), onClick = { sheet = HubSheet.WIFI }) }
+        item { SettingRow("Calidad con datos", subtitle = settings.streamQualityLabel(wifi = false), onClick = { sheet = HubSheet.MOBILE }) }
     }
     sheet?.let { target ->
         val title = when (target) {
@@ -62,13 +62,7 @@ internal fun OndaraHubContent(settings: UserSettings, onNavigate: (Nav) -> Unit,
                 }
             } else {
                 val wifi = target == HubSheet.WIFI
-                val current = if (wifi) settings.streamQuality else settings.streamQualityMobile
-                SettingsViewModel.QUALITIES.forEach { (quality, label, details) ->
-                    SettingRow(label, subtitle = details, icon = OndaraIcons.Check.takeIf { quality == current }, onClick = {
-                        update { if (wifi) it.copy(streamQuality = quality) else it.copy(streamQualityMobile = quality) }
-                        sheet = null
-                    })
-                }
+                StreamQualityRows(settings, wifi, update) { sheet = null }
             }
         }
     }

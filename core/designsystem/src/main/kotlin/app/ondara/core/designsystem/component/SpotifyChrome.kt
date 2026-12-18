@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -49,18 +51,34 @@ import kotlin.math.roundToInt
 @Composable
 fun SpotifyChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = OndaraTheme.colors
-    Text(
-        label,
-        modifier
-            .clip(CircleShape)
-            .background(if (selected) colors.accent else colors.surfaceHigh)
-            .pressable(haptic = true, onClick = onClick)
-            .padding(horizontal = OndaraTheme.spacing.lg, vertical = OndaraTheme.spacing.sm),
-        style = OndaraTheme.type.bodyStrong,
-        color = if (selected) colors.onAccent else colors.onBackground,
-        maxLines = 1,
+    // Spotify 2026: píldora de 32 dp, inactiva #333333 y texto de 13 sp; el cambio de color es corto (respuesta inmediata).
+    val container by androidx.compose.animation.animateColorAsState(
+        if (selected) colors.accent else SpotifyChipInactive, OndaraTheme.motion.fade(OndaraTheme.motion.fastMs), label = "Píldora",
     )
+    Box(
+        modifier
+            .height(SpotifyChipHeight)
+            .clip(CircleShape)
+            .drawBehind { drawRect(container) }
+            .pressable(haptic = true, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = OndaraTheme.type.bodyStrong.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+            color = if (selected) colors.onAccent else colors.onBackground,
+            maxLines = 1,
+        )
+    }
 }
+
+/** Margen lateral del tema Spotify (16 dp medidos en la app de 2026). */
+val SpotifyGutter = 16.dp
+
+private val SpotifyChipHeight = 32.dp
+private val SpotifyChipInactive = Color(0xFF333333)
 
 /**
  * Portada del acceso a Ondara Flow: el hueco que Spotify reserva a su DJ, con el verde y la onda

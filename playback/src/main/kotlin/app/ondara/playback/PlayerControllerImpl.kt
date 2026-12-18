@@ -31,9 +31,8 @@ import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.PlayerController
-import app.ondara.core.domain.QueueShuffler
+import app.ondara.core.domain.PendingPlayback
 import app.ondara.core.model.BitPerfectState
-import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.PlaybackContext
 import app.ondara.core.model.PlayerState
@@ -76,6 +75,7 @@ import kotlinx.coroutines.withContext
 class PlayerControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val factory: PlayerFactory,
+    private val caches: PlaybackCaches,
     private val localTracks: app.ondara.core.database.LocalTrackDao,
     private val settings: SettingsCache,
     private val library: LibraryRepository,
@@ -83,6 +83,7 @@ class PlayerControllerImpl @Inject constructor(
     meter: AmplitudeMeter,
     private val effects: AudioEffectsControllerImpl,
     private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
+    private val taste: app.ondara.core.domain.taste.TasteRepository,
 ) : PlayerController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
@@ -98,15 +99,14 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Fallos seguidos sin que ninguna canción llegue a sonar; corta el bucle de saltos. */
     private var consecutiveFailures = 0
-    private var originalOrder: List<String>? = null
+    override val pendingPlayback = PendingPlayback()
+    private val playbackQueue = MediaQueue()
     private var sleepJob: Job? = null
     private var flowJob: Job? = null
     private var pendingFlowSkip: String? = null
     private var exhaustedFlowSeed: String? = null
     private var radio = false
-    private var prefetchJob: Job? = null
-    private data class PrefetchPlan(val ids: List<String>, val quality: AudioQuality, val maxBytes: Long)
-    private var prefetchPlan: PrefetchPlan? = null
+    private val preloader = AudioPreloader(scope, factory)
     private var appliedSettings: UserSettings? = null
     private var touchedId: String? = null
     private var sessionConnection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
@@ -120,7 +120,6 @@ class PlayerControllerImpl @Inject constructor(
         scope, { primary }, ::automaticEnabled, { settings.value.automaticGaplessAlbums },
         ::prepareAutomatic, ::promoteAutomatic, { gain -> incomingGain = gain; applyVolume() }, routes::publishAutomaticFade,
     )
-    private val nextTrackPreload = ExoPlayer.PreloadConfiguration(4_000_000L)
     private val transition = MixTransition()
     private var mixJob: Job? = null
     private val mixWorker = Dispatchers.IO.limitedParallelism(1)
@@ -144,6 +143,12 @@ class PlayerControllerImpl @Inject constructor(
         primary = p
         attach(p)
         scope.launch { settings.state.collect { applySettings(it) } }
+        scope.launch {
+            factory.network.estimator.state.collect {
+                prefetchNext()
+                scheduleMix()
+            }
+        }
         scope.launch {
             routes.route.map { it?.id }.distinctUntilChanged().drop(1).collect {
                 if (!routes.usbDirect.value.claimed && !routes.cleanAudioRequested) rebuildAudioChain()
@@ -228,34 +233,45 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun play(songs: List<Song>, startIndex: Int, shuffle: Boolean, context: PlaybackContext?) {
         if (songs.isEmpty()) return
+        if (!shuffle) return startQueue(songs.map(Song::queueItem), startIndex, false, context)
+        scope.launch {
+            val items = pendingPlayback.load { songs.shuffleCandidates(settings.value.offlineMode, caches) }
+            if (items.isEmpty()) {
+                _state.update { it.copy(error = "No hay canciones disponibles para reproducir") }
+            } else {
+                startQueue(items, null, true, context)
+            }
+        }
+    }
+
+    override fun playShuffledFrom(songs: List<Song>, startIndex: Int, context: PlaybackContext) {
+        if (songs.isNotEmpty()) startQueue(songs.map(Song::queueItem), startIndex, true, context)
+    }
+
+    private fun startQueue(items: List<MediaItem>, selectedIndex: Int?, shuffle: Boolean, context: PlaybackContext?) {
+        pendingPlayback.cancel()
         automatic.cancel()
-        val index = startIndex.coerceIn(0, songs.lastIndex)
-        touch(songs[index].id, "play")
         ensureService()
-        val ordered = if (shuffle) QueueShuffler.shuffle(songs, index) else songs
-        originalOrder = if (shuffle) songs.map { it.id } else null
-        register(ordered)
-        flowJob?.cancel()
-        pendingFlowSkip = null
+        register(items.mapNotNull { it.queuedSong })
+        recoveryJob?.cancel()
+        cancelFlow()
         exhaustedFlowSeed = null
         radio = context?.type == "Radio"
         consecutiveFailures = 0
-        player.setMediaItems(ordered.map { it.toMediaItem() }, if (shuffle) 0 else index, 0)
-        player.prepare()
-        player.play()
+        playbackQueue.start(player, items, selectedIndex, shuffle) { touch(it, "play") }
         _state.update { it.copy(shuffle = shuffle, error = null, context = context) }
     }
 
     override fun playNext(song: Song) {
         if (player.mediaItemCount == 0) return play(listOf(song))
         register(listOf(song))
-        player.addMediaItem(player.currentMediaItemIndex + 1, song.toMediaItem())
+        player.addMediaItem(player.currentMediaItemIndex + 1, song.queueItem())
     }
 
     override fun addToQueue(songs: List<Song>) {
         if (player.mediaItemCount == 0) return play(songs)
         register(songs)
-        player.addMediaItems(songs.map { it.toMediaItem() })
+        player.addMediaItems(songs.map(Song::queueItem))
     }
 
     override fun togglePlayPause() {
@@ -263,6 +279,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     internal fun setPlaying(playing: Boolean) {
+        pendingPlayback.cancel()
         if (!playing) {
             player.pause()
             return
@@ -280,6 +297,24 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun next() {
+        pendingPlayback.cancel()
+        recordVoluntarySkip()
+        advance()
+    }
+
+    /**
+     * Señal negativa débil para el perfil (v9): solo un «siguiente» pulsado por el usuario en los primeros segundos de
+     * una canción que estaba sonando sin error. Los avances automáticos, fallos de red o de fuente no pasan por aquí.
+     */
+    private fun recordVoluntarySkip() {
+        if (player.playerError != null || player.playbackState != Player.STATE_READY) return
+        val song = player.currentMediaItem?.let { it.queuedSong ?: songs[it.mediaId] } ?: return
+        val position = player.currentPosition
+        val duration = player.duration.takeIf { it > 0 } ?: (song.durationSec * 1_000L)
+        scope.launch { runCatching { taste.recordSkip(song, position, duration) } }
+    }
+
+    private fun advance() {
         if (player.hasNextMediaItem()) {
             touch(player.getMediaItemAt(player.nextMediaItemIndex).mediaId, "next")
             player.seekToNextMediaItem()
@@ -291,6 +326,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun previous() {
+        pendingPlayback.cancel()
         pendingFlowSkip = null
         if (player.currentPosition > 4_000 || !player.hasPreviousMediaItem()) {
             player.seekTo(0)
@@ -305,6 +341,7 @@ class PlayerControllerImpl @Inject constructor(
 
     internal fun seekTo(index: Int, positionMs: Long) {
         if (index !in 0 until player.mediaItemCount) return
+        pendingPlayback.cancel()
         if (index != player.currentMediaItemIndex) touch(player.getMediaItemAt(index).mediaId, "salto")
         player.seekTo(index, positionMs)
         if (player.playerError != null) player.prepare()
@@ -319,6 +356,7 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun skipToIndex(index: Int) {
         if (index in 0 until player.mediaItemCount) {
+            pendingPlayback.cancel()
             touch(player.getMediaItemAt(index).mediaId, "salto")
             player.seekTo(index, 0)
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -339,29 +377,10 @@ class PlayerControllerImpl @Inject constructor(
      * sin interrumpirla; al desactivar se restaura el orden original.
      */
     override fun toggleShuffle() {
-        val count = player.mediaItemCount
-        val current = player.currentMediaItemIndex
-        if (count < 2 || current < 0) return _state.update { it.copy(shuffle = !it.shuffle) }
-        val items = List(count) { player.getMediaItemAt(it) }
-        val saved = originalOrder
-        if (saved == null) {
-            originalOrder = items.map { it.mediaId }
-            val order = QueueShuffler.shuffledOrder(count, current)
-            player.moveMediaItem(current, 0)
-            player.replaceMediaItems(1, count, order.drop(1).map { items[it] })
-            _state.update { it.copy(shuffle = true) }
-        } else {
-            originalOrder = null
-            val byId = items.associateBy { it.mediaId }
-            val currentId = items[current].mediaId
-            // Lo añadido tras barajar no estaba en el orden original: va al final.
-            val restored = (saved + items.map { it.mediaId }).distinct().mapNotNull(byId::get)
-            val target = restored.indexOfFirst { it.mediaId == currentId }.coerceAtLeast(0)
-            player.moveMediaItem(current, 0)
-            player.replaceMediaItems(1, count, restored.filter { it.mediaId != currentId })
-            player.moveMediaItem(0, target)
-            _state.update { it.copy(shuffle = false) }
-        }
+        pendingPlayback.cancel()
+        val enabled = playbackQueue.toggle(player)
+        _state.update { it.copy(shuffle = enabled) }
+        refreshFlow()
     }
 
     override fun cycleRepeat() {
@@ -428,19 +447,20 @@ class PlayerControllerImpl @Inject constructor(
         if (events.containsAny(
                 Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
             )
         ) {
             val changed = events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)
             publish(queueChanged = changed)
-            if (changed || events.containsAny(Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) prefetchNext()
+            if (changed || events.containsAny(Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) prefetchNext()
             if (player.playbackState == Player.STATE_READY) player.currentMediaItem?.let { PerfLog.event(it.mediaId)?.once("STATE_READY") }
         }
     }
 
     private fun touch(id: String, action: String) {
         touchedId = id
-        prefetchJob?.cancel()
-        prefetchPlan = null
+        preloader.cancel()
         PerfLog.begin(id, action)
     }
 
@@ -454,6 +474,7 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         recoveryJob?.cancel()
+        cancelFlow()
         retriedUrl = false
         _state.update { it.copy(error = null) }
         _streamInfo.value = null
@@ -461,9 +482,7 @@ class PlayerControllerImpl @Inject constructor(
         val id = mediaItem?.mediaId ?: return
         if (touchedId != id) PerfLog.begin(id, "transicion")
         touchedId = null
-        val song = songs[id] ?: mediaItem.toSong().also { songs[id] = it }
-        pendingFlowSkip = null
-        if (song.isLocal) flowJob?.cancel()
+        val song = mediaItem.queuedSong ?: songs[id] ?: mediaItem.toSong().also { songs[id] = it }
         scope.launch { runCatching { library.recordPlay(song) } }
         updateNormalization(id)
         extendWithFlow()
@@ -490,6 +509,11 @@ class PlayerControllerImpl @Inject constructor(
         val causes = generateSequence<Throwable>(error) { it.cause }
         val resolutionFailure = causes.filterIsInstance<StreamUnavailableException>().firstOrNull()
         val http = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (resolutionFailure?.transientFailure() != null) {
+            // Media3 ya agotó los intentos o el servidor pide una espera larga.
+            fail(PlaybackErrors.message(error.errorCode, null, resolutionFailure), PlaybackErrors.Action.KEEP)
+            return
+        }
         if (player.currentPosition - lastRecoveryPosition >= 30_000L) retriedUrl = false
         val song = songs[id] ?: item.toSong()
         val action = PlaybackErrors.action(error.errorCode, http?.responseCode, song.isLocal, retriedUrl, song.isMusicVideo())
@@ -536,7 +560,7 @@ class PlayerControllerImpl @Inject constructor(
     private fun publish(queueChanged: Boolean) {
         _state.update { old ->
             val queue = if (queueChanged || old.queue.size != player.mediaItemCount) {
-                List(player.mediaItemCount) { i -> player.getMediaItemAt(i).let { songs[it.mediaId] ?: it.toSong() } }
+                List(player.mediaItemCount) { i -> player.getMediaItemAt(i).let { it.queuedSong ?: songs[it.mediaId] ?: it.toSong() } }
             } else {
                 old.queue
             }
@@ -557,63 +581,41 @@ class PlayerControllerImpl @Inject constructor(
         OndaraWidget.update(context, _state.value)
     }
 
-    /** O(1) al editar la cola. Prioriza la siguiente pista y reduce bytes y profundidad en red medida. */
-    private fun prefetchNext() {
-        if (player.playbackState != Player.STATE_READY) return
-        val unmetered = factory.isUnmetered()
-        val indices = if (unmetered) {
-            upcomingIndices(player.currentMediaItemIndex, player.mediaItemCount, player.repeatMode == Player.REPEAT_MODE_ALL) +
-                player.previousMediaItemIndex
-        } else listOf(player.nextMediaItemIndex)
-        val current = player.currentMediaItemIndex
-        val ids = indices.filter { it != C.INDEX_UNSET && it != current }.map { player.getMediaItemAt(it) }
-            .filterNot { (songs[it.mediaId] ?: it.toSong()).isLocal }.map { it.mediaId }.distinct()
-        val plan = PrefetchPlan(ids, factory.effectiveStreamQuality(), if (unmetered) 256 * 1024L else 96 * 1024L)
-        if (plan == prefetchPlan) return
-        prefetchJob?.cancel()
-        prefetchPlan = plan
-        prefetchJob = scope.launch(Dispatchers.IO) {
-            for (id in plan.ids) {
-                try {
-                    factory.prefetch(id, plan.quality, plan.maxBytes)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // La reproducción volverá a intentar la resolución si falla la precarga.
-                }
-            }
-        }
-    }
+    private fun prefetchNext() = preloader.update(player, settings.value, routes.cleanAudioRequested)
 
     private fun canExtendQueue(): Boolean {
-        if ((!radio && !settings.value.ondaraFlow) || player.repeatMode != Player.REPEAT_MODE_OFF) return false
-        val current = player.currentMediaItem?.mediaId ?: return false
-        return songs[current]?.isLocal == false && current != exhaustedFlowSeed
+        val current = player.currentMediaItem?.mediaId
+        return allowsFlow(songs[current], settings.value.ondaraFlow, radio, player.repeatMode, exhaustedFlowSeed)
     }
 
+    private fun cancelFlow() {
+        flowJob?.cancel()
+        flowJob = null
+        pendingFlowSkip = null
+    }
+
+    override fun onRepeatModeChanged(repeatMode: Int) = refreshFlow()
+
+    private fun refreshFlow() {
+        if (canExtendQueue() && nearEnd()) extendWithFlow() else cancelFlow()
+    }
+
+    private fun nearEnd() = player.mediaItemCount - player.currentMediaItemIndex <= 2
+
     private fun extendWithFlow() {
-        if (!canExtendQueue() || player.mediaItemCount - player.currentMediaItemIndex > 2 || flowJob?.isActive == true) return
-        val seed = player.currentMediaItem?.mediaId?.let(songs::get) ?: return
-        val existing = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+        if (!canExtendQueue() || !nearEnd() || flowJob?.isActive == true) return
+        val current = player.currentMediaItem ?: return
+        val seed = current.queuedSong ?: songs[current.mediaId] ?: return
         flowJob = scope.launch {
-            val more = try {
-                withContext(Dispatchers.IO) { buildFlow(seed, existing) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                emptyList()
-            }
-            val loaded = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }.toHashSet()
-            val additions = more.filter { loaded.add(it.id) }
+            val additions = player.flowAdditions(seed, buildFlow, ::canExtendQueue) ?: return@launch
             if (additions.isEmpty()) exhaustedFlowSeed = seed.id
             else addToQueue(additions)
+            flowJob = null
             if (pendingFlowSkip != null && pendingFlowSkip == player.currentMediaItem?.mediaId) {
                 pendingFlowSkip = null
-                if (player.hasNextMediaItem()) next()
+                if (player.hasNextMediaItem()) advance()
             }
-            flowJob = null
             _state.update { it.copy(canExtendQueue = canExtendQueue()) }
-            if (seed.id != player.currentMediaItem?.mediaId) extendWithFlow()
         }
     }
 
@@ -677,6 +679,7 @@ class PlayerControllerImpl @Inject constructor(
     private fun applySettings(s: UserSettings, routeChanged: Boolean = false) {
         val previous = appliedSettings
         appliedSettings = s
+        if (previous?.ondaraFlow != s.ondaraFlow) refreshFlow()
         // El grafo se lee en el sink por búfer. Mover un fader no rearma el solapamiento.
         if (!routeChanged && previous != null && previous.soundMixer != s.soundMixer &&
             previous.copy(soundMixer = s.soundMixer) == s) {
@@ -686,13 +689,6 @@ class PlayerControllerImpl @Inject constructor(
         _state.update { it.copy(canExtendQueue = canExtendQueue()) }
         val clean = routes.cleanAudioRequested
         if (!automaticEnabled()) automatic.finish()
-        val preload = if (s.crossfadeSeconds > 0 && s.transitionStyle != "auto" && !clean) {
-            // Además del prefijo que el sink descartará, deja audio ya cargado para después del solapamiento.
-            ExoPlayer.PreloadConfiguration(maxOf(4, s.crossfadeSeconds.coerceAtMost(12) + 1) * 1_000_000L)
-        } else nextTrackPreload
-        if (player.preloadConfiguration.targetPreloadDurationUs != preload.targetPreloadDurationUs) {
-            player.preloadConfiguration = preload
-        }
         val skip = s.skipSilence && !clean
         val changed = player.skipSilenceEnabled != skip
         player.skipSilenceEnabled = skip
@@ -788,10 +784,10 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     private fun manualMixReady(p: ExoPlayer, duration: Long) =
-        duration >= 1_000 && p.playbackState in Player.STATE_BUFFERING..Player.STATE_READY
+        preloader.allowSamples(settings.value) && duration >= 1_000 && p.playbackState in Player.STATE_BUFFERING..Player.STATE_READY
 
     private fun automaticEnabled(): Boolean =
-        settings.value.crossfadeSeconds > 0 && settings.value.transitionStyle == "auto" &&
+        preloader.allowSamples(settings.value) && settings.value.crossfadeSeconds > 0 && settings.value.transitionStyle == "auto" &&
             !routes.cleanAudioRequested && routes.routeDecision.value?.mode?.allowsMixer != false
 
     private fun prepareAutomatic(outgoing: ExoPlayer, index: Int): AutomaticTransition.Incoming {
@@ -834,6 +830,7 @@ class PlayerControllerImpl @Inject constructor(
 
     internal fun onPlaybackServiceDestroyed() {
         factory.setMixerServiceActive(false)
+        preloader.cancel()
         automatic.cancel()
         val connection = sessionConnection
         sessionConnection = null

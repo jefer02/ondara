@@ -8,7 +8,9 @@ import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.DownloadRepository
 import app.ondara.core.domain.ImportRepository
+import app.ondara.core.domain.PersonalRepository
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.taste.TasteRepository
 import app.ondara.core.model.AccountsState
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.DownloadUsage
@@ -39,6 +41,8 @@ sealed interface SettingsEvent {
     data class ImportCsv(val name: String, val csv: String) : SettingsEvent
     data class ExportBackup(val password: String) : SettingsEvent
     data class ImportBackup(val bytes: ByteArray, val password: String) : SettingsEvent
+    data object RefreshRecommendations : SettingsEvent
+    data object ResetTaste : SettingsEvent
 }
 
 sealed interface SettingsEffect {
@@ -56,6 +60,8 @@ class SettingsViewModel @Inject constructor(
     private val accounts: AccountRepository,
     routes: AudioRouteMonitor,
     private val downloads: DownloadRepository,
+    private val taste: TasteRepository,
+    private val personal: PersonalRepository,
 ) : MviViewModel<SettingsUiState, SettingsEvent, SettingsEffect>(SettingsUiState()) {
     init {
         viewModelScope.launch {
@@ -90,6 +96,16 @@ class SettingsViewModel @Inject constructor(
                 emit(SettingsEffect.Navigate(Nav.Playlist(result.playlistId)))
             }
             is SettingsEvent.ExportBackup -> task("Creando backup…") { emit(SettingsEffect.BackupReady(backup.export(event.password.ifEmpty { null }))) }
+            SettingsEvent.RefreshRecommendations -> task("Actualizando recomendaciones…") {
+                taste.profile(forceRefresh = true)
+                personal.home(forceRefresh = true).collect { }
+                emit(SettingsEffect.Message("Recomendaciones actualizadas"))
+            }
+            SettingsEvent.ResetTaste -> task("Restableciendo perfil…") {
+                taste.reset()
+                personal.home(forceRefresh = true).collect { }
+                emit(SettingsEffect.Message("Perfil musical restablecido"))
+            }
             is SettingsEvent.ImportBackup -> task("Restaurando backup…") {
                 backup.import(event.bytes, event.password.ifEmpty { null })
                 emit(SettingsEffect.Message("Backup restaurado"))

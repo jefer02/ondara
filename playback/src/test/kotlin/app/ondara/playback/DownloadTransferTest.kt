@@ -7,6 +7,16 @@ import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
+import androidx.media3.common.C
+import app.ondara.source.resolver.StreamProbe
+import java.util.concurrent.CopyOnWriteArrayList
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -24,6 +34,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +72,83 @@ class DownloadTransferTest {
             .apply { range?.let { header("Content-Range", it) } }.body(content.toResponseBody()).build()
 
     private suspend fun DownloadTransfer.download() = fetch("id", { stream }) { _, _ -> }
+
+    @Test fun elSondeoValidoAlimentaLaCacheYLaRedContinuaDesde4096() = runBlocking {
+        val audio = ByteArray(16_384) { it.toByte() }
+        val stream = ResolvedStream("id", "https://test.invalid/a?sig=1", "audio/webm", 96_000,
+            Long.MAX_VALUE, null, audio.size.toLong(), "newpipe", 250)
+        val ranges = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val range = requireNotNull(request.header("Range"))
+            ranges.add(range)
+            val first = range.substringAfter('=').substringBefore('-').toInt()
+            val last = range.substringAfter('-').toInt()
+            request.reply(206, audio.copyOfRange(first, last + 1), "bytes $first-$last/${audio.size}")
+        }.build()
+        val probe = StreamProbe(client)
+        probe.validate(stream)
+        val selection = PlayerFactory.StreamSelection(AudioQuality.HIGH, stream)
+        val spec = DataSpec.Builder().setUri("ondara://song/id").setKey("id").build().forCatalogStream(selection)
+        val factory = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(OkHttpDataSource.Factory(client))
+        fun play() = DataSourceInputStream(factory.createDataSource(), spec).use { it.readBytes() }
+        assertArrayEquals(audio, play())
+        assertEquals("bytes=0-16383", ranges.last())
+        cache.removeResource(selection.cacheId)
+        ranges.clear()
+        cache.seedPrefix(selection.cacheId, requireNotNull(probe.takePrefix(stream)))
+        assertArrayEquals(audio, play())
+        assertEquals(listOf("bytes=4096-16383"), ranges.toList())
+        fun key(candidate: ResolvedStream) = PlayerFactory.StreamSelection(AudioQuality.HIGH, candidate).cacheId
+        assertEquals(selection.cacheId, key(stream.copy(url = "https://test.invalid/a?sig=2")))
+        assertNotEquals(selection.cacheId, key(stream.copy(itag = 251)))
+        assertNotEquals(selection.cacheId, key(stream.copy(source = "otra")))
+        assertNotEquals(selection.cacheId, key(stream.copy(videoId = "otra")))
+        assertNotEquals(selection.cacheId, key(stream.copy(contentLength = 42)))
+        assertNotEquals(selection.cacheId, PlayerFactory.StreamSelection(AudioQuality.LOW, stream).cacheId)
+        assertTrue(probe.takePrefix(stream) == null)
+    }
+
+    @Test fun reintentosMedia3AcotadosAunqueElContadorSeReinicieTrasProgresar() {
+        val estimator = NetworkEstimator { 1_000 }
+        val policy = NetworkLoadErrors(estimator, NetworkRetry(jitter = { 0 }))
+        val spec = DataSpec.Builder().setUri("https://test.invalid").build()
+        fun error(status: Int) = HttpDataSource.InvalidResponseCodeException(
+            status, "", null, mapOf("retry-after" to listOf("8")), spec, byteArrayOf(),
+        )
+        fun retry(error: IOException): Long = policy.getRetryDelayMsFor(LoadErrorInfo(
+            LoadEventInfo(7, spec, 0), MediaLoadData(C.DATA_TYPE_MEDIA), error, 1,
+        ))
+        assertEquals(C.TIME_UNSET, retry(error(403)))
+        assertEquals(C.TIME_UNSET, retry(error(410)))
+        assertEquals(8_000L, retry(error(429)))
+        assertEquals(1_000L, retry(UnknownHostException()))
+        assertEquals(NetworkClass.UNSTABLE, estimator.state.value.kind)
+        assertEquals(2_000L, retry(SocketTimeoutException()))
+        assertEquals(C.TIME_UNSET, retry(error(502)))
+        policy.onLoadTaskConcluded(7)
+        assertEquals(8_000L, retry(error(503)))
+    }
+
+    @Test fun reanudaLaDescargaTras429YCorteSinVolverAPedirElPrefijo() = runBlocking {
+        val delays = mutableListOf<Long>()
+        val ranges = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            ranges += request.header("Range")
+            when (ranges.size) {
+                1 -> request.reply(206, bytes.copyOf(2), "bytes 0-1/4")
+                2 -> request.reply(429, byteArrayOf()).newBuilder().header("Retry-After", "6").build()
+                3 -> throw SocketTimeoutException()
+                else -> request.reply(206, bytes.copyOfRange(2, 4), "bytes 2-3/4")
+            }
+        }.build()
+        val worker = DownloadTransfer(cache, client, { Long.MAX_VALUE }, retry = NetworkRetry(jitter = { 0 }), wait = { delays += it })
+        worker.download()
+        assertEquals(listOf(6_000L, 1_000L), delays)
+        assertEquals(listOf("bytes=0-3", "bytes=2-3", "bytes=2-3", "bytes=2-3"), ranges)
+        assertArrayEquals(bytes, readOffline())
+    }
 
     @Test fun renuevaUrlTras403SinRepetirElPrefijo() = runBlocking {
         var resolutions = 0

@@ -22,11 +22,13 @@ class StartOndaraFlowUseCase @Inject constructor(
     private val buildFlowQueue: BuildFlowQueueUseCase,
 ) {
     suspend operator fun invoke(origin: String): Boolean {
-        val seed = player.state.value.current?.takeUnless(Song::isLocal)
-            ?: library.mostPlayed(1).firstOrNull()
-            ?: catalogSeed()
-            ?: return false
-        val queue = buildFlowQueue(seed, emptyList()).ifEmpty { listOf(seed) }
+        val queue = player.pendingPlayback.load {
+            val seed = player.state.value.current?.takeUnless(Song::isLocal)
+                ?: library.mostPlayed(1).firstOrNull()
+                ?: catalogSeed()
+                ?: return@load null
+            buildFlowQueue(seed, emptyList()).ifEmpty { listOf(seed) }
+        } ?: return false
         player.play(queue, 0, context = PlaybackContext(origin, "Ondara Flow"))
         return true
     }

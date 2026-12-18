@@ -1,5 +1,8 @@
 package app.ondara.core.ui
 
+import app.ondara.core.designsystem.component.SpotifyGutter
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -70,8 +72,13 @@ fun SpotifyDetail(
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 240 }
     }
     val topColor = if (immersive.artworkTop == colors.background) colors.surfaceHigh else immersive.artworkTop
-    val background = remember(topColor, colors.background) {
-        Brush.verticalGradient(listOf(topColor, colors.background), startY = 0f, endY = 1_200f)
+    // Spotify 2026: degradado vivo del color de la portada hasta el fondo hacia los 470 dp (REFERENCIAS_SPOTIFY §4.14).
+    val gradientEnd = with(androidx.compose.ui.platform.LocalDensity.current) { SpotifyGradientEnd.toPx() }
+    val background = remember(topColor, colors.background, gradientEnd) {
+        Brush.verticalGradient(
+            0f to topColor, 0.45f to androidx.compose.ui.graphics.lerp(topColor, colors.background, 0.5f), 1f to colors.background,
+            startY = 0f, endY = gradientEnd,
+        )
     }
     val hasCover = imageUrl != null
     val label = listOfNotNull(kind, eyebrow).joinToString(" · ").ifBlank { null }
@@ -85,17 +92,28 @@ fun SpotifyDetail(
         ) {
             item(key = "__spotify-header", contentType = "header") {
                 Column(
-                    Modifier.fillMaxWidth().padding(top = status + 64.dp, start = OndaraTheme.spacing.screen, end = OndaraTheme.spacing.screen),
+                    Modifier.fillMaxWidth().padding(top = status + 56.dp, start = SpotifyGutter, end = SpotifyGutter),
                 ) {
                     if (hasCover) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Box(Modifier.size(128.dp).clip(coverShape)) {
-                                if (cover != null) cover(Modifier.matchParentSize())
-                                else Artwork(imageUrl, Modifier.matchParentSize(), shape = coverShape, sizePx = 720)
-                            }
-                            Spacer(Modifier.width(OndaraTheme.spacing.lg))
-                            HeaderText(title, label, meta, Modifier.weight(1f))
+                        // Portada centrada a 2/3 del ancho; al desplazar se encoge y se desvanece (leído en dibujo, sin recomponer).
+                        Box(
+                            Modifier.fillMaxWidth(SpotifyCoverFraction).widthIn(max = 320.dp).aspectRatio(1f).align(Alignment.CenterHorizontally)
+                                .graphicsLayer {
+                                    val offset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else size.height
+                                    val t = (offset / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    val scale = 1f - 0.25f * t
+                                    scaleX = scale
+                                    scaleY = scale
+                                    alpha = 1f - t
+                                    translationY = offset * 0.5f
+                                }
+                                .clip(coverShape),
+                        ) {
+                            if (cover != null) cover(Modifier.matchParentSize())
+                            else Artwork(imageUrl, Modifier.matchParentSize(), shape = coverShape, sizePx = 720)
                         }
+                        Spacer(Modifier.height(OndaraTheme.spacing.lg))
+                        HeaderText(title, label, meta, Modifier.fillMaxWidth())
                     } else {
                         HeaderText(title, label, meta, Modifier.fillMaxWidth())
                     }
@@ -103,7 +121,7 @@ fun SpotifyDetail(
             }
             item(key = "__spotify-actions", contentType = "actions") {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
+                    Modifier.fillMaxWidth().padding(horizontal = SpotifyGutter, vertical = OndaraTheme.spacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     content = centerActions,
                 )
@@ -114,7 +132,9 @@ fun SpotifyDetail(
         Box(Modifier.fillMaxWidth().height(status + 56.dp)) {
             Box(
                 Modifier.fillMaxSize()
-                    .background(if (scrolled) colors.background.copy(alpha = 0.96f) else Color.Transparent),
+                    .background(
+                        if (scrolled) androidx.compose.ui.graphics.lerp(topColor, colors.background, 0.55f).copy(alpha = 0.98f) else Color.Transparent,
+                    ),
             )
             Row(
                 Modifier.fillMaxSize().statusBarsPadding().height(56.dp).padding(horizontal = OndaraTheme.spacing.sm),
@@ -154,7 +174,7 @@ private fun HeaderText(title: String, label: String?, meta: String?, modifier: M
         )
         Text(
             title,
-            style = OndaraTheme.type.display.copy(fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
+            style = OndaraTheme.type.display.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -170,3 +190,9 @@ private fun HeaderText(title: String, label: String?, meta: String?, modifier: M
 
 private fun Modifier.graphicsAlpha(alpha: Float): Modifier =
     this.graphicsLayer { this.alpha = alpha }
+
+/** Fracción del ancho de la portada centrada (≈262 dp en 393 dp). */
+private const val SpotifyCoverFraction = 0.66f
+
+/** Altura a la que el degradado del detalle llega al fondo. */
+private val SpotifyGradientEnd = 470.dp

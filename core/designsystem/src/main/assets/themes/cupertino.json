@@ -2,6 +2,7 @@
   "id": "cupertino",
   "name": "Cupertino",
   "description": "Títulos grandes, portadas cuadradas y barras translúcidas.",
+  "homeRandomHero": false,
   "colors": {
     "mode": "SYSTEM",
     "dynamic": false,
@@ -43,20 +44,20 @@
     "small": 8,
     "medium": 12,
     "large": 20,
-    "artwork": 8,
+    "artwork": 6,
     "squircle": false,
     "pillControls": false
   },
   "materials": {
-    "blur": 24,
-    "surfaceOpacity": 0.97,
-    "saturation": 1.0,
+    "blur": 30,
+    "surfaceOpacity": 0.72,
+    "saturation": 1.5,
     "hairline": true,
     "noise": 0.0
   },
   "motion": {
-    "stiffness": 300,
-    "dampingRatio": 0.86,
+    "stiffness": 200,
+    "dampingRatio": 0.9,
     "fastMs": 180,
     "mediumMs": 350,
     "slowMs": 550,
@@ -65,11 +66,12 @@
     "character": "CUPERTINO"
   },
   "playerLayout": "IMMERSIVE",
-  "navigation": "BOTTOM_BAR",
+  "navigation": "FLOATING_GLASS_PILL",
   "background": "SOLID",
   "cupertinoChrome": true,
   "list": "SEPARATORS",
   "largeTitles": true,
   "accentPulse": false,
-  "grain": 0.0
+  "grain": 0.0,
+  "lyricsEffects": { "edge": 0.0, "flash": 0.0, "wave": 0.12, "flashMs": 160, "waveMs": 420 }
 }

@@ -1,6 +1,7 @@
 package app.ondara.core.database
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -157,6 +158,19 @@ abstract class LibraryDao {
 
     @Query("SELECT MIN(playedAt) FROM history") abstract suspend fun firstPlayAt(): Long?
 
+    /** Escuchas con su instante para el perfil musical (v9). Usa el índice de `playedAt`. */
+    @Query("SELECT h.playedAt AS playedAt, s.* FROM history h JOIN songs s ON s.id = h.songId WHERE h.playedAt >= :since ORDER BY h.playedAt DESC LIMIT :limit")
+    abstract suspend fun playEvents(since: Long, limit: Int): List<PlayRow>
+
+    /** Canciones de playlists con la fuente de la playlist, en una sola consulta (sin N+1). Una fila por canción y fuente. */
+    @Query(
+        """
+        SELECT DISTINCT p.source AS source, CASE WHEN p.remoteId = 'liked' THEN 1 ELSE 0 END AS liked, s.*
+        FROM playlist_songs ps JOIN playlists p ON p.id = ps.playlistId JOIN songs s ON s.id = ps.songId LIMIT :limit
+        """,
+    )
+    abstract suspend fun librarySongsBySource(limit: Int): List<SourcedSongRow>
+
     @Query("SELECT * FROM playlists WHERE source = :source") abstract suspend fun playlistsBySource(source: String): List<PlaylistEntity>
 
     @Query("DELETE FROM playlists WHERE source = :source") abstract suspend fun deletePlaylistsBySource(source: String)
@@ -260,3 +274,9 @@ interface CanvasCacheDao {
 
     @Query("DELETE FROM canvas_cache WHERE cacheKey = :key") suspend fun remove(key: String)
 }
+
+/** Fila de [LibraryDao.playEvents]. */
+data class PlayRow(val playedAt: Long, @Embedded val song: SongEntity)
+
+/** Fila de [LibraryDao.librarySongsBySource]; `liked` = 1 para «Canciones que te gustan» de Spotify. */
+data class SourcedSongRow(val source: String, val liked: Int, @Embedded val song: SongEntity)

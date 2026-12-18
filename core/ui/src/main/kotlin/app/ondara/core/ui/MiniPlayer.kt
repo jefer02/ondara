@@ -1,6 +1,5 @@
 package app.ondara.core.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,13 +13,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -42,7 +42,8 @@ val SpotifyMiniHeight = 62.dp
 
 private val MiniPlayerNextMinWidth = 220.dp
 private val MiniPlayerProgressHeight = 2.dp
-private val CupertinoMiniShape = RoundedCornerShape(13.dp)
+private val SPOTIFY_PROGRESS_INSET = 8.dp
+private const val SPOTIFY_MINI_DARKEN = 0.45f
 private val CupertinoMiniArtworkShape = RoundedCornerShape(6.dp)
 
 /** Vista del mini-reproductor. El host aporta el progreso y los modificadores de transición. */
@@ -76,11 +77,12 @@ fun MiniPlayer(
             Modifier.fillMaxWidth().height(MiniPlayerHeight)
                 .pressable(onClickLabel = "Abrir reproductor", onClick = onExpand)
                 .semantics { contentDescription = "Reproduciendo ${song.title} de ${song.artistLine}" },
-            shape = if (cupertino) CupertinoMiniShape else CircleShape,
+            // iOS 26: cápsula de vidrio flotante sobre la barra de pestañas (docs/v9/REFERENCIAS_APPLE_MUSIC.md §2).
+            shape = CircleShape,
             opaque = OndaraTheme.brandBackground,
             elevation = BrandElevation.RESIZABLE,
         ) {
-            Row(Modifier.fillMaxSize().padding(start = spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxSize().padding(start = if (cupertino) spacing.md else spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(
                     song.thumbnailUrl, Modifier.size(40.dp).then(artworkModifier),
                     shape = if (cupertino) CupertinoMiniArtworkShape else CircleShape, playing = true, sizePx = 544,
@@ -88,7 +90,7 @@ fun MiniPlayer(
                 Spacer(Modifier.width(if (cupertino) spacing.sm else spacing.md))
                 Column(Modifier.weight(1f).then(titleModifier)) {
                     Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
-                    if (!cupertino) Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+                    Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
                 }
                 OndaraIconButton(
                     if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
@@ -108,7 +110,11 @@ fun MiniPlayer(
     }
 }
 
-/** Tarjeta del mini-reproductor de Spotify: degradado, portada, título y play. */
+/**
+ * Tarjeta del mini-reproductor de Spotify (referencia Android 2026, docs/v9/REFERENCIAS_SPOTIFY.md §4.1-4.2): fondo
+ * sólido del color de la portada oscurecido, con transición suave entre canciones, y progreso blanco sobre una
+ * pista translúcida, con 8 dp de margen. El color se lee de la paleta cacheada; el progreso, en la fase de dibujo.
+ */
 @Composable
 private fun SpotifyMiniPlayer(
     player: PlayerState,
@@ -124,15 +130,25 @@ private fun SpotifyMiniPlayer(
     val song = player.current ?: return
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
+    val artworkTop = rememberImmersiveColors(song.thumbnailUrl).artworkTop
+    val tint by androidx.compose.animation.animateColorAsState(
+        androidx.compose.ui.graphics.lerp(artworkTop, Color.Black, SPOTIFY_MINI_DARKEN).takeIf { artworkTop != colors.background } ?: colors.surfaceHigh,
+        OndaraTheme.motion.backdropFade(),
+        label = "Color del mini-reproductor",
+    )
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val showNext = maxWidth >= MiniPlayerNextMinWidth
         Row(
             Modifier.fillMaxWidth().height(SpotifyMiniHeight)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Brush.verticalGradient(listOf(colors.surfaceHigh, colors.background)))
                 .drawBehind {
+                    drawRect(tint)
                     val height = MiniPlayerProgressHeight.toPx()
-                    drawRect(colors.accent, Offset(0f, size.height - height), Size(size.width * progress().coerceIn(0f, 1f), height))
+                    val inset = SPOTIFY_PROGRESS_INSET.toPx()
+                    val width = size.width - inset * 2
+                    val top = size.height - height
+                    drawRect(Color.White.copy(alpha = 0.3f), Offset(inset, top), Size(width, height))
+                    drawRect(Color.White, Offset(inset, top), Size(width * progress().coerceIn(0f, 1f), height))
                 }
                 .pressable(onClickLabel = "Abrir reproductor", onClick = onExpand)
                 .semantics { contentDescription = "Reproduciendo ${song.title} de ${song.artistLine}" }

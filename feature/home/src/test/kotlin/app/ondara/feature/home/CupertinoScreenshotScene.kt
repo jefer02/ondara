@@ -19,7 +19,8 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import app.ondara.core.designsystem.component.CupertinoTabBarHeight
+import app.ondara.core.designsystem.component.NavPillHeight
+import app.ondara.core.designsystem.component.NavPillMargin
 import app.ondara.core.designsystem.component.LocalBottomInset
 import app.ondara.core.designsystem.component.LocalHazeState
 import app.ondara.core.designsystem.component.NavItem
@@ -40,7 +41,6 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import java.io.File
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
 /** Escena de Inicio con las mismas barras, insets y fuente de vidrio que la app. */
@@ -73,7 +73,8 @@ internal class CupertinoScreenshotScene(private val compose: ComposeContentTestR
 
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
         val pageColor = if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-        assertEquals(pageColor, image.getPixel(0, 0))
+        // v9: el material de iOS 26 es translúcido (72 %) y deja pasar el contenido desenfocado: tolerancia de 2 por canal.
+        assertTrue("El fondo de la página no es el del tema", sameColor(pageColor, image.getPixel(0, 0), tolerance = 2))
         val pixels = IntArray(image.width * image.height)
         image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
         assertTrue("Falta la portada de la primera canción", firstCoverColor in pixels)
@@ -86,7 +87,8 @@ internal class CupertinoScreenshotScene(private val compose: ComposeContentTestR
         val haze = rememberHazeState()
         val spacing = OndaraTheme.spacing
         val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val miniBottom = systemBottom + CupertinoTabBarHeight + spacing.xs
+        // v9: Cupertino usa la píldora flotante de iOS 26 y el mini queda a `spacing.sm` sobre ella.
+        val miniBottom = systemBottom + NavPillHeight + NavPillMargin + spacing.sm
         val bottomInset = miniBottom + MiniPlayerHeight + spacing.sm
         Box(Modifier.fillMaxSize()) {
             OndaraBackground(Modifier.hazeSource(haze), blurredArtwork = {
@@ -104,11 +106,14 @@ internal class CupertinoScreenshotScene(private val compose: ComposeContentTestR
                 MiniPlayer(
                     player, progress = { 0f }, onToggle = {}, onNext = {}, onExpand = {},
                     modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(horizontal = spacing.sm).padding(bottom = miniBottom),
+                        .padding(horizontal = NavPillMargin).padding(bottom = miniBottom),
                 )
             }
         }
     }
+
+    private fun sameColor(expected: Int, actual: Int, tolerance: Int): Boolean =
+        listOf(16, 8, 0).all { shift -> kotlin.math.abs((expected shr shift and 0xFF) - (actual shr shift and 0xFF)) <= tolerance }
 
     private companion object {
         const val SettleMs = 64L

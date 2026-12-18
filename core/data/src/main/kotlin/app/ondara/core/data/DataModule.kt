@@ -1,9 +1,6 @@
 package app.ondara.core.data
 
 import android.media.MediaCodecList
-import app.ondara.core.domain.SongEquivalenceIndex
-import app.ondara.core.domain.isMusicVideo
-import app.ondara.core.model.SearchFilter
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.BackupRepository
 import app.ondara.core.domain.CatalogRepository
@@ -77,6 +74,8 @@ abstract class DataModule {
 
     @Binds abstract fun personal(impl: PersonalRepositoryImpl): PersonalRepository
 
+    @Binds abstract fun taste(impl: TasteRepositoryImpl): app.ondara.core.domain.taste.TasteRepository
+
     @Binds abstract fun accounts(impl: AccountRepositoryImpl): AccountRepository
 
     @Binds abstract fun sync(impl: SyncRepositoryImpl): SyncRepository
@@ -114,11 +113,13 @@ abstract class DataModule {
 
         @Provides @Singleton fun newPipe(okHttp: OkHttpClient) = NewPipeStrategy(okHttp)
 
+        @Provides @Singleton fun streamProbe(okHttp: OkHttpClient) = StreamProbe(okHttp)
+
         /** Prioridad de las respuestas dentro de la ventana de gracia. */
         @Provides
         @Singleton
         fun streamResolver(
-            newPipe: NewPipeStrategy, http: HttpClient, innerTube: InnerTubeClient, settings: SettingsCache, okHttp: OkHttpClient,
+            newPipe: NewPipeStrategy, http: HttpClient, settings: SettingsCache, probe: StreamProbe,
         ): StreamResolver {
             val decoderMimes by lazy {
                 MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.asSequence()
@@ -141,14 +142,10 @@ abstract class DataModule {
                 // Vídeo solo por NewPipe: las URLs de vídeo del cliente IOS dan 403 con rangos abiertos.
                 videoStrategies = listOf(newPipe),
                 youtubeFirst = { settings.value.orderedProviders(listOf("extension", "youtube")).first() == "youtube" },
-                validate = StreamProbe(okHttp)::validate,
+                validate = probe::validate,
                 supportsDecoder = { mime -> mime == "audio/raw" || mime in decoderMimes },
-                findCounterpart = { song ->
-                    if (!song.isMusicVideo()) null else {
-                        val page = innerTube.search("${song.title} ${song.artistLine}", SearchFilter.SONGS)
-                        SongEquivalenceIndex(page.items).equivalent(song)?.id
-                    }
-                },
+                // Si falta audio se conserva el progresivo del mismo id. No buscar otra grabación por título.
+                providerKey = { settings.value.extensionEndpoint },
             )
         }
 

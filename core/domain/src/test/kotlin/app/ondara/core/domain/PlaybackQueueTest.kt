@@ -23,6 +23,12 @@ class PlaybackQueueTest {
     }
 
     @Test
+    fun `dos listas del mismo tamaño con distintos duplicados no son la misma cola`() {
+        assertFalse(PlaybackQueue.matches(songs + song("a"), songs + song("b")))
+        assertTrue(PlaybackQueue.matches(songs + song("a"), listOf(song("a")) + songs))
+    }
+
+    @Test
     fun `una cola vacia solo coincide con una lista vacia`() {
         assertTrue(PlaybackQueue.matches(emptyList(), emptyList()))
         assertFalse(PlaybackQueue.matches(emptyList(), songs))

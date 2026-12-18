@@ -725,6 +725,9 @@ private fun LazyListScope.mochySections(
     if (artist != null) {
         section("related", artist, state.related.map(MusicItem::SongItem), send, label = "Más como", onExpand = onExpand)
     }
+    // v9: recomendaciones del perfil musical (historial + biblioteca + cuentas) y canciones que llevan semanas sin sonar.
+    section("for-you", "Canciones que podrían gustarte", state.personal.forYou.map { MusicItem.SongItem(it.song) }, send, onExpand = onExpand)
+    section("forgotten", "Joyas olvidadas", state.personal.forgotten.map(MusicItem::SongItem), send, onExpand = onExpand)
 
     val community = state.shelves.filter {
         it.title.contains("comunidad", ignoreCase = true) || it.title.contains("community", ignoreCase = true)

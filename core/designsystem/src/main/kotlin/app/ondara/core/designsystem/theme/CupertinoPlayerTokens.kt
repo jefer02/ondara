@@ -53,6 +53,8 @@ object CupertinoPlayerTokens {
     val artworkShape = RoundedCornerShape(12.dp)
     val artworkElevation = 12.dp
     const val pausedScale = 0.82f
-    val playGlyph = 48.dp
-    val skipGlyph = 36.dp
+
+    /** iOS 26: pausa de ~40 dp y saltos de ~34 dp (docs/v9/REFERENCIAS_APPLE_MUSIC.md §5.12). */
+    val playGlyph = 40.dp
+    val skipGlyph = 34.dp
 }

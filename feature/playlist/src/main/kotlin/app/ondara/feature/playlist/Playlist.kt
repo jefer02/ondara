@@ -21,7 +21,10 @@ import app.ondara.core.domain.*
 import app.ondara.core.model.*
 import app.ondara.core.ui.*
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class PlaylistUiState(
@@ -49,6 +53,7 @@ data class PlaylistUiState(
 sealed interface PlaylistEvent {
     data class Load(val id: String, val retry: Boolean = false) : PlaylistEvent
     data class Play(val index: Int, val shuffle: Boolean = false) : PlaylistEvent
+    data object PlayAll : PlaylistEvent
 
     /** El botón verde de la cabecera alterna pausa/reanudar la lista o empieza a reproducirla. */
     data object TogglePlay : PlaylistEvent
@@ -90,20 +95,22 @@ class PlaylistViewModel @Inject constructor(
 ) : MviViewModel<PlaylistUiState, PlaylistEvent, PlaylistEffect>(PlaylistUiState()) {
     private var id: String? = null
     private var loadJob: Job? = null
+    private var pagesJob: Job? = null
     private val editable: Boolean get() = state.value.playlist?.isLocal == true && id?.let { !MixIds.isVirtual(it) } == true
     private val likes: Boolean get() = id == MixIds.FAVORITES
+    private fun PlayerState.belongsToPlaylist(): Boolean = id != null && queue.isNotEmpty() && context?.id == id
 
     /**
      * El botón de aleatorio se ilumina solo cuando la cola que suena es esta lista y está barajada,
      * así refleja el estado real del reproductor y no reinicia la reproducción.
      */
     val shuffleOn: StateFlow<Boolean> = combine(player.state, state) { playing, ui ->
-        ui.songs.isNotEmpty() && playing.shuffle && playing.context?.id == id
+        ui.songs.isNotEmpty() && playing.shuffle && playing.belongsToPlaylist()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Esta lista es la cola que tiene cargada el reproductor, aunque esté en pausa. */
     val isCurrentQueue: StateFlow<Boolean> = combine(player.state, state) { playing, ui ->
-        ui.songs.isNotEmpty() && playing.context?.id == id
+        ui.songs.isNotEmpty() && playing.belongsToPlaylist()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** El botón verde muestra pausa en cuanto la lista está sonando (o cargando para sonar). */
@@ -116,6 +123,7 @@ class PlaylistViewModel @Inject constructor(
         when (event) {
             is PlaylistEvent.Load -> load(event.id, event.retry)
             is PlaylistEvent.Play -> play(event)
+            PlaylistEvent.PlayAll -> playAll()
             PlaylistEvent.TogglePlay -> togglePlay()
             PlaylistEvent.ToggleShuffle -> toggleShuffle()
             PlaylistEvent.Share -> share()
@@ -132,40 +140,28 @@ class PlaylistViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Reproduce la lista. Si todavía está cargando o no tiene canciones, avisa en vez de no hacer
-     * nada; el aleatorio activo se conserva al darle a reproducir.
-     */
+    private fun context() = PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id)
+
+    /** El botón Aleatorio sortea el arranque. Al pulsar una fila, incluso la primera, manda la selección. */
     private fun play(event: PlaylistEvent.Play) {
         val songs = state.value.songs
-        if (songs.isEmpty()) {
-            notifyEmpty()
-            return
+        val playing = player.state.value
+        when {
+            event.shuffle -> withCompletePlaylist { player.play(it, shuffle = true, context = context()) }
+            songs.isEmpty() -> notifyEmpty()
+            playing.belongsToPlaylist() && playing.shuffle -> withCompletePlaylist { player.playShuffledFrom(it, event.index, context()) }
+            else -> player.play(songs, event.index, context = context())
         }
-        player.play(
-            songs, event.index, event.shuffle || shuffleOn.value,
-            PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id),
-        )
     }
 
-    /**
-     * El botón verde reanuda o pausa la lista si ya es la cola actual; si no, empieza a sonar
-     * respetando el aleatorio activo. Sin canciones avisa igual que play y aleatorio.
-     */
-    private fun togglePlay() {
+    private fun playAll() {
         val songs = state.value.songs
-        if (songs.isEmpty()) {
-            notifyEmpty()
-            return
-        }
-        if (isCurrentQueue.value) {
-            player.togglePlayPause()
-        } else {
-            player.play(
-                songs, 0, shuffleOn.value,
-                PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id),
-            )
-        }
+        if (songs.isEmpty()) notifyEmpty() else player.play(songs, context = context())
+    }
+
+    /** El botón verde reanuda o pausa esta cola o empieza una nueva con la lista en orden. */
+    private fun togglePlay() {
+        if (player.state.value.belongsToPlaylist() && state.value.songs.isNotEmpty()) player.togglePlayPause() else playAll()
     }
 
     /**
@@ -173,13 +169,40 @@ class PlaylistViewModel @Inject constructor(
      * orden) manteniendo la canción actual; si no, empieza a sonar en orden aleatorio.
      */
     private fun toggleShuffle() {
-        val songs = state.value.songs
-        if (songs.isEmpty()) {
-            notifyEmpty()
+        val snapshot = state.value
+        when {
+            !player.state.value.belongsToPlaylist() -> play(PlaylistEvent.Play(0, shuffle = true))
+            snapshot.songs.isEmpty() -> notifyEmpty()
+            player.state.value.shuffle || snapshot.continuation == null -> player.toggleShuffle()
+            else -> withCompletePlaylist { songs ->
+                // Una cola ya editada por el usuario es autónoma. Solo completamos el prefijo intacto.
+                if (player.state.value.queue == snapshot.songs) player.addToQueue(songs.drop(snapshot.songs.size))
+                player.toggleShuffle()
+            }
+        }
+    }
+
+    /** Comparte las páginas leídas con la pantalla y las próximas reproducciones de esta misma lista. */
+    private fun withCompletePlaylist(start: (List<Song>) -> Unit) {
+        val snapshot = state.value
+        if (snapshot.continuation == null) {
+            if (snapshot.songs.isEmpty()) notifyEmpty() else start(snapshot.songs)
             return
         }
-        if (isCurrentQueue.value) player.toggleShuffle()
-        else player.play(songs, 0, shuffle = true, context = PlaybackContext("Playlist", state.value.playlist?.title.orEmpty(), id))
+        pagesJob = viewModelScope.launch {
+            val tracks = try {
+                player.pendingPlayback.load { allSongs(snapshot) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emit(PlaylistEffect.Message("No se pudo completar la playlist. Vuelve a intentarlo."))
+                return@launch
+            }
+            if (state.value.songs === snapshot.songs && state.value.continuation == snapshot.continuation) {
+                setState { copy(songs = tracks, continuation = null) }
+            }
+            if (tracks.isEmpty()) notifyEmpty() else start(tracks)
+        }
     }
 
     private fun notifyEmpty() = viewModelScope.launch {
@@ -244,18 +267,24 @@ class PlaylistViewModel @Inject constructor(
         downloadAll(snapshot)
     }
 
-    /** O(n) canciones y O(p) tokens. Resuelve las p páginas restantes antes de persistir la cola. */
+    /** O(n) canciones y O(p) tokens. No elimina canciones repetidas entre páginas. */
+    private suspend fun allSongs(snapshot: PlaylistUiState): List<Song> = withContext(Dispatchers.IO) {
+        val songs = snapshot.songs.toMutableList()
+        val seen = mutableSetOf<String>()
+        var token = snapshot.continuation
+        while (token != null) {
+            ensureActive()
+            check(seen.add(token)) { "El catálogo repitió una página de la playlist" }
+            val (page, next) = catalog.playlistContinuation(token)
+            songs.addAll(page)
+            token = next
+        }
+        songs
+    }
+
     private fun downloadAll(snapshot: PlaylistUiState) = viewModelScope.launch {
         try {
-            val songs = snapshot.songs.toMutableList()
-            val seen = mutableSetOf<String>()
-            var token = snapshot.continuation
-            while (token != null) {
-                check(seen.add(token)) { "El catálogo repitió una página de la playlist" }
-                val (page, next) = catalog.playlistContinuation(token)
-                songs.addAll(page)
-                token = next
-            }
+            val songs = allSongs(snapshot)
             downloads.enqueue(songs, settings.settings.first().downloadQuality).notice()?.let { emit(PlaylistEffect.Message(it)) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -290,6 +319,7 @@ class PlaylistViewModel @Inject constructor(
         if (id == playlistId && !retry) return
         id = playlistId
         loadJob?.cancel()
+        pagesJob?.cancel()
         setState { PlaylistUiState() }
         loadJob = viewModelScope.launch {
             launch { library.isSaved("p:$playlistId").collect { setState { copy(saved = it) } } }
@@ -567,7 +597,7 @@ fun PlaylistScreen(playlistId: String, onNavigate: (Nav) -> Unit, modifier: Modi
                 if (playlist != null) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.xs, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.sm), itemVerticalAlignment = Alignment.CenterVertically) {
-                        GlassPillButton("Reproducir", { viewModel.onEvent(PlaylistEvent.Play(0)) },
+                        GlassPillButton("Reproducir", { viewModel.onEvent(PlaylistEvent.PlayAll) },
                             modifier = Modifier.heightIn(min = OndaraTheme.spacing.touch), filled = true, icon = OndaraIcons.Play)
                         GlassIconButton(OndaraIcons.Shuffle, "Aleatorio", { viewModel.onEvent(PlaylistEvent.Play(0, true)) })
                         GlassIconButton(OndaraIcons.Search, "Buscar en la playlist", { searching = !searching; query = "" })

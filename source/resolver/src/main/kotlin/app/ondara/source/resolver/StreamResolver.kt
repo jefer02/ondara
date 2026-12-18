@@ -8,6 +8,11 @@ import app.ondara.core.model.Song
 import java.util.BitSet
 import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -40,14 +45,41 @@ class StreamUnavailableException(val videoId: String, val errors: List<Throwable
     Exception("No se encontró un enlace de audio reproducible")
 
 /**
+ * O(1) por suscripción. Cada consumidor puede abandonar sin cancelar a los demás. El último
+ * cancela la petición compartida, incluidos el extractor, las estrategias y los sondeos.
+ */
+internal class SharedLoads<T> {
+    private class Entry<T>(val task: Deferred<T>, var users: Int = 0)
+    private val loads = mutableMapOf<String, Entry<T>>()
+
+    suspend fun await(key: String, load: suspend () -> T): T {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val entry = synchronized(loads) {
+            loads.getOrPut(key) {
+                Entry(CoroutineScope(context.minusKey(Job)).async(start = CoroutineStart.LAZY) { load() })
+            }.also { it.users++ }
+        }
+        try {
+            return entry.task.await()
+        } finally {
+            val last = synchronized(loads) {
+                if (--entry.users == 0) loads.remove(key) else null
+            }
+            last?.task?.cancel()
+        }
+    }
+}
+
+/**
  * Núcleo de la reproducción: caché + cadena de estrategias (Chain of Responsibility).
  *
  * - Acierto de caché: **O(1)**.
  * - Fallo de caché: **O(k)** llamadas de red en el peor caso, con k estrategias en paralelo.
  * - Espacio: O(c) con c = capacidad de la caché.
  *
- * Las resoluciones concurrentes del mismo id se serializan con un mutex por id, de modo que la
- * pre-resolución de la canción siguiente y el salto del usuario nunca duplican trabajo de red.
+ * Las resoluciones idénticas comparten éxito o fallo. El mutex coordina las renovaciones explícitas
+ * de descargas y recuperación con la reproducción.
  */
 class StreamResolver(
     private val strategies: List<StreamStrategy>,
@@ -68,8 +100,14 @@ class StreamResolver(
     private val validate: suspend (ResolvedStream) -> Unit = {},
     private val supportsDecoder: (String) -> Boolean = { true },
     private val findCounterpart: suspend (Song) -> String? = { null },
+    private val providerKey: () -> String = { "" },
 ) {
     private val locks = KeyedMutex()
+    private val loads = SharedLoads<ResolvedStream>()
+    private val metadataLoads = SharedLoads<List<ResolvedStream>>()
+    private data class Metadata(val key: String, val candidates: List<ResolvedStream>)
+
+    @Volatile private var pending: Metadata? = null
 
     /** Las estrategias de audio que además saben de vídeo, en el mismo orden de prioridad. */
     private val videoStrategies = videoStrategies ?: strategies.filterIsInstance<VideoStreamStrategy>()
@@ -79,9 +117,39 @@ class StreamResolver(
         val preferYoutube = youtubeFirst()
         val key = cacheKey(videoId, quality, preferYoutube)
         cache.get(key)?.let { return it }
-        return locks.withKey(key) {
-            cache.get(key) ?: runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = null, song = song).also { cache.put(key, it) }
+        return loads.await(key) {
+            locks.withKey(key) {
+                cache.get(key) ?: runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = null, song = song, useMetadata = true)
+                    .also {
+                        currentCoroutineContext().ensureActive()
+                        cache.put(key, it)
+                    }
+            }
         }
+    }
+
+    /** Solo la primera estrategia habilitada, sin GET de audio. O(f) para f formatos de una pista. */
+    suspend fun prefetchMetadata(videoId: String, quality: AudioQuality) {
+        val preferYoutube = youtubeFirst()
+        val key = cacheKey(videoId, quality, preferYoutube)
+        if (cache.get(key) != null) return
+        val eligible = strategies.filter { it.enabled }
+        val first = (if (preferYoutube) eligible.firstOrNull { it.name != "extension" } else null) ?: eligible.firstOrNull() ?: return
+        withTimeoutOrNull(timeoutMs) { candidates(first, videoId, quality, key, warm = true) }
+    }
+
+    private suspend fun candidates(
+        strategy: StreamStrategy, id: String, quality: AudioQuality, key: String, warm: Boolean,
+    ): List<ResolvedStream> {
+        val metadataKey = "$key/${strategy.name}"
+        val result = metadataLoads.await(metadataKey) {
+            pending?.takeIf { it.key == metadataKey && it.candidates.all(cache::reusable) }?.candidates
+                ?: strategy.candidates(id, quality).getOrThrow().also {
+                    if (warm) pending = Metadata(metadataKey, it)
+                }
+        }
+        if (!warm && pending?.key == metadataKey) pending = null
+        return result
     }
 
     /** Las descargas solicitan una URL nueva aun si la anterior sigue dentro del TTL. */
@@ -104,16 +172,17 @@ class StreamResolver(
         val preferYoutube = youtubeFirst()
         val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
-            cache.get(key)?.takeIf { failed != null && it.url != failed.url } ?: run {
+            cache.get(key)?.takeIf { failed != null && it.url != failed.url && it.sameFormat(failed) } ?: run {
                 cache.invalidate(key)
                 val deadline = clockMs() + timeoutMs * 2
                 val fresh = try {
-                    runChain(videoId, quality, preferYoutube, skip = failed?.source, rejectedUrl = failed?.url, song = song, deadline = deadline)
+                    runChain(videoId, quality, preferYoutube, skip = failed?.source, rejectedUrl = failed?.url,
+                        song = song.takeIf { failed == null }, deadline = deadline, previous = failed)
                 } catch (alternatives: StreamUnavailableException) {
                     // Un enlace firmado puede caducar aunque su proveedor siga disponible.
                     val original = strategies.firstOrNull { it.enabled && it.name == failed?.source } ?: throw alternatives
                     try {
-                        runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = failed?.url, only = original, deadline = deadline)
+                        runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = failed?.url, only = original, deadline = deadline, previous = failed)
                     } catch (renewal: StreamUnavailableException) {
                         throw StreamUnavailableException(videoId, alternatives.errors + renewal.errors)
                     }
@@ -137,8 +206,15 @@ class StreamResolver(
         val key = cacheKey(videoId, quality, preferYoutube)
         return locks.withKey(key) {
             cache.invalidate(key)
-            runChain(videoId, quality, preferYoutube, skip = skipped, rejectedUrl = null, deadline = clockMs() + timeoutMs * 2)
-                .also { cache.put(key, it) }
+            val deadline = clockMs() + timeoutMs * 2
+            val fresh = try {
+                runChain(videoId, quality, preferYoutube, skip = skipped, rejectedUrl = null, deadline = deadline)
+            } catch (failure: StreamUnavailableException) {
+                // En la instalación habitual NewPipe es la única estrategia habilitada.
+                val original = strategies.firstOrNull { it.enabled && it.name == skipped } ?: throw failure
+                runChain(videoId, quality, preferYoutube, skip = null, rejectedUrl = null, only = original, deadline = deadline)
+            }
+            fresh.also { cache.put(key, it) }
         }
     }
 
@@ -204,9 +280,11 @@ class StreamResolver(
         return result.getOrNull()
     }
 
+    @Suppress("CyclomaticComplexMethod") // Cadena de estrategias con renovación y Retry-After; dividirla oculta el orden.
     private suspend fun runChain(
         videoId: String, quality: AudioQuality, preferYoutube: Boolean, skip: String?, rejectedUrl: String?,
         song: Song? = null, only: StreamStrategy? = null, deadline: Long = clockMs() + timeoutMs * 2,
+        useMetadata: Boolean = false, previous: ResolvedStream? = null,
     ): ResolvedStream {
         fun remaining(maxMs: Long) = (deadline - clockMs()).coerceIn(0, maxMs)
 
@@ -215,22 +293,27 @@ class StreamResolver(
         val names = ordered.map { it.name }
         val unconfirmed = arrayOfNulls<ResolvedStream>(ordered.size)
         val progressive = Array(ordered.size) { emptyList<ResolvedStream>() }
-        val errors = mutableListOf<Throwable>()
+        val errors = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
 
         suspend fun audio(id: String, collectMuxed: Boolean): ResolvedStream? {
             val phaseTimeout = if (collectMuxed) timeoutMs else timeoutMs / 2
             val result = race(id, "audio", names, remaining(phaseTimeout)) { index ->
                 val strategy = ordered[index]
                 suspend fun pick(): ResolvedStream {
-                    val candidates = strategy.candidates(id, quality).getOrThrow()
-                        .filter { isPlayable(it, rejectedUrl) }
+                    val candidates = playableCandidates(strategy, id, quality, preferYoutube, useMetadata, previous, rejectedUrl)
                     if (collectMuxed) progressive[index] = candidates.filter { it.mimeType.startsWith("video/") }
                     val audio = candidates.filter { it.mimeType.startsWith("audio/") }
                     return validated(audio, rejected = { errors += it }, ambiguous = {
                         if (unconfirmed[index] == null) unconfirmed[index] = it
                     })
                 }
-                renewingOnRejection(id, strategy, ::pick)
+                try {
+                    renewingOnRejection(id, strategy, ::pick)
+                } catch (limit: StreamHttpException) {
+                    progressive[index] = emptyList()
+                    unconfirmed[index] = null
+                    throw limit
+                }
             }
             (result.exceptionOrNull() as? StreamUnavailableException)?.let { errors += it.errors }
             return result.getOrNull()
@@ -242,8 +325,7 @@ class StreamResolver(
                 ?: resolveMuxed(videoId, names, remaining(timeoutMs / 4), progressive, unconfirmed, errors)
         }
         if (selected == null) {
-            // Solo en la traza de depuración: id y causas, para reproducir el fallo fuera del móvil.
-            PerfLog.record(videoId, "audio/sin_enlace/$videoId/" + errors.distinct().joinToString(" | ") { "${it.javaClass.simpleName}: ${it.message?.take(120)}" })
+            PerfLog.record(videoId, "audio/sin_enlace/" + errors.map { it.javaClass.simpleName }.distinct().joinToString(","))
             throw StreamUnavailableException(videoId, errors.distinct())
         }
         PerfLog.record(videoId, "audio/ganó/${selected.source}")
@@ -273,6 +355,21 @@ class StreamResolver(
         return result.getOrNull() ?: unconfirmed.firstNotNullOfOrNull { it }
     }
 
+    private suspend fun playableCandidates(
+        strategy: StreamStrategy, id: String, quality: AudioQuality, preferYoutube: Boolean, useMetadata: Boolean,
+        previous: ResolvedStream?, rejectedUrl: String?,
+    ): List<ResolvedStream> {
+        val available = if (useMetadata) {
+            candidates(strategy, id, quality, cacheKey(id, quality, preferYoutube), warm = false)
+        } else strategy.candidates(id, quality).getOrThrow()
+        return available.filter {
+            it.videoId == id && isPlayable(it, rejectedUrl) && (previous == null || it.sameFormat(previous))
+        }
+    }
+
+    private fun ResolvedStream.sameFormat(previous: ResolvedStream) =
+        videoId == previous.videoId && mimeType == previous.mimeType && itag == previous.itag
+
     private fun isPlayable(stream: ResolvedStream, rejectedUrl: String?): Boolean {
         val mime = audioDecoderMime(stream.mimeType) ?: return false
         return supportsDecoder(mime) && stream.url.isNotBlank() && stream.url != rejectedUrl && cache.usable(stream)
@@ -301,6 +398,9 @@ class StreamResolver(
                     if (event != null) PerfLog.record(stream.videoId, "sondeo_fin/${stream.source}", event, clockMs() - start)
                 }
                 return stream
+            } catch (error: StreamHttpException) {
+                // No repetir el mismo 429 o 5xx para cada formato del proveedor.
+                throw error
             } catch (error: InconclusiveStreamProbe) {
                 ambiguous(stream.copy(contentLength = if (error.status == 416) null else stream.contentLength))
                 last = error
@@ -398,7 +498,7 @@ class StreamResolver(
     }
 
     private fun cacheKey(videoId: String, quality: AudioQuality, preferYoutube: Boolean = youtubeFirst()) =
-        if (preferYoutube) "audio/$videoId/${quality.name}/youtube" else "audio/$videoId/${quality.name}"
+        "audio/${providerKey()}/$preferYoutube/$videoId/${quality.name}"
 }
 
 /**
@@ -427,6 +527,8 @@ class ResolvedStreamCache(
         }
         return hit
     }
+
+    internal fun reusable(stream: ResolvedStream) = !stream.isExpired(now() + safetyMarginMs)
 
     internal fun usable(stream: ResolvedStream) = !stream.isExpired(now())
 

@@ -217,7 +217,8 @@ private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Mod
     val cover = if (elevated) {
         Modifier.fillMaxWidth().padding(spacing.xs).aspectRatio(1f)
     } else Modifier.size(size)
-    val shape = if (elevated) OndaraTheme.shapes.medium else OndaraTheme.shapes.artwork
+    // Cupertino (iOS 26): portadas de estante con el radio pequeño del tema aunque la tarjeta sea elevada.
+    val shape = if (elevated && !cupertino) OndaraTheme.shapes.medium else OndaraTheme.shapes.artwork
     Column(
         modifier,
         horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
@@ -237,7 +238,8 @@ private fun MusicCardContent(item: MusicItem, size: Dp, modifier: Modifier = Mod
         Column(caption, horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start) {
             if (elevated || !generated || cupertino) {
                 val type = OndaraTheme.type
-                val titleStyle = if (cupertino) type.bodyStrong.copy(fontWeight = type.body.fontWeight) else type.bodyStrong
+                // Cupertino: leyenda de 13 sp regular como en Apple Music (docs/v9/REFERENCIAS_APPLE_MUSIC.md §5.9).
+                val titleStyle = if (cupertino) type.caption.copy(color = OndaraTheme.colors.onBackground) else type.bodyStrong
                 if (fitTitle) {
                     val style = if (artist) titleStyle.copy(textAlign = TextAlign.Center) else titleStyle
                     val shortTitle = if (generated) shortMixTitle(item.playlist.id, title) else title

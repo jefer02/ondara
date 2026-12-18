@@ -5,10 +5,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.ContentMetadataMutations
 import androidx.media3.datasource.cache.SimpleCache
+import app.ondara.source.resolver.StreamHttpException
+import app.ondara.source.resolver.StreamUnavailableException
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import okhttp3.Call
 import okhttp3.Request
@@ -50,12 +53,15 @@ internal class DownloadTransfer(
     private val freeSpace: () -> Long,
     /** Bytes que aún caben dentro del tope configurado (Long.MAX_VALUE = sin tope). */
     private val quotaSpace: () -> Long = { Long.MAX_VALUE },
+    private val retry: NetworkRetry = NetworkRetry(),
+    private val wait: suspend (Long) -> Unit = { delay(it) },
 ) {
     suspend fun fetch(id: String, resolve: suspend (skipped: String?) -> DownloadSource, progress: (Long, Long) -> Unit): Long {
-        var lastSource: String? = null
-        suspend fun attempt(skip: String?): Long {
-            val source = resolve(skip)
-            lastSource = source.source
+        var retries = 0
+        var renewed = false
+        var skip: String? = null
+        var selected: DownloadSource? = null
+        suspend fun attempt(source: DownloadSource): Long {
             val context = currentCoroutineContext()
             return runInterruptible(Dispatchers.IO) {
                 var completed: Long?
@@ -66,9 +72,24 @@ internal class DownloadTransfer(
                 completed
             }
         }
-        // Un 403/410 puede significar que esta estrategia ya no sirve la URL: reintentar saltándola
-        // (InnerTube → NewPipe), igual que hace el reproductor en `recover`.
-        return try { attempt(null) } catch (_: Expired) { attempt(lastSource) }
+        // Un solo cambio de enlace. Los cortes conservan la representación y reabren desde el prefijo confirmado.
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val source = selected ?: resolve(skip).also { selected = it }
+                return attempt(source)
+            } catch (error: Expired) {
+                if (renewed) throw error
+                renewed = true
+                skip = selected?.source
+                selected = null
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                val cause = (error as? StreamUnavailableException)?.transientFailure() ?: error.transientCause() ?: throw error
+                val after = (cause as? StreamHttpException)?.retryAfter
+                wait(retry.delayMs(++retries, after) ?: throw error)
+            }
+        }
     }
 
     @Suppress("CyclomaticComplexMethod", "ThrowsCount", "ComplexCondition") // cada respuesta HTTP inválida (rango, longitud, 403/410, sin espacio) aborta con su propio error; ver docs/bugs/DESCARGAS_v8.md
@@ -92,6 +113,7 @@ internal class DownloadTransfer(
                 android.util.Log.w("OndaraDownload", "HTTP ${response.code} range=$position-$last len=${source.length} src=${source.representation}")
             }
             if (response.code == 403 || response.code == 410) throw Expired()
+            if (response.code == 429 || response.code in 500..599) throw StreamHttpException(response.code, response.header("Retry-After"))
             if (response.code != 200 && response.code != 206) throw IOException("HTTP ${response.code}")
             val body = response.body
             val range = response.header("Content-Range")?.let { RANGE.matchEntire(it) }

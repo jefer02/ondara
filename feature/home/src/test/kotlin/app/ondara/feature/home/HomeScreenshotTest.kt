@@ -112,7 +112,7 @@ class HomeScreenshotTest(private val themeId: String) {
         // Aplica los resultados de Coil y el collage antes de capturar la raíz.
         compose.mainClock.advanceTimeBy(SettleMs)
         compose.scrollHomeTo("picks")
-        compose.onAllNodesWithText("Top Picks para ti").onFirst().assertIsDisplayed()
+        compose.onAllNodesWithText("Selecciones para ti").onFirst().assertIsDisplayed()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/home_$themeId.png")
     }
 

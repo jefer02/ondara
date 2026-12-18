@@ -247,17 +247,26 @@ class HomeViewModel @Inject constructor(
         val roll = RandomRoll(queue, if (animate) Random.nextInt(3_500, 9_001) else 0)
         setState { copy(randomRoll = roll) }
         viewModelScope.launch {
-            delay(roll.durationMs.toLong())
-            player.play(roll.queue, context = PlaybackContext("Inicio", "Reproducciones aleatorias"))
-            setState { copy(randomRoll = null, randomWinner = roll.queue.first()) }
+            try {
+                player.pendingPlayback.load { delay(roll.durationMs.toLong()) }
+                player.play(roll.queue, context = PlaybackContext("Inicio", "Reproducciones aleatorias"))
+                setState { copy(randomWinner = roll.queue.first()) }
+            } finally {
+                setState { copy(randomRoll = null) }
+            }
         }
     }
 
-    /** Filtra el carrusel una vez para reproducir sus canciones desde la elegida. O(n) en tiempo y espacio. */
+    /** Las secciones de escucha y su vista ampliada comparten evento. Solo los carruseles de catálogo forman cola, O(n). */
     private fun open(item: MusicItem, shelf: HomeShelf) {
         item.toNav()?.let { emit(HomeEffect.Navigate(it)); return }
+        val selected = (item as MusicItem.SongItem).song
+        // HomeShelf solo lleva el título visible, también en «Ver todo» y en el tema Spotify.
+        when (shelf.title) {
+            "Escuchado recientemente", "Más escuchadas", "Más escuchado", "Historial" -> return player.playSelectedSong(selected)
+        }
         val songs = shelf.items.mapNotNull { (it as? MusicItem.SongItem)?.song }
-        val index = songs.indexOfFirst { it.id == (item as MusicItem.SongItem).song.id }
+        val index = songs.indexOfFirst { it.id == selected.id }
         if (index >= 0) player.play(songs, index, context = PlaybackContext("Inicio", shelf.title))
     }
 
@@ -351,7 +360,7 @@ internal fun HomeContent(
     val name = state.settings?.profileName.orEmpty().trim()
     val subtitle = greetingText + if (name.isEmpty()) " · Tu música, en otra frecuencia." else ", $name · Tu música, en otra frecuencia."
     val windowWidth = LocalWindowInfo.current.containerSize.width
-    val pickWidth = with(LocalDensity.current) { windowWidth.toDp() * 0.7f }.coerceIn(160.dp, 400.dp)
+    val pickWidth = if (OndaraTheme.cupertinoChrome) CupertinoPickWidth else with(LocalDensity.current) { windowWidth.toDp() * 0.7f }.coerceIn(160.dp, 400.dp)
     val listState = rememberLazyListState()
     var handledScrollRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(scrollRequest) {
@@ -368,12 +377,13 @@ internal fun HomeContent(
         SpotifyHomeContent(state, send, modifier, listState)
         return
     }
+    val randomHero = OndaraTheme.homeRandomHero
     ScreenScaffold(
         "Inicio", modifier, subtitle = subtitle.takeUnless { OndaraTheme.cupertinoChrome }, listState = listState,
         actions = { AvatarButton(onClick = { send(HomeEvent.Navigate(Nav.Account)) }) },
         keepCupertinoActionsOnScroll = true,
     ) {
-        item(key = "gacha", contentType = "hero") { RandomPlayHero(state, send, 340.dp) }
+        if (randomHero) item(key = "gacha", contentType = "hero") { RandomPlayHero(state, send, 340.dp) }
         if (!state.connected && state.settings?.accountsBannerDismissed == false) {
             item(key = "accounts", contentType = "banner") { AccountsBanner(send) }
         }
@@ -390,8 +400,8 @@ internal fun HomeContent(
         if (state.personal.topPicks.isNotEmpty()) {
             item(key = "picks", contentType = "carousel") {
                 val picks = state.personal.topPicks.distinctBy { it.item.key }
-                val shelf = HomeShelf("Top Picks para ti", items = picks.map { it.item })
-                Column(Modifier.staggeredEntry(0, enabled = true).padding(bottom = OndaraTheme.spacing.xl)) {
+                val shelf = HomeShelf("Selecciones para ti", items = picks.map { it.item })
+                Column(Modifier.staggeredEntry(0, enabled = true).padding(bottom = sectionGap())) {
                     SectionTitle(shelf.title)
                     LazyRow(contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md)) {
                         items(picks, key = { it.item.key }, contentType = { "pick" }) { pick ->
@@ -402,6 +412,8 @@ internal fun HomeContent(
             }
         }
         if (state.recent.size >= 3) homeShelf("recent", "Escuchado recientemente", state.recent, 1, send, compact = true)
+        homeShelf("for-you", "Canciones que podrían gustarte", state.personal.forYou.map { MusicItem.SongItem(it.song) }, 2, send)
+        homeShelf("forgotten", "Joyas olvidadas", state.personal.forgotten.map(MusicItem::SongItem), 3, send, compact = true)
         homeShelf("mixes", "Hecho para ti", state.personal.mixes.map { MusicItem.PlaylistItem(it) }, 2, send)
         if (state.connected) homeShelf("playlists", "Tus playlists de YouTube y Spotify", state.playlists.map { MusicItem.PlaylistItem(it) }, 3, send)
         if (state.moods.isNotEmpty()) {
@@ -430,6 +442,13 @@ internal fun HomeContent(
     }
 }
 
+/** Ancho de «Selecciones para ti» en Cupertino (228 dp medidos en iOS 26). */
+private val CupertinoPickWidth = 228.dp
+
+/** Separación entre secciones: 32 dp en Cupertino (iOS 26), `spacing.xl` en el resto. */
+@Composable
+private fun sectionGap() = if (OndaraTheme.cupertinoChrome) 32.dp else OndaraTheme.spacing.xl
+
 private fun LazyListScope.homeShelf(
     key: String,
     title: String,
@@ -442,7 +461,7 @@ private fun LazyListScope.homeShelf(
     if (data.isEmpty()) return
     item(key = key, contentType = "carousel") {
         val shelf = HomeShelf(title, items = data.distinctBy(MusicItem::key))
-        Column(Modifier.staggeredEntry(index, enabled = true).padding(bottom = OndaraTheme.spacing.xl)) {
+        Column(Modifier.staggeredEntry(index, enabled = true).padding(bottom = sectionGap())) {
             SectionTitle(title)
             LazyRow(contentPadding = PaddingValues(horizontal = OndaraTheme.spacing.screen), horizontalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md)) {
                 items(shelf.items, key = { it.key }, contentType = { it::class }) { item ->

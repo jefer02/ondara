@@ -42,7 +42,7 @@ class SpotifyThemeFrozenTest {
                 surfaceHigh = "#242424",
                 onBackground = "#FFFFFF",
                 onMuted = "#A7A7A7",
-                accent = "#1DB954",
+                accent = "#1ED760",
                 onAccent = "#000000",
                 outline = "#333333",
                 error = "#F15E6C",
