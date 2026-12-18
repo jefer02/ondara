@@ -686,6 +686,8 @@ private class FirstByteSource(private val source: DataSource) : DataSource by so
         return source.open(dataSpec)
     }
 
+    override fun getResponseHeaders(): Map<String, List<String>> = source.responseHeaders
+
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         val bytes = source.read(buffer, offset, length)
         if (bytes > 0) {

@@ -8,11 +8,13 @@ import app.ondara.playback.NetworkClass.OFFLINE
 import app.ondara.playback.NetworkClass.SLOW
 import app.ondara.playback.NetworkClass.UNSTABLE
 import app.ondara.playback.NetworkClass.VERY_SLOW
+import androidx.media3.exoplayer.analytics.PlayerId
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.Test
 
 class PlaybackNetworkTest {
@@ -134,5 +136,18 @@ class PlaybackNetworkTest {
         assertEquals(625L, retry.delayMs(1, "ilegible"))
         assertNull(retry.delayMs(1, Long.MAX_VALUE.toString()))
         assertNull(retry.delayMs(4, "1"))
+    }
+
+    @Test
+    fun `el control de carga delega el ciclo de vida del reproductor sin lanzar`() {
+        val control = NetworkLoadControl(estimator.state)
+        val player = PlayerId.UNSET
+        assertDoesNotThrow {
+            control.onPrepared(player)
+            control.getBackBufferDurationUs(player)
+            control.retainBackBufferFromKeyframe(player)
+            control.onStopped(player)
+            control.onReleased(player)
+        }
     }
 }

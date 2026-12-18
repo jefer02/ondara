@@ -22,8 +22,11 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -277,6 +280,9 @@ internal class TimedAudioSource(
         return source.open(dataSpec)
     }
 
+    // Kotlin no delega los métodos default de una interfaz Java.
+    override fun getResponseHeaders(): Map<String, List<String>> = source.responseHeaders
+
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         val before = clock()
         val count = source.read(buffer, offset, length)
@@ -306,6 +312,23 @@ internal class NetworkLoadControl(
     private val base: DefaultLoadControl = DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 75_000, 1_200, 4_500).build(),
 ) : LoadControl by base {
     private var filling = false
+
+    // Kotlin no delega los métodos default de LoadControl (interfaz Java): sin estas sobrescrituras se ejecutan
+    // las variantes obsoletas, que lanzan IllegalStateException al crear, preparar o liberar el reproductor.
+    override fun onPrepared(playerId: PlayerId) = base.onPrepared(playerId)
+
+    override fun onTracksSelected(
+        playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, renderers: Array<out Renderer>,
+        trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>,
+    ) = base.onTracksSelected(playerId, timeline, mediaPeriodId, renderers, trackGroups, trackSelections)
+
+    override fun onStopped(playerId: PlayerId) = base.onStopped(playerId)
+
+    override fun onReleased(playerId: PlayerId) = base.onReleased(playerId)
+
+    override fun getBackBufferDurationUs(playerId: PlayerId) = base.getBackBufferDurationUs(playerId)
+
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId) = base.retainBackBufferFromKeyframe(playerId)
 
     // Media3 sigue decidiendo si admite más bytes. La ventana de tiempo puede reducirse al cambiar de red.
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
