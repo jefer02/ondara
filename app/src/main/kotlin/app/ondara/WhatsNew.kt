@@ -23,6 +23,12 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.24", 3024,
+        listOf(
+            "Corregido de verdad «La reproducción falló temporalmente» en 0:00 en todas las canciones: el reproductor se detenía al preparar cada pista por un fallo interno, no por la red.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.23", 3023,
         listOf(
             "Corregido «La reproducción falló temporalmente» en 0:00: Ondara reconoce al instante los enlaces de YouTube que solo sirven el inicio de la canción y pide otros sin esperas.",
