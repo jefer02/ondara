@@ -69,7 +69,8 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
      * Cada extracción pide a YouTube una identidad de visitante nueva, y YouTube mete al azar parte de ellas
      * (un tercio en dic-2026) en un experimento cuyos enlaces solo sirven el inicio y dan 403 al resto. Se reconoce
      * en la propia URL ([StreamUrls.servesOnlyPrefix]), así que se repite la extracción sin sondear la red ni
-     * recargar el JS del reproductor. Si todas salen marcadas se devuelve la última y decide el sondeo.
+     * recargar el JS del reproductor. Si todas salen marcadas se devuelve la última: el resolutor la rechaza sin
+     * sondearla y pasa a la renovación de la estrategia.
      * O(e) extracciones, e ≤ [MAX_EXTRACTIONS].
      */
     private suspend fun extractServable(videoId: String, quality: AudioQuality): List<ResolvedStream> {

@@ -22,7 +22,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
-import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.TrackGroupArray
@@ -315,12 +314,13 @@ internal class NetworkLoadControl(
 
     // Kotlin no delega los métodos default de LoadControl (interfaz Java): sin estas sobrescrituras se ejecutan
     // las variantes obsoletas, que lanzan IllegalStateException al crear, preparar o liberar el reproductor.
+    // Deben coincidir con las variantes que implementa DefaultLoadControl (lo comprueba PlaybackNetworkTest).
     override fun onPrepared(playerId: PlayerId) = base.onPrepared(playerId)
 
+    // Media3 1.11 llama a esta variante al preparar cada canción; sin ella todas fallaban con «Unexpected runtime error».
     override fun onTracksSelected(
-        playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, renderers: Array<out Renderer>,
-        trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>,
-    ) = base.onTracksSelected(playerId, timeline, mediaPeriodId, renderers, trackGroups, trackSelections)
+        parameters: LoadControl.Parameters, trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>,
+    ) = base.onTracksSelected(parameters, trackGroups, trackSelections)
 
     override fun onStopped(playerId: PlayerId) = base.onStopped(playerId)
 

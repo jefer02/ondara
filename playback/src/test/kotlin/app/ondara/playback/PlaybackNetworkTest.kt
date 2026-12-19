@@ -8,7 +8,15 @@ import app.ondara.playback.NetworkClass.OFFLINE
 import app.ondara.playback.NetworkClass.SLOW
 import app.ondara.playback.NetworkClass.UNSTABLE
 import app.ondara.playback.NetworkClass.VERY_SLOW
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.media3.exoplayer.source.TrackGroupArray
+import java.lang.reflect.Modifier
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -142,12 +150,26 @@ class PlaybackNetworkTest {
     fun `el control de carga delega el ciclo de vida del reproductor sin lanzar`() {
         val control = NetworkLoadControl(estimator.state)
         val player = PlayerId.UNSET
+        val timeline = SinglePeriodTimeline(C.TIME_UNSET, true, false, false, null, MediaItem.EMPTY)
+        val period = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+        val parameters = LoadControl.Parameters(player, timeline, period, 0, 0, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET)
         assertDoesNotThrow {
             control.onPrepared(player)
+            control.onTracksSelected(parameters, TrackGroupArray.EMPTY, emptyArray())
             control.getBackBufferDurationUs(player)
             control.retainBackBufferFromKeyframe(player)
             control.onStopped(player)
             control.onReleased(player)
         }
+    }
+
+    @Test
+    fun `el control de carga implementa cada variante que implementa DefaultLoadControl`() {
+        val missing = LoadControl::class.java.methods
+            .filterNot { Modifier.isStatic(it.modifiers) }
+            .filter { DefaultLoadControl::class.java.getMethod(it.name, *it.parameterTypes).declaringClass != LoadControl::class.java }
+            .filter { NetworkLoadControl::class.java.getMethod(it.name, *it.parameterTypes).declaringClass == LoadControl::class.java }
+            .map { "${it.name}(${it.parameterTypes.joinToString { type -> type.simpleName }})" }
+        assertEquals(emptyList<String>(), missing)
     }
 }
