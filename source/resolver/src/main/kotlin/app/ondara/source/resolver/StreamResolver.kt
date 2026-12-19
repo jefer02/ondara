@@ -404,7 +404,7 @@ class StreamResolver(
                 val start = clockMs()
                 event?.once("sondeo_inicio")
                 try {
-                    validate(stream)
+                    servable(stream)
                 } finally {
                     if (event != null) PerfLog.record(stream.videoId, "sondeo_fin/${stream.source}", event, clockMs() - start)
                 }
@@ -429,6 +429,12 @@ class StreamResolver(
             if (forbidden == FORBIDDEN_PER_EXTRACTION) break
         }
         throw last
+    }
+
+    /** Un enlace marcado por YouTube como solo inicio se rechaza sin gastar un sondeo de red. */
+    private suspend fun servable(stream: ResolvedStream) {
+        if (StreamUrls.servesOnlyPrefix(stream.url)) throw RejectedStreamProbe(403)
+        validate(stream)
     }
 
     private fun recordRejection(stream: ResolvedStream, error: Exception) {
@@ -576,6 +582,17 @@ private val CLIENT_PARAM = Regex("""[?&]c=([A-Z_]+)""")
 internal object StreamUrls {
     private val EXPIRE = Regex("""[?&/]expire[=/](\d{9,11})""")
     private const val DEFAULT_TTL_MS = 5 * 60 * 60_000L
+
+    /**
+     * Experimento de YouTube (dic-2026) cuyos enlaces responden 206 al primer fragmento y 403 a cualquier rango
+     * posterior. Va en `fexp`, que no está firmado, pero quitarlo o cambiarlo no levanta la restricción: solo
+     * sirve para reconocer la extracción y pedir otra. O(n) en la longitud de la URL.
+     */
+    fun servesOnlyPrefix(url: String): Boolean =
+        FEXP.find(url)?.groupValues?.get(1)?.split(",", "%2C", "%2c")?.contains(PREFIX_ONLY_EXPERIMENT) == true
+
+    private val FEXP = Regex("""[?&]fexp=([^&]*)""")
+    private const val PREFIX_ONLY_EXPERIMENT = "52227522"
 
     /** Lee el parámetro `expire` (epoch en segundos) de una URL de googlevideo; si falta asume 5 h. */
     fun expiresAtMs(url: String, nowMs: Long = System.currentTimeMillis()): Long =

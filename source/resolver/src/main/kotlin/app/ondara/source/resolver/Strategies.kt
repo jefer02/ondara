@@ -1,5 +1,6 @@
 package app.ondara.source.resolver
 
+import app.ondara.core.domain.PerfLog
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.ResolvedStream
@@ -61,7 +62,24 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         resultOf { candidates(videoId, quality).getOrThrow().first() }
 
     override suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> = resultOf {
-        retryingFreshPlayer { extractAudio(videoId, quality) }
+        retryingFreshPlayer { extractServable(videoId, quality) }
+    }
+
+    /**
+     * Cada extracción pide a YouTube una identidad de visitante nueva, y YouTube mete al azar parte de ellas
+     * (un tercio en dic-2026) en un experimento cuyos enlaces solo sirven el inicio y dan 403 al resto. Se reconoce
+     * en la propia URL ([StreamUrls.servesOnlyPrefix]), así que se repite la extracción sin sondear la red ni
+     * recargar el JS del reproductor. Si todas salen marcadas se devuelve la última y decide el sondeo.
+     * O(e) extracciones, e ≤ [MAX_EXTRACTIONS].
+     */
+    private suspend fun extractServable(videoId: String, quality: AudioQuality): List<ResolvedStream> {
+        var streams = emptyList<ResolvedStream>()
+        for (attempt in 1..MAX_EXTRACTIONS) {
+            streams = extractAudio(videoId, quality)
+            if (streams.none { StreamUrls.servesOnlyPrefix(it.url) }) return streams
+            PerfLog.record(videoId, "audio/$name/solo_inicio/$attempt")
+        }
+        return streams
     }
 
     /**
@@ -89,17 +107,6 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     override suspend fun refresh(): Boolean {
         extract(urgent = true) { YoutubeJavaScriptPlayerManager.clearAllCaches() }
         return true
-    }
-
-    /**
-     * Desde dic-2026 YouTube firma al azar (20-50 % de las veces) extracciones enteras cuyos enlaces solo sirven el
-     * primer fragmento y dan 403 al resto; otra extracción del mismo vídeo suele salir bien. Se repite hasta
-     * [MAX_RENEWALS] veces y solo la última renueva también el JS del reproductor.
-     */
-    override suspend fun renew(attempt: Int): Boolean = when {
-        attempt > MAX_RENEWALS -> false
-        attempt == MAX_RENEWALS -> refresh()
-        else -> true
     }
 
     private suspend fun extractAudio(videoId: String, quality: AudioQuality): List<ResolvedStream> =
@@ -258,8 +265,8 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     }
 
     private companion object {
-        /** Con un 50 % de extracciones rechazadas, cuatro seguidas fallan solo el 6 % de las veces. */
-        const val MAX_RENEWALS = 3
+        /** Con un tercio de extracciones marcadas, seis seguidas salen marcadas una vez de cada 700. */
+        const val MAX_EXTRACTIONS = 6
         val sequence = AtomicLong()
         val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue<Runnable>()) { task ->
             Thread(task, "Ondara-NewPipe").apply { isDaemon = true }

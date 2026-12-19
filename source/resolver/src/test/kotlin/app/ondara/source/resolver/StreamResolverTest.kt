@@ -198,6 +198,26 @@ class StreamResolverTest {
     }
 
     @Test
+    fun `reconoce el experimento de YouTube que solo sirve el inicio`() {
+        val base = "https://rr1---sn.googlevideo.com/videoplayback?expire=1797650000&ei=x&c=VISIONOS"
+        assertTrue(StreamUrls.servesOnlyPrefix("$base&fexp=51565115,52227522&rqh=1"))
+        assertTrue(StreamUrls.servesOnlyPrefix("$base&fexp=51565115%2C52227522%2C52338435"))
+        assertFalse(StreamUrls.servesOnlyPrefix("$base&fexp=51565116,52227521&rqh=1"))
+        assertFalse(StreamUrls.servesOnlyPrefix("$base&fexp=152227522"))
+        assertFalse(StreamUrls.servesOnlyPrefix(base))
+    }
+
+    @Test
+    fun `un enlace marcado como solo inicio se rechaza sin sondearlo`() = runTest {
+        val marked = stream("v", "yt").copy(url = "https://x/v?fexp=51565115,52227522")
+        val clean = stream("v", "yt").copy(url = "https://x/v?fexp=51565116,52227521", mimeType = "audio/mp4")
+        val probed = mutableListOf<String>()
+        val resolver = StreamResolver(listOf(formats("yt", marked, clean)), cache(), validate = { probed += it.url })
+        assertEquals(clean.url, resolver.resolve("v", AudioQuality.HIGH).url)
+        assertEquals(listOf(clean.url), probed)
+    }
+
+    @Test
     fun `dos 403 seguidos descartan la extraccion sin sondear sus demas formatos`() = runTest {
         val probed = mutableListOf<String>()
         val formats = listOf("opus", "aac", "m4a").map { stream("v", it) }
