@@ -23,6 +23,12 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.21", 3021,
+        listOf(
+            "Corregidas las canciones que se quedaban en 0:00 con «La reproducción falló temporalmente».",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.20", 3020,
         listOf(
             "Corrige el cierre de la aplicación al tocar una canción para reproducirla.",
