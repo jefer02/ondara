@@ -27,6 +27,8 @@ class StreamProbe(private val client: OkHttpClient) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ResolvedStream, ByteArray>>?) = size > 16
     }
 
+    @Volatile private var slowNetworkUntil = 0L
+
     @Synchronized
     fun takePrefix(stream: ResolvedStream): ByteArray? =
         prefixes[stream.videoId]?.takeIf { it.first === stream }?.let { prefixes.remove(stream.videoId)?.second }
@@ -35,13 +37,26 @@ class StreamProbe(private val client: OkHttpClient) {
         val last = stream.contentLength?.takeIf { it > 1 }?.minus(1)
         val prefix = AtomicReference<ByteArray?>()
         validateStreamRanges(last) { start, end, inspectBody ->
-            probe(stream, start, end, if (inspectBody) prefix else null)
+            val block = if (inspectBody) prefix else null
+            val patient = System.currentTimeMillis() < slowNetworkUntil
+            try {
+                probe(stream, start, end, block, if (patient) SLOW_TIMEOUT_MS else FAST_TIMEOUT_MS)
+            } catch (slow: InconclusiveStreamProbe) {
+                if (slow.status != null || patient) throw slow
+                // Los demás sondeos de esta red no repiten la espera corta que ya sabemos insuficiente.
+                slowNetworkUntil = System.currentTimeMillis() + SLOW_NETWORK_MEMORY_MS
+                // En datos móviles abrir otra conexión TLS con googlevideo supera a menudo el primer plazo. Sin esta
+                // segunda oportunidad, un enlace que YouTube solo sirve al inicio pasaba «sin confirmar» y daba 403 en 0:00.
+                probe(stream, start, end, block, SLOW_TIMEOUT_MS)
+            }
         }
         // Publicar solo tras confirmar también el último byte (hay enlaces que fallan en el segundo fragmento).
         prefix.get()?.let { synchronized(this) { prefixes[stream.videoId] = stream to it } }
     }
 
-    private suspend fun probe(stream: ResolvedStream, start: Long, end: Long, prefix: AtomicReference<ByteArray?>?): Int {
+    private suspend fun probe(
+        stream: ResolvedStream, start: Long, end: Long, prefix: AtomicReference<ByteArray?>?, timeoutMs: Long,
+    ): Int {
         val request = Request.Builder().url(stream.url).apply {
             stream.headers.forEach { (name, value) -> header(name, value) }
             header("Range", "bytes=$start-$end")
@@ -49,7 +64,7 @@ class StreamProbe(private val client: OkHttpClient) {
         }.build()
         return suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
-            call.timeout().timeout(1, TimeUnit.SECONDS)
+            call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -102,6 +117,10 @@ class StreamProbe(private val client: OkHttpClient) {
         if (input.request(end + 1)) block.set(input.readByteArray(end + 1))
     }
 }
+
+private const val FAST_TIMEOUT_MS = 1_000L
+private const val SLOW_TIMEOUT_MS = 5_000L
+private const val SLOW_NETWORK_MEMORY_MS = 60_000L
 
 /** O(1) peticiones por candidato. Los dos rangos son independientes y comparten la latencia de red. */
 internal suspend fun validateStreamRanges(last: Long?, probe: suspend (Long, Long, Boolean) -> Int) = coroutineScope {

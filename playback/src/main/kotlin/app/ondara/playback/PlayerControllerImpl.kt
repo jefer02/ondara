@@ -93,7 +93,10 @@ class PlayerControllerImpl @Inject constructor(
     override val amplitude: StateFlow<Float> = meter.amplitude
 
     private val songs = HashMap<String, Song>()
-    private var retriedUrl = false
+
+    /** Renovaciones del enlace en la canción actual; YouTube puede entregar varios enlaces seguidos que rechaza. */
+    private var recoveries = 0
+
     private var lastRecoveryPosition = 0L
     private var recoveryJob: Job? = null
 
@@ -289,7 +292,7 @@ class PlayerControllerImpl @Inject constructor(
         item?.let { if (ended) touch(it.mediaId, "play") else PerfLog.begin(it.mediaId, "play") }
         ensureService()
         if (player.playbackState == Player.STATE_IDLE) {
-            retriedUrl = false
+            recoveries = 0
             player.prepare()
         }
         if (ended) player.seekTo(0, 0)
@@ -475,7 +478,7 @@ class PlayerControllerImpl @Inject constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         recoveryJob?.cancel()
         cancelFlow()
-        retriedUrl = false
+        recoveries = 0
         _state.update { it.copy(error = null) }
         _streamInfo.value = null
         loggedStream = false
@@ -514,7 +517,8 @@ class PlayerControllerImpl @Inject constructor(
             fail(PlaybackErrors.message(error.errorCode, null, resolutionFailure), PlaybackErrors.Action.KEEP)
             return
         }
-        if (player.currentPosition - lastRecoveryPosition >= 30_000L) retriedUrl = false
+        if (player.currentPosition - lastRecoveryPosition >= 30_000L) recoveries = 0
+        val retriedUrl = recoveries >= MAX_RECOVERIES
         val song = songs[id] ?: item.toSong()
         val action = PlaybackErrors.action(error.errorCode, http?.responseCode, song.isLocal, retriedUrl, song.isMusicVideo())
         // Sin enlace de audio: se reintenta una vez la resolución completa y, si sigue sin haberlo, se pasa a la siguiente.
@@ -526,7 +530,7 @@ class PlayerControllerImpl @Inject constructor(
         }
 
         lastRecoveryPosition = player.currentPosition
-        retriedUrl = true
+        recoveries++
         val quality = factory.providerSelection(id)?.quality ?: factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
         recoveryJob = scope.launch {
             try {
@@ -908,3 +912,6 @@ internal fun upcomingIndices(index: Int, count: Int, repeatAll: Boolean): List<I
         if (repeatAll) next % count else next.takeIf { it < count }
     }
 }
+
+/** Con un 50 % de enlaces rechazados, tres renovaciones seguidas fallan solo el 12 % de las veces (cada una ya reintenta). */
+private const val MAX_RECOVERIES = 3

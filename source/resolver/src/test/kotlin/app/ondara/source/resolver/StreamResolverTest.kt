@@ -247,6 +247,27 @@ class StreamResolverTest {
     }
 
     @Test
+    fun `un sondeo lento se repite y descarta el enlace que solo sirve el inicio`() = kotlinx.coroutines.runBlocking {
+        val candidate = stream("v", "yt").copy(contentLength = 100)
+        var tails = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .message("respuesta de prueba").body("".toResponseBody())
+            if (request.header("Range") == "bytes=0-99") {
+                response.code(206).header("Content-Range", "bytes 0-99/100").build()
+            } else {
+                // Primera conexión lenta, como en datos móviles; la segunda llega y el servidor rechaza el rango.
+                if (++tails == 1) throw java.net.SocketTimeoutException()
+                response.code(403).build()
+            }
+        }.build()
+        val resolver = StreamResolver(listOf(formats("yt", candidate)), cache(), validate = StreamProbe(client)::validate)
+        assertThrows<StreamUnavailableException> { resolver.resolve("v", AudioQuality.HIGH) }
+        assertEquals(2, tails)
+    }
+
+    @Test
     fun `una respuesta parcial con HTML en el inicio no gana la carrera`() = kotlinx.coroutines.runBlocking {
         val blocked = stream("v", "vision")
         val audio = stream("v", "alternativa")
