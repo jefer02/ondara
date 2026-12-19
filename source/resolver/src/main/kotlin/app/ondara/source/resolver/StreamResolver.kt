@@ -34,6 +34,12 @@ interface StreamStrategy {
      * `true` si merece la pena pedirlos otra vez.
      */
     suspend fun refresh(): Boolean = false
+
+    /**
+     * El servidor rechazó todos los enlaces por [attempt]-ésima vez: `true` si merece la pena pedirlos de nuevo.
+     * Por defecto, una sola vez y tras [refresh].
+     */
+    suspend fun renew(attempt: Int): Boolean = attempt == 1 && refresh()
 }
 
 class StreamFormatException : IllegalStateException("Sin formato de audio compatible")
@@ -332,13 +338,17 @@ class StreamResolver(
         return selected
     }
 
-    /** Si el servidor rechaza todos los enlaces de [strategy], esta se renueva y los pide una vez más. */
-    private suspend fun <T> renewingOnRejection(id: String, strategy: StreamStrategy, pick: suspend () -> T): T = try {
-        pick()
-    } catch (rejected: RejectedStreamProbe) {
-        if (!strategy.refresh()) throw rejected
-        PerfLog.record(id, "audio/${strategy.name}/renovada")
-        pick()
+    /** Si el servidor rechaza todos los enlaces de [strategy], los vuelve a pedir mientras ella lo admita. */
+    private suspend fun <T> renewingOnRejection(id: String, strategy: StreamStrategy, pick: suspend () -> T): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return pick()
+            } catch (rejected: RejectedStreamProbe) {
+                if (!strategy.renew(++attempt)) throw rejected
+                PerfLog.record(id, "audio/${strategy.name}/renovada/$attempt")
+            }
+        }
     }
 
     private suspend fun resolveMuxed(
@@ -387,6 +397,7 @@ class StreamResolver(
     ): ResolvedStream {
         if (candidates.isEmpty()) throw StreamFormatException()
         var last: Exception = StreamFormatException()
+        var forbidden = 0
         for (stream in candidates) {
             try {
                 val event = PerfLog.event(stream.videoId)
@@ -410,15 +421,24 @@ class StreamResolver(
                 last = error
             }
             rejected(last)
-            val reason = when (val error = last) {
-                is InconclusiveStreamProbe -> "rango_indeterminado/${error.status ?: "red"}"
-                is RejectedStreamProbe -> "http/${error.status}"
-                else -> error.javaClass.simpleName
-            }
-            val client = CLIENT_PARAM.find(stream.url)?.groupValues?.get(1) ?: "?"
-            PerfLog.record(stream.videoId, "audio/${stream.source}/rechazado/$reason/c=$client")
+            recordRejection(stream, last)
+            val error = last
+            forbidden = if (error is RejectedStreamProbe && error.status == 403) forbidden + 1 else 0
+            // Cuando YouTube firma una extracción solo para el primer fragmento, todos sus formatos dan 403:
+            // tras dos seguidos se pide otra extracción en lugar de sondear el resto.
+            if (forbidden == FORBIDDEN_PER_EXTRACTION) break
         }
         throw last
+    }
+
+    private fun recordRejection(stream: ResolvedStream, error: Exception) {
+        val reason = when (error) {
+            is InconclusiveStreamProbe -> "rango_indeterminado/${error.status ?: "red"}"
+            is RejectedStreamProbe -> "http/${error.status}"
+            else -> error.javaClass.simpleName
+        }
+        val client = CLIENT_PARAM.find(stream.url)?.groupValues?.get(1) ?: "?"
+        PerfLog.record(stream.videoId, "audio/${stream.source}/rechazado/$reason/c=$client")
     }
 
     private data class Arrival<T>(val index: Int, val at: Long, val result: Result<T>) {
@@ -547,6 +567,8 @@ class ResolvedStreamCache(
 
     val size: Int @Synchronized get() = map.size
 }
+
+private const val FORBIDDEN_PER_EXTRACTION = 2
 
 /** Cliente de YouTube que firmó un enlace de googlevideo (`c=`), solo para la traza. */
 private val CLIENT_PARAM = Regex("""[?&]c=([A-Z_]+)""")

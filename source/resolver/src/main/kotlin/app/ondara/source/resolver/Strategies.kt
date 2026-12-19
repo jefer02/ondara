@@ -91,6 +91,17 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         return true
     }
 
+    /**
+     * Desde dic-2026 YouTube firma al azar (20-50 % de las veces) extracciones enteras cuyos enlaces solo sirven el
+     * primer fragmento y dan 403 al resto; otra extracción del mismo vídeo suele salir bien. Se repite hasta
+     * [MAX_RENEWALS] veces y solo la última renueva también el JS del reproductor.
+     */
+    override suspend fun renew(attempt: Int): Boolean = when {
+        attempt > MAX_RENEWALS -> false
+        attempt == MAX_RENEWALS -> refresh()
+        else -> true
+    }
+
     private suspend fun extractAudio(videoId: String, quality: AudioQuality): List<ResolvedStream> =
         extract(urgent = true) {
             ensureInit()
@@ -247,6 +258,8 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     }
 
     private companion object {
+        /** Con un 50 % de extracciones rechazadas, cuatro seguidas fallan solo el 6 % de las veces. */
+        const val MAX_RENEWALS = 3
         val sequence = AtomicLong()
         val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue<Runnable>()) { task ->
             Thread(task, "Ondara-NewPipe").apply { isDaemon = true }

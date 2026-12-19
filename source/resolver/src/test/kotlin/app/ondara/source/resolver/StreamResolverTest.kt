@@ -178,6 +178,38 @@ class StreamResolverTest {
     }
 
     @Test
+    fun `una estrategia que admite varias renovaciones pide enlaces hasta obtener uno valido`() = runTest {
+        var extractions = 0
+        val renewals = mutableListOf<Int>()
+        val strategy = object : StreamStrategy {
+            override val name = "newpipe"
+            override suspend fun resolve(videoId: String, quality: AudioQuality) =
+                Result.success(stream(videoId, "extraccion${++extractions}"))
+            override suspend fun renew(attempt: Int): Boolean {
+                renewals += attempt
+                return attempt <= 3
+            }
+        }
+        val resolver = StreamResolver(listOf(strategy), cache(), validate = {
+            if (!it.url.endsWith("extraccion3")) throw RejectedStreamProbe(403)
+        })
+        assertTrue(resolver.resolve("v", AudioQuality.HIGH).url.endsWith("extraccion3"))
+        assertEquals(listOf(1, 2), renewals)
+    }
+
+    @Test
+    fun `dos 403 seguidos descartan la extraccion sin sondear sus demas formatos`() = runTest {
+        val probed = mutableListOf<String>()
+        val formats = listOf("opus", "aac", "m4a").map { stream("v", it) }
+        val resolver = StreamResolver(listOf(formats("yt", *formats.toTypedArray())), cache(), validate = {
+            probed += it.url
+            throw RejectedStreamProbe(403)
+        })
+        assertThrows<StreamUnavailableException> { resolver.resolve("v", AudioQuality.HIGH) }
+        assertEquals(2, probed.size)
+    }
+
+    @Test
     fun `el progresivo queda detrás de la canción equivalente y se usa si es la única opción`() = runTest {
         val video = Song(id = "v", title = "Vídeo", artists = emptyList(), videoType = MusicVideoType.OFFICIAL_VIDEO)
         val muxed = stream("v", "yt").copy(mimeType = "video/mp4; codecs=avc1,mp4a.40.2")
