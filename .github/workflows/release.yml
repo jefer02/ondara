@@ -15,7 +15,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Las pruebas de todos los módulos (Robolectric) tardan más que la compilación del APK.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -25,6 +26,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Validar versión y etiqueta
         run: python3 scripts/validate-release.py "$GITHUB_REF_NAME"
+      # Antes de tocar la firma: si falla detekt, una prueba de cualquier módulo o lint, el trabajo se detiene aquí
+      # y no se compila ni se publica nada.
+      - name: Comprobar calidad (detekt, pruebas y lint)
+        run: ./gradlew detekt test testDebugUnitTest :app:lintDebug
       - name: Preparar firma
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -49,8 +54,8 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f'ONDARA_SIGNING_PROPERTIES={properties}\n')
           PY
-      - name: Validar y compilar APK firmado
-        run: ./gradlew :app:detekt :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+      - name: Compilar APK firmado
+        run: ./gradlew :app:assembleRelease
       - name: Publicar release
         env:
           GH_TOKEN: ${{ github.token }}
