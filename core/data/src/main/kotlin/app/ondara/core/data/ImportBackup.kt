@@ -12,6 +12,8 @@ import app.ondara.core.domain.CsvParser
 import app.ondara.core.domain.ImportRepository
 import app.ondara.core.domain.ImportResult
 import app.ondara.core.domain.SettingsRepository
+import app.ondara.core.domain.provider.ServerRepository
+import app.ondara.core.model.ArtworkRef
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.SearchFilter
 import app.ondara.core.model.Song
@@ -161,6 +163,7 @@ internal object BackupCrypto {
 class BackupRepositoryImpl @Inject constructor(
     private val dao: LibraryDao,
     private val settings: SettingsRepository,
+    private val servers: ServerRepository,
 ) : BackupRepository {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -168,7 +171,8 @@ class BackupRepositoryImpl @Inject constructor(
         val data = BackupData(
             // La cookie de sesión nunca sale del dispositivo.
             settings = settings.settings.first().copy(youtubeCookie = ""),
-            songs = dao.librarySongs().map { it.toModel() },
+            // Las portadas de Subsonic no pueden llevar credenciales (u, t, s, p) fuera del dispositivo.
+            songs = withoutArtworkSecrets(dao.librarySongs().map { it.toModel() }),
             favorites = dao.allFavorites().map { BackupFavorite(it.songId, it.addedAt) },
             playlists = dao.allPlaylists().map { p -> BackupPlaylist(p.id, p.name, p.createdAt, dao.playlistRows(p.id).map { it.songId }) },
             history = dao.allHistory().map { BackupPlay(it.songId, it.playedAt) },
@@ -189,7 +193,8 @@ class BackupRepositoryImpl @Inject constructor(
         } catch (e: Exception) {
             throw IllegalArgumentException("El archivo no es un backup de Ondara", e)
         }
-        dao.upsertSongs(data.songs.map { it.toEntity() })
+        // Los backups de versiones anteriores pueden traer portadas de Subsonic firmadas: se limpian al importar.
+        dao.upsertSongs(withoutArtworkSecrets(data.songs).map { it.toEntity() })
         data.favorites.forEach { dao.addFavorite(FavoriteEntity(it.songId, it.addedAt)) }
         data.playlists.forEach { p ->
             dao.upsertPlaylist(PlaylistEntity(p.id, p.name, p.createdAt))
@@ -199,5 +204,14 @@ class BackupRepositoryImpl @Inject constructor(
         dao.addHistoryAll(data.history.map { HistoryEntity(songId = it.songId, playedAt = it.playedAt) })
         val current = settings.settings.first()
         settings.update { data.settings.copy(youtubeCookie = current.youtubeCookie) }
+    }
+
+    private suspend fun withoutArtworkSecrets(songs: List<Song>): List<Song> {
+        servers.awaitLoaded()
+        val owners = servers.artworkOwners()
+        return songs.map { song ->
+            val clean = ArtworkRef.sanitize(song.thumbnailUrl, owners, provider = providerOf(song.id))
+            if (clean == song.thumbnailUrl) song else song.copy(thumbnailUrl = clean)
+        }
     }
 }

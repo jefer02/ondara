@@ -34,6 +34,7 @@ abstract class OndaraDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun canvasCacheDao(): CanvasCacheDao
     abstract fun spotifyDao(): SpotifyDao
+    abstract fun artworkDao(): ArtworkDao
 }
 
 @Module
@@ -55,4 +56,6 @@ object DatabaseModule {
     @Provides fun canvasCacheDao(db: OndaraDatabase): CanvasCacheDao = db.canvasCacheDao()
 
     @Provides fun spotifyDao(db: OndaraDatabase): SpotifyDao = db.spotifyDao()
+
+    @Provides fun artworkDao(db: OndaraDatabase): ArtworkDao = db.artworkDao()
 }

@@ -280,3 +280,44 @@ data class PlayRow(val playedAt: Long, @Embedded val song: SongEntity)
 
 /** Fila de [LibraryDao.librarySongsBySource]; `liked` = 1 para «Canciones que te gustan» de Spotify. */
 data class SourcedSongRow(val source: String, val liked: Int, @Embedded val song: SongEntity)
+
+/** Fila de texto con su clave, para reescribir las portadas guardadas sin cargar entidades completas. */
+data class KeyedText(val key: String, val text: String?)
+
+/**
+ * Limpieza de portadas de servidores propios guardadas con credenciales en la URL (ver `ArtworkRef`). Solo lee las
+ * filas que contienen `getCoverArt` y reescribe ese texto; nunca borra filas.
+ */
+@Dao
+interface ArtworkDao {
+    @Query("SELECT id AS `key`, thumbnailUrl AS text FROM songs WHERE thumbnailUrl LIKE '%getCoverArt%'")
+    suspend fun songs(): List<KeyedText>
+
+    @Query("UPDATE songs SET thumbnailUrl = :url WHERE id = :id") suspend fun setSong(id: String, url: String?)
+
+    @Query("SELECT id AS `key`, thumbnailUrl AS text FROM playlists WHERE thumbnailUrl LIKE '%getCoverArt%'")
+    suspend fun playlists(): List<KeyedText>
+
+    @Query("UPDATE playlists SET thumbnailUrl = :url WHERE id = :id") suspend fun setPlaylist(id: String, url: String?)
+
+    @Query("SELECT `key`, json AS text FROM page_cache WHERE json LIKE '%getCoverArt%'") suspend fun pages(): List<KeyedText>
+
+    @Query("UPDATE page_cache SET json = :json WHERE `key` = :key") suspend fun setPage(key: String, json: String)
+
+    @Query("SELECT `key`, json AS text FROM pins WHERE json LIKE '%getCoverArt%'") suspend fun pins(): List<KeyedText>
+
+    @Query("UPDATE pins SET json = :json WHERE `key` = :key") suspend fun setPin(key: String, json: String)
+
+    @Query("SELECT `key`, json AS text FROM saved_items WHERE json LIKE '%getCoverArt%'") suspend fun saved(): List<KeyedText>
+
+    @Query("UPDATE saved_items SET json = :json WHERE `key` = :key") suspend fun setSaved(key: String, json: String)
+
+    @Query("SELECT `key`, json AS text FROM recent_items WHERE json LIKE '%getCoverArt%'") suspend fun recent(): List<KeyedText>
+
+    @Query("UPDATE recent_items SET json = :json WHERE `key` = :key") suspend fun setRecent(key: String, json: String)
+
+    @Query("SELECT `key`, json AS text FROM recent_search_items WHERE json LIKE '%getCoverArt%'")
+    suspend fun recentSearches(): List<KeyedText>
+
+    @Query("UPDATE recent_search_items SET json = :json WHERE `key` = :key") suspend fun setRecentSearch(key: String, json: String)
+}

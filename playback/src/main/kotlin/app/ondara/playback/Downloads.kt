@@ -35,6 +35,7 @@ import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.provider.ServerRepository
 import app.ondara.core.domain.provider.pickCandidate
 import app.ondara.core.domain.provider.toStreamingTier
+import app.ondara.core.model.ArtworkRef
 import app.ondara.core.model.AudioQuality
 import app.ondara.core.model.DownloadEnqueueResult
 import app.ondara.core.model.DownloadInfo
@@ -346,7 +347,9 @@ class DownloadWorker @AssistedInject constructor(
 
     /** Portada y letra son opcionales: un proveedor sin resultados no impide escuchar el audio. */
     private suspend fun saveExtras(song: Song) {
-        song.thumbnailUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { url ->
+        // Las portadas de servidores propios se guardan como referencia: se firman solo para esta descarga.
+        val artwork = song.thumbnailUrl?.let { if (ArtworkRef.isRef(it)) servers.also { s -> s.awaitLoaded() }.artworkUrl(it) else it }
+        artwork?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { url ->
             try {
                 runInterruptible(Dispatchers.IO) {
                     val cover = coverFile(applicationContext, song.id)

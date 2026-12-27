@@ -57,6 +57,10 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     @Inject lateinit var settings: SettingsRepository
 
+    @Inject lateinit var servers: dagger.Lazy<app.ondara.core.domain.provider.ServerRepository>
+
+    @Inject lateinit var artworkCleanup: dagger.Lazy<app.ondara.core.data.ArtworkSecretsCleanup>
+
     @Inject @ApplicationScope
     lateinit var scope: CoroutineScope
 
@@ -91,6 +95,8 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             }
         }
         scope.launch { newPipe.get().warmUp() }
+        // Una vez: las portadas de Subsonic guardadas por versiones anteriores llevaban credenciales en la URL.
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { artworkCleanup.get().runOnce() } }
         // Espejo del ajuste en SharedPreferences: es lo único legible de forma síncrona en attachBaseContext.
         scope.launch {
             settings.settings.map { it.crashReports }.distinctUntilChanged().collect { enabled ->
@@ -117,6 +123,7 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         }
         return ImageLoader.Builder(context)
             .components {
+                add(ServerArtworkFetcher.Factory { servers.get() })
                 add(OkHttpNetworkFetcherFactory(callFactory = { okHttp }))
                 add(Interceptor { chain ->
                     val limit = tiers.value.maxArtworkPx

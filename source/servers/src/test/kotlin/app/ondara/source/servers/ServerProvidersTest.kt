@@ -104,10 +104,15 @@ class ServerProvidersTest {
 
     @Test fun `búsqueda con ids prefijados`() = runTest {
         val body = ok(""""searchResult3":{"song":[{"id":"1","title":"Uno","artist":"Ana","artistId":"ar1","albumId":"al1","album":"A","coverArt":"c1"}],"album":[{"id":"al1","name":"A","year":2020}],"artist":[{"id":"ar1","name":"Ana"}]}""")
-        val result = SubsonicProvider(subsonic, { "pw" }, client { respond(body, headers = jsonHeaders) }).search("uno")
+        val provider = SubsonicProvider(subsonic, { "pw" }, client { respond(body, headers = jsonHeaders) })
+        val result = provider.search("uno")
         assertEquals("srv.nd:1", result.songs.single().id)
         assertEquals("srv.nd:al1", result.songs.single().album?.id)
-        assertTrue(result.songs.single().thumbnailUrl!!.contains("getCoverArt.view"))
+        // La portada se guarda como referencia sin credenciales; la URL firmada solo se calcula al descargarla.
+        assertEquals(app.ondara.core.model.ArtworkRef.of("srv.nd", "c1"), result.songs.single().thumbnailUrl)
+        val signed = Url(provider.artworkUrl("c1")!!)
+        assertEquals("/rest/getCoverArt.view", signed.encodedPath)
+        assertEquals("c1", signed.parameters["id"])
         assertEquals(2020, result.albums.single().year)
         assertEquals("Ana", result.artists.single().name)
     }

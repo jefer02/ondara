@@ -24,6 +24,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,12 +71,24 @@ class ServerRepositoryImpl @Inject constructor(
         .map { list -> list.filter(ServerConfig::enabled).map(::build) }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    /** Se completa al terminar la primera lectura de `servers.json` (aunque falle), ver [awaitLoaded]. */
+    private val loadedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     init {
         scope.launch {
-            val loaded = runCatching { json.decodeFromString(serializer, file.readText()) }.getOrDefault(emptyList())
-            loaded.forEach { config -> secrets.load(config.secretKey)?.let { secretCache[config.secretKey] = it } }
-            _servers.value = loaded
+            try {
+                val loaded = runCatching { json.decodeFromString(serializer, file.readText()) }.getOrDefault(emptyList())
+                loaded.forEach { config -> secrets.load(config.secretKey)?.let { secretCache[config.secretKey] = it } }
+                _servers.value = loaded
+            } finally {
+                loadedSignal.complete(Unit)
+            }
         }
+    }
+
+    override suspend fun awaitLoaded() {
+        loadedSignal.await()
+        providers.first { built -> _servers.value.filter(ServerConfig::enabled).all { s -> built.any { it.id == s.providerId } } }
     }
 
     /** Proveedor para un servidor (también para probar uno aún no guardado). */

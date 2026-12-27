@@ -52,13 +52,14 @@ internal class DacVolumePlayer(
     private val volume: DacVolumeController,
     states: Flow<DacSessionVolume>,
     scope: CoroutineScope,
+    artworkUrl: (String) -> String? = { null },
 ) : ForwardingSimpleBasePlayer(player) {
     private var current = DacSessionVolume(remote = false, step = 0, maxStep = 0, muted = false)
     private var shuffle = false
     private var canExtendQueue = false
     private var underlyingTimeline: Timeline? = null
     private var orderedTimeline = Timeline.EMPTY
-    private val artwork = SessionArtwork(context) { invalidateState() }
+    private val artwork = SessionArtwork(context, artworkUrl) { invalidateState() }
 
     init {
         val transport = controller.state

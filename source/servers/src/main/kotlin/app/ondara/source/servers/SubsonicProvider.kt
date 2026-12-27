@@ -11,6 +11,7 @@ import app.ondara.core.model.Album
 import app.ondara.core.model.AlbumRef
 import app.ondara.core.model.Artist
 import app.ondara.core.model.ArtistRef
+import app.ondara.core.model.ArtworkRef
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
@@ -148,7 +149,12 @@ class SubsonicProvider(
 
     private fun songId(raw: String) = "$id:$raw"
     private fun localId(prefixed: String) = prefixed.removePrefix("$id:")
-    private fun coverUrl(coverArt: String?) = coverArt?.let { url("getCoverArt", "id" to it, "size" to "600") }
+
+    /** Referencia estable: la URL firmada se calcula al descargar la imagen ([artworkUrl]) y nunca se guarda. */
+    private fun coverUrl(coverArt: String?) = coverArt?.let { ArtworkRef.of(id, it) }
+
+    override fun artworkUrl(coverId: String): String? =
+        runCatching { url("getCoverArt", "id" to coverId, "size" to "600") }.getOrNull()
 
     /** URL firmada para `endpoint` (sal nueva en cada llamada). */
     internal fun url(endpoint: String, vararg params: Pair<String, String>): String {

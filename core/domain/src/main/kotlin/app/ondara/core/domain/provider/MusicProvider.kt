@@ -45,6 +45,12 @@ interface MusicProvider {
 
     /** Prueba la conexión con la configuración actual. */
     suspend fun testConnection(): Result<String>
+
+    /**
+     * URL descargable de la portada [coverId] de una [app.ondara.core.model.ArtworkRef]. Puede llevar credenciales: se
+     * usa solo para descargar y nunca se guarda. `null` si el proveedor no firma portadas.
+     */
+    fun artworkUrl(coverId: String): String? = null
 }
 
 /** Qué sabe hacer un proveedor. */
@@ -148,4 +154,16 @@ interface ServerRepository {
     suspend fun setEnabled(id: String, enabled: Boolean)
 
     suspend fun test(id: String): Result<String>
+
+    /** Espera a que se hayan leído los servidores guardados y construido sus proveedores. */
+    suspend fun awaitLoaded() = Unit
+
+    /** URL firmada para descargar la portada de una referencia `ondara-cover://`, o `null` si su servidor ya no está. O(p). */
+    fun artworkUrl(ref: String): String? {
+        val (provider, coverId) = app.ondara.core.model.ArtworkRef.parse(ref) ?: return null
+        return providers.value.firstOrNull { it.id == provider }?.artworkUrl(coverId)
+    }
+
+    /** URL base de cada servidor → id de su proveedor, para limpiar portadas guardadas por versiones anteriores. O(s). */
+    fun artworkOwners(): Map<String, String> = servers.value.associate { it.baseUrl.trim().trimEnd('/') to it.providerId }
 }

@@ -799,3 +799,11 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     sus rechazos a `StreamAccessException` (edad, región, retirada = definitivos; antibot = pasajero). Al cambiar de red
     se vacía la caché de enlaces (`PlaybackNetwork.onChanged`): YouTube los firma para la IP que los pidió.
     `LivePlaybackTest` (app, `ONDARA_LIVE=1`) prueba el controlador real con ExoPlayer contra YouTube.
+114. **Portadas de servidores sin credenciales** (2026-12-27) — *Claude*. Subsonic firma cada URL con `u`, `t`, `s` o
+    `p=enc:`; antes esa URL se guardaba en Room y salía en el backup. Ahora se guarda `ondara-cover://<proveedor>/<id>`
+    (`ArtworkRef`) y se firma solo al descargar: Coil (`ServerArtworkFetcher`, la referencia es la clave de caché),
+    notificación y reloj (`CoverBitmapLoader`), portadas de descargas (`DownloadWorker.saveExtras`). La paleta, los mixes
+    y la UI usan Coil. `ArtworkSecretsCleanup` reescribe una vez (sin borrar filas) canciones, listas, `page_cache`,
+    fijados, guardados y recientes; el backup se limpia al exportar e importar. `ServerRepository.awaitLoaded` evita
+    firmar antes de leer `servers.json`. El árbol de Android Auto lleva la referencia (sin firmar): falta comprobar en un
+    coche si muestra esas portadas.

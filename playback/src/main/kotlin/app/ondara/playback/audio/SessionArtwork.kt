@@ -22,8 +22,8 @@ import java.io.ByteArrayOutputStream
  * Se usa desde el hilo principal.
  */
 @OptIn(UnstableApi::class)
-internal class SessionArtwork(context: Context, private val onLoaded: () -> Unit) {
-    private val loader = DataSourceBitmapLoader.Builder(context).setMaximumOutputDimension(MAX_SIZE).build()
+internal class SessionArtwork(context: Context, sign: (String) -> String? = { null }, private val onLoaded: () -> Unit) {
+    private val loader = CoverBitmapLoader(DataSourceBitmapLoader.Builder(context).setMaximumOutputDimension(MAX_SIZE).build(), sign)
     private val main = ContextCompat.getMainExecutor(context)
     private var source: Uri? = null
     private var bytes: ByteArray? = null
