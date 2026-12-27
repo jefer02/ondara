@@ -83,6 +83,8 @@ class LikePusher @Inject constructor(
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     suspend fun push(songId: String, liked: Boolean) {
+        // Solo canciones de YouTube: los ids de servidores propios (`srv.`) y locales no deben salir hacia YouTube.
+        if (songId.startsWith("srv.") || songId.startsWith(app.ondara.core.model.Song.LOCAL_PREFIX)) return
         if (!settings.value.syncLikes || accounts.activeCookie.isBlank()) return
         runCatching { innerTube.rate(songId, if (liked) LikeStatus.LIKE else LikeStatus.INDIFFERENT) }
     }

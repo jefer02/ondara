@@ -17,7 +17,8 @@ Cliente de música para Android **gratuito, sin anuncios y de código abierto** 
 catálogo público de YouTube Music, con descargas offline, letras sincronizadas palabra por palabra
 y un sistema de temas que cambia toda la interfaz.
 
-> Estado: v0.1. Compila y pasa sus tests; todavía no se ha probado en dispositivos reales
+> Estado: v0.3.24 (ver `version.properties`). Se publica en las [releases de GitHub](../../releases); las pruebas
+> automáticas cubren reproducción, descargas, backups y red, pero no sustituyen a probar en un teléfono
 > (ver "Lo que no se pudo verificar" en [AGENT.md](AGENT.md)).
 
 ## Qué incluye
@@ -33,7 +34,10 @@ y un sistema de temas que cambia toda la interfaz.
   almacenamiento en GB, modo sin conexión real (sin red en catálogo, reproductor ni canvas) y descarga
   automática de favoritas. Crossfade de igual potencia, gapless, normalización de volumen, ecualizador,
   radio infinita (*Ondara Flow*), widget y Android Auto.
-- Importación de playlists de YouTube Music y de CSV (Exportify/Spotify); backup local con cifrado opcional.
+- Importación de playlists de YouTube Music y de CSV (Exportify/Spotify); backup local con cifrado opcional
+  (AES-256-GCM) y restauración todo o nada.
+- **Servidores propios** (Navidrome, Jellyfin, Subsonic) también por `http://` en la red de casa, con aviso.
+- La **cola** se conserva al cerrar la app y se restaura en pausa.
 - **Cero telemetría.** Sin Firebase. Los informes de fallos son opcionales y se quedan en el dispositivo.
 
 ## Compilar e instalar
