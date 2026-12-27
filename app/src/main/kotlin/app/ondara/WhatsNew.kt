@@ -23,6 +23,18 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.25", 3025,
+        listOf(
+            "La cola se conserva al cerrar la app y se reanuda en pausa, también desde los auriculares.",
+            "Las descargas siguen aunque cierres la app.",
+            "Los servidores propios con http:// funcionan, con un aviso antes de conectar.",
+            "Restaurar una copia comprueba el archivo antes de tocar nada y, si falla, no cambia tu biblioteca.",
+            "Las estadísticas solo cuentan las canciones escuchadas al menos 30 segundos o la mitad.",
+            "Las portadas de Subsonic y las copias de seguridad ya no guardan contraseñas.",
+            "Las sesiones ya no se cierran por un fallo pasajero del almacén seguro del teléfono.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.24", 3024,
         listOf(
             "Corregido de verdad «La reproducción falló temporalmente» en 0:00 en todas las canciones: el reproductor se detenía al preparar cada pista por un fallo interno, no por la red.",
