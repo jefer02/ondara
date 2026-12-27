@@ -17,7 +17,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -45,6 +47,14 @@ class QueuePersistenceTest {
         store.save(snapshot(emptyList()))
         assertNull(store.load())
         assertEquals(0, db.queueDao().items().size)
+    }
+
+    @Test fun `hasSaved indica si hay cola para restaurar al abrir la app`() = runBlocking {
+        assertFalse(store.hasSaved())
+        store.save(snapshot(listOf(Song("a", "A"))))
+        assertTrue(store.hasSaved())
+        store.save(snapshot(emptyList()))
+        assertFalse(store.hasSaved())
     }
 
     @Test fun `conserva canciones repetidas, posición, repetición y contexto`() = runBlocking {

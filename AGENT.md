@@ -852,3 +852,8 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     AGP 9.5.1: APK release 30,4 MB sin R8 y 18,1 MB con R8 (dex 47,2 MB → 9,8 MB). La publicación guarda
     `mapping.txt` como artefacto. Sigue apagado por defecto hasta probarlo en un teléfono (búsqueda y reproducción con
     NewPipe, DSP/DSD, USB, FFmpeg, copias de seguridad, inicio de sesión y descargas).
+122. **La cola guardada se restaura al abrir la app** (2026-12-27) — *Claude*. Probado en un TECNO Spark 30C (Android 14):
+    tras forzar el cierre, la cola no volvía porque el reproductor (y con él la restauración) solo se creaba al pulsar
+    reproducir. El controlador ahora lo crea al arrancar si `QueueStore.hasSaved()` (O(1)); sin cola guardada sigue
+    siendo perezoso. En el mismo teléfono: reproducción, siguiente, saltar casi al final y pasar a la siguiente,
+    reanudar con el botón multimedia con la app cerrada, descarga tras cerrar desde Recientes e historial con umbral.

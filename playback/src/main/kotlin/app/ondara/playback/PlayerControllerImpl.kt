@@ -973,6 +973,14 @@ class PlayerControllerImpl @Inject constructor(
             }
         }, androidx.core.content.ContextCompat.getMainExecutor(context))
     }
+
+    // Al final de la clase: el reproductor usa propiedades declaradas arriba. Sin esto la cola guardada solo volvía al
+    // crear el reproductor, es decir, al pulsar reproducir: al abrir la app no se veía. Solo se crea si hay cola.
+    init {
+        scope.launch {
+            if (primary == null && runCatching { storage.queue.hasSaved() }.getOrDefault(false)) player
+        }
+    }
 }
 
 /** Formato de la pista seleccionada; el renderizador puede conservar el anterior durante la transición. O(t) con t pistas. */

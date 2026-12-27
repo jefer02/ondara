@@ -73,6 +73,9 @@ class QueueStore @Inject constructor(private val dao: QueueDao) {
         mutex.withLock { dao.updatePosition(index, positionMs.coerceAtLeast(0), repeatMode, shuffle, System.currentTimeMillis()) }
     }
 
+    /** Hay una cola guardada. O(1): solo mira la fila de estado, sin leer las canciones. */
+    suspend fun hasSaved(): Boolean = withContext(Dispatchers.IO) { mutex.withLock { dao.state() != null } }
+
     /** Cola guardada, o `null` si no hay ninguna (o está dañada: entonces se ignora sin borrarla). */
     suspend fun load(): QueueSnapshot? = withContext(Dispatchers.IO) {
         mutex.withLock {
