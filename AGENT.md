@@ -841,3 +841,8 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     `SecretStoreException`) / archivo dañado o sin clave (se aparta como `vault-danado-<fecha>.bin` y
     `AccountsState.sessionsLost` pide volver a entrar). Nunca se crea una clave con un archivo cifrado presente.
     `AccountStore` reintenta la lectura y no escribe si no pudo leer.
+120. **Solo cuentan escuchas reales** (2026-12-27) — *Claude*. El historial (y con él estadísticas y perfil de gustos)
+    se anotaba al empezar cada canción, así que los saltos rápidos contaban. `ListenTracker` anota la escucha tras 30 s
+    sonando o la mitad de la canción, lo que llegue antes, midiendo tiempo real de reproducción (buscar, cargar o pausar
+    no suman). Cada aparición empieza de cero: repetir una y el fundido automático cuentan otra vez. «Escuchado
+    recientemente» se sigue actualizando al empezar (`recordOpened`).

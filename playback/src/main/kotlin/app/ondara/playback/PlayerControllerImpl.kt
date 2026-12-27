@@ -68,7 +68,8 @@ import kotlinx.coroutines.withContext
  * `PlaybackService` envuelve ese mismo reproductor en una MediaSession (notificación, pantalla de
  * bloqueo, Android Auto). Todas las operaciones sobre el reproductor ocurren en el hilo principal.
  */
-// Supera el umbral de LargeClass por el pegamento de la cola guardada (la lógica vive en QueueStore y MediaQueue).
+// Supera el umbral de LargeClass por el pegamento de la cola guardada y del conteo de escuchas (la lógica vive en
+// QueueStore, MediaQueue y ListenTracker).
 // Partir el controlador queda pendiente: tocarlo a fondo arriesga la
 // reproducción, que es lo que más se rompía.
 @Suppress("LargeClass")
@@ -120,8 +121,11 @@ class PlayerControllerImpl @Inject constructor(
     }
     private var restoreJob: Job? = null
 
-    /** Instalando la cola guardada: no es una reproducción nueva (no cuenta en el historial). */
+    /** Instalando la cola guardada: no es una reproducción nueva (no se marca como reciente). */
     private var restoring = false
+
+    /** Historial y estadísticas solo cuentan escuchas reales (30 s o media canción). */
+    private val listens = ListenTracker(scope) { song -> scope.launch { runCatching { library.recordPlay(song) } } }
     private var sleepJob: Job? = null
     private var flowJob: Job? = null
     private var pendingFlowSkip: String? = null
@@ -565,6 +569,7 @@ class PlayerControllerImpl @Inject constructor(
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         effects.onAudioSession(player.audioSessionId, isPlaying)
         queueSaver.playingChanged(isPlaying)
+        listens.playing(isPlaying)
     }
 
     override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -584,7 +589,9 @@ class PlayerControllerImpl @Inject constructor(
         if (touchedId != id) PerfLog.begin(id, "transicion")
         touchedId = null
         val song = mediaItem.queuedSong ?: songs[id] ?: mediaItem.toSong().also { songs[id] = it }
-        if (!restoring) scope.launch { runCatching { library.recordPlay(song) } }
+        // «Escuchado recientemente» se actualiza al empezar; el historial espera a una escucha real.
+        if (!restoring) scope.launch { runCatching { library.recordOpened(app.ondara.core.model.MusicItem.SongItem(song)) } }
+        listens.start(song, player.duration, player.isPlaying)
         updateNormalization(id)
         extendWithFlow()
     }
@@ -597,6 +604,7 @@ class PlayerControllerImpl @Inject constructor(
                 _state.update { it.copy(error = null) }
                 consecutiveFailures = 0
                 updateNormalization(id)
+                listens.durationKnown(player.duration)
             }
         }
     }
