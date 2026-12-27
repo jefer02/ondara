@@ -299,7 +299,7 @@ class DownloadWorker @AssistedInject constructor(
             }
             var percent = (row.progress * 100).toInt()
             try {
-                setForeground(foregroundInfo(percent))
+                showProgress(percent)
                 dao.update(id, DownloadStatus.DOWNLOADING.name, row.progress, row.bytes, System.currentTimeMillis())
                 val limit = DownloadLimits.byteLimit(prefs.downloadLimitGb)
                 val others = (dao.sumBytes() - (dao.get(id)?.bytes ?: 0)).coerceAtLeast(0)
@@ -313,7 +313,7 @@ class DownloadWorker @AssistedInject constructor(
                             // Una pausa o un borrado mandan: no se pisa su estado con el progreso.
                             if (dao.get(id)?.status == DownloadStatus.DOWNLOADING.name) {
                                 dao.update(id, DownloadStatus.DOWNLOADING.name, next / 100f, bytes, System.currentTimeMillis())
-                                setForeground(foregroundInfo(next))
+                                showProgress(next)
                             }
                         }
                     }
@@ -324,6 +324,8 @@ class DownloadWorker @AssistedInject constructor(
                 dao.update(id, DownloadStatus.COMPLETED.name, 1f, total, System.currentTimeMillis())
                 Result.success()
             } catch (e: CancellationException) {
+                // También cuando el sistema detiene el trabajo (p. ej. el límite diario de `dataSync` en Android 15+):
+                // WorkManager lo reprograma y la pista sigue desde los bytes ya guardados (petición con Range).
                 withContext(kotlinx.coroutines.NonCancellable) {
                     // Si la cancelación viene de una pausa, se conserva PAUSED; si no, vuelve a la cola.
                     val status = dao.get(id)?.status?.takeIf { it == DownloadStatus.PAUSED.name }
@@ -372,6 +374,25 @@ class DownloadWorker @AssistedInject constructor(
         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Algunos proveedores carecen de letra. */ }
     }
 
+    /** `true` si el sistema no deja mostrar la descarga en primer plano: se sigue sin notificación. */
+    @Volatile private var foregroundDenied = false
+
+    /**
+     * Notificación de progreso. Con la app cerrada Android 12+ puede negar el servicio en primer plano
+     * (`ForegroundServiceStartNotAllowedException`, también al agotar el tiempo diario de `dataSync` en Android 15+):
+     * entonces la descarga sigue como trabajo normal, sin notificación. Cualquier otro error se propaga.
+     */
+    private suspend fun showProgress(percent: Int) {
+        if (foregroundDenied) return
+        try {
+            setForeground(foregroundInfo(percent))
+        } catch (e: IllegalStateException) {
+            if (!e.isForegroundStartDenied()) throw e
+            foregroundDenied = true
+            android.util.Log.i(TAG, "Android no permite el primer plano ahora; la descarga sigue en segundo plano")
+        }
+    }
+
     private fun foregroundInfo(percent: Int): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -416,3 +437,10 @@ abstract class PlaybackModule {
 
     @Binds abstract fun downloads(impl: DownloadRepositoryImpl): DownloadRepository
 }
+
+/** `true` si [this] (o su causa) es el rechazo del sistema a iniciar un servicio en primer plano (Android 12+). O(c). */
+internal fun Throwable.isForegroundStartDenied(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        generateSequence(this) { it.cause }.take(MAX_CAUSES).any { it is android.app.ForegroundServiceStartNotAllowedException }
+
+private const val MAX_CAUSES = 8

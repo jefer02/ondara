@@ -814,3 +814,8 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     usuario, comprobado en la petición y en cada salto de redirección. Guardar un `http://` pide confirmación; el
     `p=enc:` por HTTP necesita un segundo aviso (`ServerConfig.plainPasswordOverHttp`). Los WebView de inicio de sesión
     rechazan navegar a `http://`.
+116. **Descargas con la app cerrada** (2026-12-27) — *Claude*. Android 12+ niega el servicio en primer plano desde
+    segundo plano (`ForegroundServiceStartNotAllowedException`) y Android 15+ además limita `dataSync` a unas 6 h al día;
+    `setForeground` lanzaba y la pista quedaba en reintento. `DownloadWorker.showProgress` captura solo ese rechazo y
+    sigue sin notificación; cualquier otro error se propaga. Si el sistema detiene el trabajo, la pista vuelve a QUEUED
+    y WorkManager la reanuda desde los bytes guardados (Range). `work-testing` es solo dependencia de pruebas.

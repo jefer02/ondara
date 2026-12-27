@@ -6,6 +6,8 @@ plugins {
 
 dependencies {
     testImplementation(libs.robolectric)
+    // Solo pruebas: TestListenableWorkerBuilder ejecuta DownloadWorker con un ForegroundUpdater que falla (A3).
+    testImplementation(libs.androidx.work.testing)
     implementation(project(":source:resolver"))
     implementation(project(":source:canvas"))
     implementation(project(":core:network"))
