@@ -35,6 +35,18 @@
             </intent-filter>
         </service>
 
+        <!--
+          Botón multimedia (auriculares, Bluetooth, coche) con la app cerrada: Media3 arranca PlaybackService y pide
+          la cola guardada con onPlaybackResumption.
+        -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Las descargas (WorkManager) corren como trabajo en primer plano de tipo dataSync. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

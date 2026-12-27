@@ -20,11 +20,15 @@ import javax.inject.Singleton
         HistoryEntity::class, SearchHistoryEntity::class, LyricsEntity::class, DownloadEntity::class, PageCacheEntity::class,
         PinEntity::class, SavedItemEntity::class, RecentItemEntity::class, SpotifyMatchEntity::class,
         SpotifyPlaylistTrackEntity::class, ArtistTagsEntity::class, CanvasCacheEntity::class, RecentSearchItemEntity::class,
+        QueueItemEntity::class, QueueStateEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
     // v2: columnas de origen en `playlists` (con valor por defecto) y tablas nuevas; no hay transformación de datos.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
+        // v6: tablas nuevas de la cola guardada (`queue_items`, `queue_state`); no toca las existentes.
+        AutoMigration(from = 5, to = 6),
+    ],
 )
 @TypeConverters(Converters::class)
 abstract class OndaraDatabase : RoomDatabase() {
@@ -35,6 +39,7 @@ abstract class OndaraDatabase : RoomDatabase() {
     abstract fun canvasCacheDao(): CanvasCacheDao
     abstract fun spotifyDao(): SpotifyDao
     abstract fun artworkDao(): ArtworkDao
+    abstract fun queueDao(): QueueDao
 }
 
 @Module
@@ -58,4 +63,6 @@ object DatabaseModule {
     @Provides fun spotifyDao(db: OndaraDatabase): SpotifyDao = db.spotifyDao()
 
     @Provides fun artworkDao(db: OndaraDatabase): ArtworkDao = db.artworkDao()
+
+    @Provides fun queueDao(db: OndaraDatabase): QueueDao = db.queueDao()
 }

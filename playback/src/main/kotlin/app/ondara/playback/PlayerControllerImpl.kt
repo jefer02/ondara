@@ -68,13 +68,17 @@ import kotlinx.coroutines.withContext
  * `PlaybackService` envuelve ese mismo reproductor en una MediaSession (notificación, pantalla de
  * bloqueo, Android Auto). Todas las operaciones sobre el reproductor ocurren en el hilo principal.
  */
+// Supera el umbral de LargeClass por el pegamento de la cola guardada (la lógica vive en QueueStore y MediaQueue).
+// Partir el controlador queda pendiente: tocarlo a fondo arriesga la
+// reproducción, que es lo que más se rompía.
+@Suppress("LargeClass")
 @OptIn(UnstableApi::class)
 @Singleton
 class PlayerControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val factory: PlayerFactory,
     private val caches: PlaybackCaches,
-    private val localTracks: app.ondara.core.database.LocalTrackDao,
+    private val storage: PlaybackStorage,
     private val settings: SettingsCache,
     private val library: LibraryRepository,
     private val buildFlow: BuildFlowQueueUseCase,
@@ -111,6 +115,13 @@ class PlayerControllerImpl @Inject constructor(
     private var retryWhenOnline = false
     override val pendingPlayback = PendingPlayback()
     private val playbackQueue = MediaQueue()
+    private val queueSaver = QueueSaver(scope, storage.queue) {
+        playbackQueue.snapshot(player, queueSongs(), _state.value.shuffle, _state.value.context, radio)
+    }
+    private var restoreJob: Job? = null
+
+    /** Instalando la cola guardada: no es una reproducción nueva (no cuenta en el historial). */
+    private var restoring = false
     private var sleepJob: Job? = null
     private var flowJob: Job? = null
     private var pendingFlowSkip: String? = null
@@ -138,6 +149,7 @@ class PlayerControllerImpl @Inject constructor(
         if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
             automatic.finish()
             scheduleMix(force = true)
+            queueSaver.stateChanged()
         }
     }
 
@@ -177,8 +189,40 @@ class PlayerControllerImpl @Inject constructor(
         scope.launch { effects.chainEnabled.drop(1).collect { rebuildAudioChain() } }
         scope.launch { effects.state.map { it.spatial.systemSpatializer }.distinctUntilChanged().collect { applyAudioAttributes(player) } }
         observeBitPerfect()
+        restoreJob = scope.launch { restoreSavedQueue() }
         return p
     }
+
+    /** Cola de la sesión anterior, en pausa. Si el usuario ya empezó a reproducir otra cosa, no se toca. */
+    private suspend fun restoreSavedQueue() {
+        try {
+            val saved = runCatching { storage.queue.load() }.getOrNull() ?: return
+            if (player.mediaItemCount > 0) return
+            register(saved.songs)
+            restoring = true
+            try {
+                playbackQueue.restore(player, saved)
+            } finally {
+                restoring = false
+            }
+            radio = saved.radio
+            chosenItem = player.currentMediaItem
+            _state.update { it.copy(shuffle = saved.shuffle, context = saved.context) }
+            publish(queueChanged = true)
+        } finally {
+            queueSaver.enable()
+        }
+    }
+
+    /** Cola para la reanudación del sistema (botón multimedia con la app cerrada), o `null` si no hay. */
+    internal suspend fun resumableQueue(): androidx.media3.session.MediaSession.MediaItemsWithStartPosition? {
+        player // Crea el reproductor (y lanza la restauración) si el servicio arrancó antes que la interfaz.
+        restoreJob?.join()
+        return player.resumptionItems()
+    }
+
+    private fun queueSongs(): List<Song> =
+        List(player.mediaItemCount) { i -> player.getMediaItemAt(i).let { it.queuedSong ?: songs[it.mediaId] ?: it.toSong() } }
 
     private fun attach(p: ExoPlayer) {
         p.addListener(this)
@@ -431,6 +475,7 @@ class PlayerControllerImpl @Inject constructor(
         pendingPlayback.cancel()
         val enabled = playbackQueue.toggle(player)
         _state.update { it.copy(shuffle = enabled) }
+        queueSaver.queueChanged()
         refreshFlow()
     }
 
@@ -503,6 +548,8 @@ class PlayerControllerImpl @Inject constructor(
         ) {
             val changed = events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)
             publish(queueChanged = changed)
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) queueSaver.queueChanged()
+            else if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED)) queueSaver.stateChanged()
             if (changed || events.containsAny(Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
                     Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) prefetchNext()
             if (player.playbackState == Player.STATE_READY) player.currentMediaItem?.let { PerfLog.event(it.mediaId)?.once("STATE_READY") }
@@ -517,6 +564,7 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         effects.onAudioSession(player.audioSessionId, isPlaying)
+        queueSaver.playingChanged(isPlaying)
     }
 
     override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -536,7 +584,7 @@ class PlayerControllerImpl @Inject constructor(
         if (touchedId != id) PerfLog.begin(id, "transicion")
         touchedId = null
         val song = mediaItem.queuedSong ?: songs[id] ?: mediaItem.toSong().also { songs[id] = it }
-        scope.launch { runCatching { library.recordPlay(song) } }
+        if (!restoring) scope.launch { runCatching { library.recordPlay(song) } }
         updateNormalization(id)
         extendWithFlow()
     }
@@ -624,7 +672,7 @@ class PlayerControllerImpl @Inject constructor(
     private fun publish(queueChanged: Boolean) {
         _state.update { old ->
             val queue = if (queueChanged || old.queue.size != player.mediaItemCount) {
-                List(player.mediaItemCount) { i -> player.getMediaItemAt(i).let { it.queuedSong ?: songs[it.mediaId] ?: it.toSong() } }
+                queueSongs()
             } else {
                 old.queue
             }
@@ -701,7 +749,7 @@ class PlayerControllerImpl @Inject constructor(
             ?.let(::withOutputRoute)
         _streamInfo.value = info
         if (local && info != null) qualityJob = scope.launch {
-            val row = localTracks.get(item.mediaId) ?: return@launch
+            val row = storage.localTracks.get(item.mediaId) ?: return@launch
             if (player.currentMediaItem?.mediaId == item.mediaId) {
                 _streamInfo.value = withOutputRoute(
                     info.copy(

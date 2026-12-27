@@ -156,3 +156,27 @@ data class CanvasCacheEntity(
     val width: Int?,
     val height: Int?,
 )
+
+/**
+ * v6: cola de reproducción guardada entre reinicios. Una fila por aparición, en orden; [json] es la canción
+ * serializada (sin enlaces de audio: estos caducan y se piden de nuevo al reproducir).
+ */
+@Entity(tableName = "queue_items")
+data class QueueItemEntity(@PrimaryKey val position: Int, val json: String)
+
+/**
+ * v6: estado de la cola guardada (una sola fila, `id = 0`). [originalOrder] son las posiciones de la cola actual en el
+ * orden previo a Aleatorio, separadas por comas, o `null` sin Aleatorio. [contextJson] es el `PlaybackContext`.
+ */
+@Entity(tableName = "queue_state")
+data class QueueStateEntity(
+    @PrimaryKey val id: Int = 0,
+    val currentIndex: Int,
+    val positionMs: Long,
+    val repeatMode: Int,
+    val shuffle: Boolean,
+    val originalOrder: String?,
+    val contextJson: String?,
+    val radio: Boolean,
+    val updatedAt: Long,
+)

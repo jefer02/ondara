@@ -325,3 +325,36 @@ interface ArtworkDao {
 
     @Query("UPDATE recent_search_items SET json = :json WHERE `key` = :key") suspend fun setRecentSearch(key: String, json: String)
 }
+
+/** Cola guardada entre reinicios (v6). Reemplazarla es una transacción: nunca queda media cola. O(n). */
+@Dao
+interface QueueDao {
+    @Query("SELECT * FROM queue_items ORDER BY position") suspend fun items(): List<QueueItemEntity>
+
+    @Query("SELECT * FROM queue_state WHERE id = 0") suspend fun state(): QueueStateEntity?
+
+    @Query("DELETE FROM queue_items") suspend fun clearItems()
+
+    @Insert suspend fun insertItems(items: List<QueueItemEntity>)
+
+    @Upsert suspend fun putState(state: QueueStateEntity)
+
+    @Query("DELETE FROM queue_state") suspend fun clearState()
+
+    @Transaction
+    suspend fun replace(items: List<QueueItemEntity>, state: QueueStateEntity?) {
+        clearItems()
+        if (state == null) {
+            clearState()
+        } else {
+            insertItems(items)
+            putState(state)
+        }
+    }
+
+    @Query(
+        "UPDATE queue_state SET currentIndex = :index, positionMs = :positionMs, repeatMode = :repeatMode, shuffle = :shuffle, " +
+            "updatedAt = :now WHERE id = 0",
+    )
+    suspend fun updatePosition(index: Int, positionMs: Long, repeatMode: Int, shuffle: Boolean, now: Long)
+}

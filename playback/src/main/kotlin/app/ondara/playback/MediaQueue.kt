@@ -111,6 +111,35 @@ internal class MediaQueue(private val random: Random = Random.Default) {
         return saved == null
     }
 
+    /**
+     * Orden previo a Aleatorio como posiciones de la cola física actual (para guardarlo), o `null` sin Aleatorio.
+     * Las filas retiradas se omiten. O(n).
+     */
+    fun originalPositions(player: Player): List<Int>? {
+        val saved = originalOrder ?: return null
+        val positions = IdentityHashMap<Any, Int>(player.mediaItemCount)
+        for (i in 0 until player.mediaItemCount) positions[player.getMediaItemAt(i).occurrence] = i
+        return saved.mapNotNull { positions[it] }
+    }
+
+    /** Vuelve a instalar el orden previo a Aleatorio de una cola restaurada ([items] en su orden físico). O(n). */
+    fun restoreOriginal(items: List<MediaItem>, positions: List<Int>?) {
+        originalOrder = positions?.mapNotNull { items.getOrNull(it)?.occurrence }
+    }
+
+    /** Instala una cola guardada, en pausa y sin preparar (el audio se pide al pulsar reproducir). O(n). */
+    fun restore(player: Player, saved: QueueSnapshot) {
+        val items = saved.songs.map(Song::queueItem)
+        player.playWhenReady = false
+        player.setMediaItems(items, saved.currentIndex, saved.positionMs)
+        player.repeatMode = saved.repeatMode
+        restoreOriginal(items, saved.originalOrder)
+    }
+
+    /** Estado actual de la cola para guardarlo. O(n). */
+    fun snapshot(player: Player, songs: List<Song>, shuffle: Boolean, context: app.ondara.core.model.PlaybackContext?, radio: Boolean) =
+        QueueSnapshot(songs, player.currentMediaItemIndex, player.currentPosition, player.repeatMode, shuffle, originalPositions(player), context, radio)
+
     /** Omite las filas retiradas y deja las añadidas manualmente o por Flow al final. O(n + m) para ambas listas. */
     private fun restore(items: List<MediaItem>, saved: List<Any>): IntArray {
         val positions = IdentityHashMap<Any, Int>(items.size)

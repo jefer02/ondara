@@ -112,6 +112,14 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
+        /** Play con la app cerrada (botón multimedia, Bluetooth, coche): la cola guardada, en su posición. */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            this@PlaybackService.controller.resumableQueue() ?: throw UnsupportedOperationException("No hay una cola guardada")
+        }
+
         /**
          * Media3 1.11 solo da lectura a los controladores que no considera de confianza, y el puente de Wear OS del
          * reloj Galaxy entra en ese grupo: sin comandos no muestra título, portada ni botones. Ondara acepta a todos

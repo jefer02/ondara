@@ -827,3 +827,10 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     (`CustomThemeArchive`, implementado en la app). Se siguen leyendo v1; si una playlist ya existe, manda su origen.
     Nunca viajan cookie, ruta de la foto, portadas `file://` ni `perfLastTier`. Cifrado `ONDARA2` con 600 000
     iteraciones PBKDF2; `ONDARA1` se sigue abriendo.
+118. **La cola sobrevive a reinicios** (2026-12-27) — *Claude*. Room v6 (AutoMigration 5 → 6, solo tablas nuevas
+    `queue_items` y `queue_state`) guarda canciones en orden físico (JSON de `Song`, sin enlaces de audio), índice,
+    posición, repetición, Aleatorio con su orden previo y contexto. `QueueSaver` guarda la cola al cambiar (agrupada en
+    500 ms), la posición al pausar, al buscar y cada 10 s sonando; no guarda nada hasta terminar la restauración, para no
+    borrar la cola con el reproductor aún vacío. Al arrancar se restaura **en pausa** y sin preparar (no cuenta como
+    escucha). `onPlaybackResumption` y el `MediaButtonReceiver` de Media3 permiten reanudar con la app cerrada.
+    `PlayerControllerImpl` lleva `@Suppress("LargeClass")`: partirlo queda pendiente.
