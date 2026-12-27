@@ -255,6 +255,19 @@ interface ImportRepository {
     suspend fun importCsv(name: String, csv: String, onProgress: (Int, Int) -> Unit = { _, _ -> }): ImportResult
 }
 
+/**
+ * Temas creados o importados por el usuario, como JSON, para el backup. Lo implementa la app (el catálogo de temas vive
+ * en el sistema de diseño, que `core:data` no conoce).
+ */
+interface CustomThemeArchive {
+    suspend fun exportThemes(): List<String>
+
+    /** @throws IllegalArgumentException si algún tema no es válido. No modifica nada. */
+    fun check(themes: List<String>)
+
+    suspend fun importThemes(themes: List<String>)
+}
+
 interface BackupRepository {
     /** Serializa biblioteca + ajustes a JSON; con [password] el contenido va cifrado (AES-256-GCM). */
     suspend fun export(password: String?): ByteArray

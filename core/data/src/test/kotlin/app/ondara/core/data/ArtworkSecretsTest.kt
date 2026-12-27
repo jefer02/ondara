@@ -59,6 +59,11 @@ class ArtworkSecretsTest {
 
     @After fun close() = db.close()
 
+    private fun backup() = BackupRepositoryImpl(
+        db, db.libraryDao(), db.cacheDao(), settings, servers,
+        mockk(relaxed = true) { coEvery { exportThemes() } returns emptyList() }, mockk(relaxed = true),
+    )
+
     /** URL firmada como la guardaban las versiones anteriores, en modo token o en modo `p=enc:`. */
     private suspend fun legacyUrl(plain: Boolean): String {
         val ok = """{"subsonic-response":{"status":"ok","version":"1.16.1","openSubsonic":true}}"""
@@ -92,12 +97,12 @@ class ArtworkSecretsTest {
         dao.addFavorite(FavoriteEntity("srv.nd:1", 1L))
         dao.addFavorite(FavoriteEntity("yt1", 2L))
 
-        val exported = BackupRepositoryImpl(dao, settings, servers).export(null).decodeToString()
+        val exported = backup().export(null).decodeToString()
 
         assertClean(exported)
         assertTrue(exported.contains(ref))
         assertTrue("las portadas ajenas no se tocan", exported.contains("https://i.ytimg.com/a.jpg"))
-        val encrypted = BackupRepositoryImpl(dao, settings, servers).export("clave")
+        val encrypted = backup().export("clave")
         assertClean(BackupCrypto.decrypt(encrypted, "clave").decodeToString())
     }
 
@@ -112,7 +117,7 @@ class ArtworkSecretsTest {
             |{"id":"srv.viejo:2","title":"Dos","thumbnailUrl":"${signed.replace("music.example.org", "otro.example")}"}],
             |"favorites":[{"songId":"srv.nd:1","addedAt":1},{"songId":"srv.viejo:2","addedAt":2}],"playlists":[],"history":[]}""".trimMargin()
         coEvery { settings.update(any()) } just Runs
-        BackupRepositoryImpl(dao, settings, servers).import(backup.toByteArray(), null)
+        backup().import(backup.toByteArray(), null)
 
         val songs = dao.librarySongs().associate { it.id to it.thumbnailUrl }
         assertEquals(ref, songs["srv.nd:1"])

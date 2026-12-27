@@ -142,6 +142,12 @@ class TasteRepositoryImpl @Inject constructor(
 
     override suspend fun reset() = update { TasteFeedback(resetAt = System.currentTimeMillis()) }
 
+    override suspend fun reload() = withContext(Dispatchers.IO) {
+        lock.withLock { loaded = false }
+        ensureLoaded()
+        cached = null
+    }
+
     private suspend fun update(change: (TasteFeedback) -> TasteFeedback) = withContext(Dispatchers.IO) {
         ensureLoaded()
         val next = lock.withLock {
@@ -160,7 +166,7 @@ class TasteRepositoryImpl @Inject constructor(
         if (size <= MAX_ENTRIES) this else entries.sortedByDescending { it.value }.take(MAX_ENTRIES).associate { it.toPair() }
 
     private companion object {
-        const val FEEDBACK_KEY = "taste_feedback_v1"
+        const val FEEDBACK_KEY = TASTE_FEEDBACK_KEY
         const val PROFILE_TTL_MS = 10 * 60_000L
         const val HISTORY_WINDOW_MS = 365L * 24 * 3_600_000
         const val MAX_EVENTS = 5_000
@@ -170,3 +176,6 @@ class TasteRepositoryImpl @Inject constructor(
         const val PLAYLIST_WEIGHT = 0.5f
     }
 }
+
+/** Fila de `page_cache` con las señales explícitas (también la usa el backup). */
+internal const val TASTE_FEEDBACK_KEY = "taste_feedback_v1"

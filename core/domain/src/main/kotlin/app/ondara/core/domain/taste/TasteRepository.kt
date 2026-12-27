@@ -34,6 +34,9 @@ interface TasteRepository {
     /** Olvida las señales explícitas y lo escuchado hasta ahora para el perfil; el historial no se borra. */
     suspend fun reset()
 
+    /** Vuelve a leer las señales guardadas (tras restaurar un backup). */
+    suspend fun reload() = Unit
+
     companion object {
         const val EARLY_SKIP_MS = 30_000L
         const val MIN_SKIPPABLE_MS = 60_000L

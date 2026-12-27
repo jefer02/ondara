@@ -132,6 +132,10 @@ abstract class LibraryDao {
 
     @Upsert abstract suspend fun addPin(pin: PinEntity)
 
+    @Query("SELECT * FROM pins") abstract suspend fun allPins(): List<PinEntity>
+
+    @Query("SELECT * FROM saved_items") abstract suspend fun allSaved(): List<SavedItemEntity>
+
     @Query("DELETE FROM pins WHERE `key` = :key") abstract suspend fun removePin(key: String)
 
     @Query("SELECT * FROM saved_items ORDER BY addedAt DESC") abstract fun saved(): Flow<List<SavedItemEntity>>

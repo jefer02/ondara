@@ -819,3 +819,11 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     `setForeground` lanzaba y la pista quedaba en reintento. `DownloadWorker.showProgress` captura solo ese rechazo y
     sigue sin notificación; cualquier otro error se propaga. Si el sistema detiene el trabajo, la pista vuelve a QUEUED
     y WorkManager la reanuda desde los bytes guardados (Range). `work-testing` es solo dependencia de pruebas.
+117. **Backup v2 y restauración todo o nada** (2026-12-27) — *Claude*. Antes se escribía tabla a tabla sin transacción:
+    un fallo a mitad dejaba la biblioteca a medias, y se restauraban la ruta de la foto y las mediciones del otro
+    teléfono. Ahora `BackupRepositoryImpl` (`Backup.kt`) valida el archivo entero (versión, ids, JSON guardados, temas)
+    antes de tocar nada, escribe Room en un solo `withTransaction` y solo después aplica ajustes y temas. v2 añade
+    origen/id remoto/portada/autor de playlists, fijados, guardados (álbumes y artistas), `TasteFeedback` y temas propios
+    (`CustomThemeArchive`, implementado en la app). Se siguen leyendo v1; si una playlist ya existe, manda su origen.
+    Nunca viajan cookie, ruta de la foto, portadas `file://` ni `perfLastTier`. Cifrado `ONDARA2` con 600 000
+    iteraciones PBKDF2; `ONDARA1` se sigue abriendo.
