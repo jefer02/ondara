@@ -1,6 +1,8 @@
 package app.ondara.playback
 
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import app.ondara.core.database.QueueDao
 import app.ondara.core.database.QueueItemEntity
@@ -29,6 +31,7 @@ class PlaybackStorage @Inject constructor(
 )
 
 /** Cola instalada en el reproductor para la reanudación del sistema, o `null` si está vacía. O(n). */
+@OptIn(UnstableApi::class)
 internal fun Player.resumptionItems(): MediaSession.MediaItemsWithStartPosition? =
     if (mediaItemCount == 0) null
     else MediaSession.MediaItemsWithStartPosition(List(mediaItemCount, ::getMediaItemAt), currentMediaItemIndex, currentPosition)
