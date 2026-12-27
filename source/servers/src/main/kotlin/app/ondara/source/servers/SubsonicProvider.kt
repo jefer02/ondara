@@ -11,6 +11,7 @@ import app.ondara.core.model.Album
 import app.ondara.core.model.AlbumRef
 import app.ondara.core.model.Artist
 import app.ondara.core.model.ArtistRef
+import app.ondara.core.domain.provider.PlainPasswordOverHttpException
 import app.ondara.core.model.ArtworkRef
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.Playlist
@@ -62,6 +63,9 @@ class SubsonicProvider(
     private val base = normalizeBaseUrl(config.baseUrl)
 
     @Volatile private var plainPassword = false
+
+    /** `p=enc:` es la contraseña en hexadecimal: por HTTP solo viaja si el usuario lo aceptó. */
+    private val passwordMayTravel = base.startsWith("https://", ignoreCase = true) || config.plainPasswordOverHttp
 
     override suspend fun testConnection(): Result<String> = runCatching {
         val response = call("ping")
@@ -162,6 +166,7 @@ class SubsonicProvider(
         val builder = URLBuilder("$base/rest/$endpoint.view")
         builder.parameters.append("u", config.username)
         if (plainPassword) {
+            if (!passwordMayTravel) throw PlainPasswordOverHttpException(PLAIN_OVER_HTTP)
             builder.parameters.append("p", "enc:" + password.toByteArray().joinToString("") { "%02x".format(it) })
         } else {
             val salt = ByteArray(SALT_BYTES).also(random::nextBytes).joinToString("") { "%02x".format(it) }
@@ -179,6 +184,8 @@ class SubsonicProvider(
     private suspend fun call(endpoint: String, vararg params: Pair<String, String>): JsonObject {
         val first = request(endpoint, *params)
         if (first.second == ERROR_TOKEN_UNSUPPORTED && !plainPassword) {
+            // Sin cifrar, la contraseña tal cual viajaría a la vista de la red: solo con el segundo aviso aceptado.
+            if (!passwordMayTravel) throw PlainPasswordOverHttpException(PLAIN_OVER_HTTP)
             plainPassword = true
             return request(endpoint, *params).first ?: throw ServerException(errorText(ERROR_TOKEN_UNSUPPORTED, null))
         }
@@ -186,10 +193,10 @@ class SubsonicProvider(
     }
 
     private suspend fun request(endpoint: String, vararg params: Pair<String, String>): Triple<JsonObject?, Int?, String?> {
+        // La firma va fuera del try: sus errores (falta la contraseña, contraseña sin cifrar) llegan tal cual.
+        val target = url(endpoint, *params)
         val response = try {
-            http.get(url(endpoint, *params))
-        } catch (e: ServerException) {
-            throw e
+            http.get(target)
         } catch (e: Exception) {
             throw ServerException("No se pudo conectar con ${config.name}: ${e.message ?: e.javaClass.simpleName}", e)
         }
@@ -207,6 +214,8 @@ class SubsonicProvider(
         const val CLIENT = "Ondara"
         private const val SALT_BYTES = 8
         private const val ERROR_TOKEN_UNSUPPORTED = 41
+        private const val PLAIN_OVER_HTTP = "Este servidor no admite el inicio de sesión con token: pide la contraseña tal cual, " +
+            "y la conexión no está cifrada."
 
         fun md5Hex(text: String): String = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 

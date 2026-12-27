@@ -21,6 +21,7 @@ import app.ondara.core.designsystem.component.ButtonStyle
 import app.ondara.core.designsystem.component.LocalSnackbar
 import app.ondara.core.designsystem.component.OndaraButton
 import app.ondara.core.designsystem.component.OndaraChip
+import app.ondara.core.designsystem.component.OndaraDialog
 import app.ondara.core.designsystem.component.OndaraSheet
 import app.ondara.core.designsystem.component.OndaraSwitch
 import app.ondara.core.designsystem.component.OndaraTextField
@@ -30,6 +31,7 @@ import app.ondara.core.designsystem.component.Skeleton
 import app.ondara.core.designsystem.component.Text
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.designsystem.theme.OndaraTheme
+import app.ondara.core.domain.provider.PlainPasswordOverHttpException
 import app.ondara.core.domain.provider.ServerRepository
 import app.ondara.core.model.ServerConfig
 import app.ondara.core.model.ServerKind
@@ -45,7 +47,18 @@ data class ServersUiState(
     /** Id del servidor que se está probando/guardando ("" = el formulario nuevo). */
     val busy: String? = null,
     val formError: String? = null,
+    /** Aviso pendiente antes de guardar un servidor sin cifrar. */
+    val confirm: InsecureConfirm? = null,
 )
+
+/** Avisos de conexión sin cifrar: primero al guardar un `http://`; después, si además pediría la contraseña tal cual. */
+sealed interface InsecureConfirm {
+    val config: ServerConfig
+    val secret: String?
+
+    data class Cleartext(override val config: ServerConfig, override val secret: String?) : InsecureConfirm
+    data class PlainPassword(override val config: ServerConfig, override val secret: String?) : InsecureConfirm
+}
 
 sealed interface ServersEvent {
     data class Save(val config: ServerConfig, val secret: String?) : ServersEvent
@@ -53,6 +66,8 @@ sealed interface ServersEvent {
     data class Toggle(val id: String, val enabled: Boolean) : ServersEvent
     data class Test(val id: String) : ServersEvent
     data object ClearError : ServersEvent
+    data object AcceptInsecure : ServersEvent
+    data object CancelInsecure : ServersEvent
 }
 
 sealed interface ServersEffect {
@@ -75,15 +90,32 @@ class ServersViewModel @Inject constructor(private val repository: ServerReposit
             is ServersEvent.Toggle -> viewModelScope.launch { repository.setEnabled(event.id, event.enabled) }
             is ServersEvent.Test -> test(event.id)
             ServersEvent.ClearError -> setState { copy(formError = null) }
+            ServersEvent.AcceptInsecure -> state.value.confirm?.let { pending ->
+                setState { copy(confirm = null) }
+                when (pending) {
+                    is InsecureConfirm.Cleartext -> save(pending.config, pending.secret, cleartextAccepted = true)
+                    is InsecureConfirm.PlainPassword ->
+                        save(pending.config.copy(plainPasswordOverHttp = true), pending.secret, cleartextAccepted = true)
+                }
+            }
+            ServersEvent.CancelInsecure -> setState { copy(confirm = null) }
         }
     }
 
-    private fun save(config: ServerConfig, secret: String?) = viewModelScope.launch {
+    private fun save(config: ServerConfig, secret: String?, cleartextAccepted: Boolean = false) = viewModelScope.launch {
         validate(config, secret)?.let { setState { copy(formError = it) }; return@launch }
+        val previous = state.value.servers.firstOrNull { it.id == config.id }?.baseUrl
+        if (!cleartextAccepted && needsCleartextWarning(config.baseUrl, previous)) {
+            setState { copy(confirm = InsecureConfirm.Cleartext(config, secret), formError = null) }
+            return@launch
+        }
         setState { copy(busy = config.id, formError = null) }
         repository.save(config, secret?.takeIf(String::isNotEmpty))
             .onSuccess { emit(ServersEffect.Message("Conectado: $it")); emit(ServersEffect.Saved) }
-            .onFailure { setState { copy(formError = it.message ?: "No se pudo conectar") } }
+            .onFailure { error ->
+                if (error is PlainPasswordOverHttpException) setState { copy(confirm = InsecureConfirm.PlainPassword(config, secret)) }
+                else setState { copy(formError = error.message ?: "No se pudo conectar") }
+            }
         setState { copy(busy = null) }
     }
 
@@ -104,8 +136,24 @@ class ServersViewModel @Inject constructor(private val repository: ServerReposit
             config.kind != ServerKind.ADDON && config.id.isBlank() && secret.isNullOrEmpty() -> "Falta la contraseña"
             else -> null
         }
+
+        /** Hay que avisar si la dirección es `http://` y no es la misma que ya se aceptó al guardarlo. O(l). */
+        fun needsCleartextWarning(url: String, previous: String?): Boolean =
+            isCleartext(url) && (previous == null || !isCleartext(previous) || !sameAddress(url, previous))
+
+        private fun sameAddress(a: String, b: String) = a.trim().trimEnd('/').equals(b.trim().trimEnd('/'), ignoreCase = true)
     }
 }
+
+/** `true` si [url] usa `http://` (sin esquema, Ondara usa `https://`). O(1). */
+internal fun isCleartext(url: String): Boolean = url.trim().startsWith("http://", ignoreCase = true)
+
+internal const val CLEARTEXT_WARNING = "La conexión con este servidor no está cifrada (http://). Quien comparta tu red " +
+    "puede ver lo que escuchas y copiar el acceso al servidor. Úsalo solo en una red de confianza, como la de tu casa."
+
+private const val PLAIN_PASSWORD_WARNING = "Además, este servidor no admite el inicio de sesión con token: Ondara tendría " +
+    "que enviar tu contraseña tal cual en cada petición, sin cifrar. Cualquiera en la red podría leerla. Si puedes, " +
+    "activa HTTPS en el servidor o usa una contraseña que no uses en ningún otro sitio."
 
 @Composable
 fun ServersScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, viewModel: ServersViewModel = hiltViewModel()) {
@@ -121,6 +169,17 @@ fun ServersScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, view
     ServersContent(state, viewModel::onEvent, onBack = { onNavigate(Nav.Back) }, onEdit = { editing = it }, modifier)
     editing?.let { config ->
         ServerForm(config, state, viewModel::onEvent) { editing = null; viewModel.onEvent(ServersEvent.ClearError) }
+    }
+    when (state.confirm) {
+        null -> Unit
+        is InsecureConfirm.Cleartext -> OndaraDialog(
+            "Conexión sin cifrar", { viewModel.onEvent(ServersEvent.CancelInsecure) }, "Conectar sin cifrar",
+            { viewModel.onEvent(ServersEvent.AcceptInsecure) }, text = CLEARTEXT_WARNING,
+        )
+        is InsecureConfirm.PlainPassword -> OndaraDialog(
+            "¿Enviar la contraseña sin cifrar?", { viewModel.onEvent(ServersEvent.CancelInsecure) }, "Enviar sin cifrar",
+            { viewModel.onEvent(ServersEvent.AcceptInsecure) }, text = PLAIN_PASSWORD_WARNING,
+        )
     }
 }
 

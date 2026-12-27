@@ -94,6 +94,12 @@ class OndaraApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
                 downloads.get().restorePending()
             }
         }
+        // La extensión de audio también es un servicio que el usuario configura: puede ir por http:// (CleartextPolicy).
+        scope.launch {
+            settings.settings.map { it.extensionEndpoint }.distinctUntilChanged().collect { endpoint ->
+                app.ondara.core.network.CleartextPolicy.configure("extension", listOf(endpoint).filter(String::isNotBlank))
+            }
+        }
         scope.launch { newPipe.get().warmUp() }
         // Una vez: las portadas de Subsonic guardadas por versiones anteriores llevaban credenciales en la URL.
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { artworkCleanup.get().runOnce() } }

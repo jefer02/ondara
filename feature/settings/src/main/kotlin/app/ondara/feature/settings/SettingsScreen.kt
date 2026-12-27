@@ -50,7 +50,7 @@ import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
 
 private enum class Dialog {
-    NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION,
+    NONE, YT_URL, CSV_NAME, EXPORT_PASSWORD, IMPORT_PASSWORD, EXTENSION, EXTENSION_CLEARTEXT,
     STREAM_QUALITY, WIFI_QUALITY, MOBILE_QUALITY, DOWNLOAD_QUALITY, COUNTRY, DOWNLOAD_LIMIT, STORAGE_LIMIT, RESET_TASTE,
 }
 
@@ -65,6 +65,7 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
     var query by rememberSaveable { mutableStateOf("") }
     var pendingCsv by remember { mutableStateOf<String?>(null) }
     var pendingBackup by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingExtension by remember { mutableStateOf("") }
     var exportBytes by remember { mutableStateOf<ByteArray?>(null) }
     fun update(transform: (app.ondara.core.model.UserSettings) -> app.ondara.core.model.UserSettings) = viewModel.onEvent(SettingsEvent.Update(transform))
 
@@ -411,9 +412,24 @@ fun SettingsScreen(onNavigate: (Nav) -> Unit, modifier: Modifier = Modifier, vie
         }
         Dialog.EXTENSION -> NameDialog("Servidor de extensión", "Guardar", { dialog = Dialog.NONE }, initial = settings.extensionEndpoint,
             placeholder = "https://… (vacío = desactivar)", allowEmpty = true, text = "Debe responder a GET /stream?videoId=…&quality=…") { url ->
-            dialog = Dialog.NONE
-            update { it.copy(extensionEndpoint = url) }
+            // Una dirección http:// nueva no se guarda sin aceptar antes el aviso de conexión sin cifrar.
+            if (isCleartext(url) && !url.trim().equals(settings.extensionEndpoint.trim(), ignoreCase = true)) {
+                pendingExtension = url
+                dialog = Dialog.EXTENSION_CLEARTEXT
+            } else {
+                dialog = Dialog.NONE
+                update { it.copy(extensionEndpoint = url) }
+            }
         }
+        Dialog.EXTENSION_CLEARTEXT -> OndaraDialog(
+            "Conexión sin cifrar", { dialog = Dialog.NONE }, "Usar sin cifrar",
+            {
+                dialog = Dialog.NONE
+                val url = pendingExtension
+                update { it.copy(extensionEndpoint = url) }
+            },
+            text = CLEARTEXT_WARNING,
+        )
         Dialog.COUNTRY -> NameDialog("País del contenido", "Guardar", { dialog = Dialog.NONE }, initial = settings.contentCountry, placeholder = "Código ISO, p. ej. CO, MX, ES, US") { code ->
             dialog = Dialog.NONE
             update { it.copy(contentCountry = code.uppercase().take(2)) }

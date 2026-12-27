@@ -16,6 +16,11 @@ data class ServerConfig(
     val enabled: Boolean = true,
     /** Última prueba de conexión correcta (versión/nombre del servidor). */
     val serverVersion: String? = null,
+    /**
+     * El usuario aceptó, con un segundo aviso, que Ondara envíe la contraseña tal cual (`p=enc:`) por `http://` a un
+     * Subsonic que no admite token. Sin esto nunca se envía.
+     */
+    val plainPasswordOverHttp: Boolean = false,
 ) {
     val providerId: String get() = "srv.$id"
     val secretKey: String get() = "server.$id"

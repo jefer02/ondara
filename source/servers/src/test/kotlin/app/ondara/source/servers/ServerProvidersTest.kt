@@ -72,6 +72,30 @@ class ServerProvidersTest {
         assertEquals("enc:7077", requests.last().parameters["p"])
     }
 
+    @Test fun `por http no envía la contraseña tal cual sin el segundo aviso`() = runTest {
+        val http = subsonic.copy(baseUrl = "http://192.168.1.5:4533")
+        val provider = SubsonicProvider(http, { "pw" }, client {
+            respond("""{"subsonic-response":{"status":"failed","error":{"code":41}}}""", headers = jsonHeaders)
+        })
+        val error = provider.testConnection().exceptionOrNull()
+        assertTrue(error is app.ondara.core.domain.provider.PlainPasswordOverHttpException, "$error")
+        assertTrue(requests.none { it.parameters["p"] != null })
+        assertNull(provider.artworkUrl("c1")?.let { Url(it).parameters["p"] })
+    }
+
+    @Test fun `por http con el segundo aviso aceptado sí usa p=enc`() = runTest {
+        var calls = 0
+        val http = subsonic.copy(baseUrl = "http://192.168.1.5:4533", plainPasswordOverHttp = true)
+        val provider = SubsonicProvider(http, { "pw" }, client {
+            calls++
+            if (calls == 1) respond("""{"subsonic-response":{"status":"failed","error":{"code":41}}}""", headers = jsonHeaders)
+            else respond(ping, headers = jsonHeaders)
+        })
+        provider.testConnection().getOrThrow()
+        assertEquals("enc:7077", requests.last().parameters["p"])
+        assertEquals("http", requests.last().protocol.name)
+    }
+
     @Test fun `servidor caído`() = runTest {
         val provider = SubsonicProvider(subsonic, { "pw" }, client { respond("", HttpStatusCode.BadGateway) })
         assertEquals("Navidrome respondió HTTP 502", provider.testConnection().exceptionOrNull()?.message)

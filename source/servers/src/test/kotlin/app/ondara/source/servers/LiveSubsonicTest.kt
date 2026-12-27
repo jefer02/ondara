@@ -31,6 +31,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
  */
 @EnabledIfEnvironmentVariable(named = "ONDARA_LIVE_SUBSONIC_URL", matches = ".+")
 class LiveSubsonicTest {
+    // Como en la app al guardar el servidor: si es http:// local, se permite solo ese host.
+    init { app.ondara.core.network.CleartextPolicy.configure("servers", listOf(System.getenv("ONDARA_LIVE_SUBSONIC_URL"))) }
+
     private val http = HttpClientFactory.create(HttpClientFactory.okHttp())
     private val provider = SubsonicProvider(
         ServerConfig("live", ServerKind.SUBSONIC, "Navidrome local", System.getenv("ONDARA_LIVE_SUBSONIC_URL"), System.getenv("ONDARA_LIVE_SUBSONIC_USER")),

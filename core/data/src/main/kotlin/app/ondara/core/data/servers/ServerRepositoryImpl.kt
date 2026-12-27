@@ -21,6 +21,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import app.ondara.core.network.CleartextPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,6 +81,7 @@ class ServerRepositoryImpl @Inject constructor(
                 val loaded = runCatching { json.decodeFromString(serializer, file.readText()) }.getOrDefault(emptyList())
                 loaded.forEach { config -> secrets.load(config.secretKey)?.let { secretCache[config.secretKey] = it } }
                 _servers.value = loaded
+                allowCleartext()
             } finally {
                 loadedSignal.complete(Unit)
             }
@@ -103,7 +105,8 @@ class ServerRepositoryImpl @Inject constructor(
 
     override suspend fun save(config: ServerConfig, secret: String?): Result<String> {
         val normalized = config.copy(id = config.id.ifBlank { UUID.randomUUID().toString().take(8) }, baseUrl = normalizeBaseUrl(config.baseUrl))
-        val result = build(normalized, secret).testConnection()
+        // Un servidor `http://` nuevo se puede probar antes de guardarlo; la interfaz ya pidió confirmación.
+        val result = CleartextPolicy.whileTesting(normalized.baseUrl) { build(normalized, secret).testConnection() }
         result.onSuccess { description ->
             mutex.withLock {
                 if (secret != null) {
@@ -142,7 +145,10 @@ class ServerRepositoryImpl @Inject constructor(
             tmp.writeText(json.encodeToString(serializer, _servers.value))
             tmp.renameTo(file)
         }
+        allowCleartext()
     }
+
+    private fun allowCleartext() = CleartextPolicy.configure("servers", _servers.value.map(ServerConfig::baseUrl))
 }
 
 @Module

@@ -53,6 +53,12 @@ interface MusicProvider {
     fun artworkUrl(coverId: String): String? = null
 }
 
+/**
+ * El servidor (`http://`) no admite token y solo aceptaría la contraseña tal cual, sin cifrar. No se envía hasta que el
+ * usuario lo confirme ([app.ondara.core.model.ServerConfig.plainPasswordOverHttp]).
+ */
+class PlainPasswordOverHttpException(message: String) : Exception(message)
+
 /** Qué sabe hacer un proveedor. */
 data class ProviderCapabilities(
     val search: Boolean = true,

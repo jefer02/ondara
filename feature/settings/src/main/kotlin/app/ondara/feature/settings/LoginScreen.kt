@@ -71,6 +71,10 @@ fun LoginScreen(
                         val cookies = CookieManager.getInstance()
                         cookies.setAcceptThirdPartyCookies(this, true)
                         webViewClient = object : WebViewClient() {
+                            // El inicio de sesión nunca abre páginas sin cifrar (la red de la app sí permite http://).
+                            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
+                                request.url.scheme.equals("http", ignoreCase = true)
+
                             override fun onPageFinished(view: WebView, url: String) {
                                 val uri = Uri.parse(url)
                                 if (uri.scheme != "https" || uri.host != "music.youtube.com") return

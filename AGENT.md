@@ -807,3 +807,10 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     fijados, guardados y recientes; el backup se limpia al exportar e importar. `ServerRepository.awaitLoaded` evita
     firmar antes de leer `servers.json`. El árbol de Android Auto lleva la referencia (sin firmar): falta comprobar en un
     coche si muestra esas portadas.
+115. **Servidores `http://`** (2026-12-27) — *Claude*. Sin `networkSecurityConfig`, Android bloqueaba todo HTTP y los
+    Navidrome/Jellyfin de casa no conectaban. `res/xml/network_security_config.xml` permite HTTP en la base (no admite
+    rangos de IP) y lo prohíbe para YouTube, Google, Spotify, GitHub, letras y canvas. `CleartextPolicy` (core:network)
+    compensa en OkHttp: HTTP solo hacia los hosts de servidores, extensiones y la extensión de audio que configuró el
+    usuario, comprobado en la petición y en cada salto de redirección. Guardar un `http://` pide confirmación; el
+    `p=enc:` por HTTP necesita un segundo aviso (`ServerConfig.plainPasswordOverHttp`). Los WebView de inicio de sesión
+    rechazan navegar a `http://`.

@@ -32,6 +32,9 @@ object HttpClientFactory {
         .dns(StableFamilyDns())
         // Sin "happy eyeballs": se respeta el orden de [StableFamilyDns] en cada conexión.
         .fastFallback(false)
+        // HTTP sin cifrar solo hacia servidores y extensiones del usuario, también tras redirecciones.
+        .addInterceptor(CleartextInterceptor())
+        .addNetworkInterceptor(CleartextInterceptor())
         .build()
 
     fun create(okHttp: OkHttpClient): HttpClient = HttpClient(OkHttp) {

@@ -129,6 +129,10 @@ private class SpotifyLoginView(
     }
 
     private inner class Client : WebViewClient() {
+        // El inicio de sesión nunca abre páginas sin cifrar (la red de la app sí permite http://).
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+            request.url.scheme.equals("http", ignoreCase = true)
+
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             if (view === currentView) {
                 onLoading(true)
