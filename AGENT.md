@@ -846,3 +846,9 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     sonando o la mitad de la canción, lo que llegue antes, midiendo tiempo real de reproducción (buscar, cargar o pausar
     no suman). Cada aparición empieza de cero: repetir una y el fundido automático cuentan otra vez. «Escuchado
     recientemente» se sigue actualizando al empezar (`recordOpened`).
+121. **R8 preparado, pero apagado** (2026-12-27) — *Claude*. `-Pondara.minify=true` compila: solo faltaba
+    `-dontwarn jdk.dynalink.**` (el optimizador de Rhino, que en Android no se usa). Se añadieron reglas para conservar
+    los nombres de los métodos `native` (JNI los busca por nombre) y el decodificador FFmpeg de Jellyfin. Medido con
+    AGP 9.5.1: APK release 30,4 MB sin R8 y 18,1 MB con R8 (dex 47,2 MB → 9,8 MB). La publicación guarda
+    `mapping.txt` como artefacto. Sigue apagado por defecto hasta probarlo en un teléfono (búsqueda y reproducción con
+    NewPipe, DSP/DSD, USB, FFmpeg, copias de seguridad, inicio de sesión y descargas).

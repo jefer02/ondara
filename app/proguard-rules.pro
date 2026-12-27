@@ -24,3 +24,11 @@
 # Hilt enlaza las inyecciones en compilación. Sus reglas de consumidor conservan los puntos de entrada.
 # Media3 descubre módulos de decodificación opcionales por nombre.
 -keep,allowoptimization class androidx.media3.decoder.** implements androidx.media3.exoplayer.Renderer { public <init>(...); }
+# El optimizador de Rhino enlaza con jdk.dynalink, que solo existe en la JVM de escritorio; en Android no se usa.
+-dontwarn jdk.dynalink.**
+# JNI resuelve las funciones nativas por nombre (Java_paquete_Clase_metodo): no se pueden renombrar ni la clase ni el método.
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+# El decodificador FFmpeg (Jellyfin) se carga por nombre desde DefaultRenderersFactory y declara métodos nativos.
+-keep,allowoptimization class androidx.media3.decoder.ffmpeg.** { native <methods>; public <init>(...); }
