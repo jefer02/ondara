@@ -86,7 +86,11 @@ class ServersViewModel @Inject constructor(private val repository: ServerReposit
     override fun onEvent(event: ServersEvent) {
         when (event) {
             is ServersEvent.Save -> save(event.config, event.secret)
-            is ServersEvent.Remove -> viewModelScope.launch { repository.remove(event.id); emit(ServersEffect.Message("Servidor eliminado")) }
+            is ServersEvent.Remove -> viewModelScope.launch {
+                runCatching { repository.remove(event.id) }
+                    .onSuccess { emit(ServersEffect.Message("Servidor eliminado")) }
+                    .onFailure { emit(ServersEffect.Message(it.message ?: "No se pudo eliminar el servidor")) }
+            }
             is ServersEvent.Toggle -> viewModelScope.launch { repository.setEnabled(event.id, event.enabled) }
             is ServersEvent.Test -> test(event.id)
             ServersEvent.ClearError -> setState { copy(formError = null) }

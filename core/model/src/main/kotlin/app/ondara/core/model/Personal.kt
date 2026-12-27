@@ -85,6 +85,8 @@ data class AccountsState(
     val youtube: List<YouTubeAccount> = emptyList(),
     val activeYouTubeId: String? = null,
     val spotify: SpotifyAccount? = null,
+    /** Las sesiones guardadas no se pudieron leer (almacén dañado): hay que volver a iniciar sesión. */
+    val sessionsLost: Boolean = false,
 ) {
     val activeYouTube: YouTubeAccount? get() = youtube.firstOrNull { it.id == activeYouTubeId }
     val anyConnected: Boolean get() = youtube.isNotEmpty() || spotify != null

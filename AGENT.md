@@ -834,3 +834,10 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     borrar la cola con el reproductor aún vacío. Al arrancar se restaura **en pausa** y sin preparar (no cuenta como
     escucha). `onPlaybackResumption` y el `MediaButtonReceiver` de Media3 permiten reanudar con la app cerrada.
     `PlayerControllerImpl` lleva `@Suppress("LargeClass")`: partirlo queda pendiente.
+119. **`SecretStore` no pierde sesiones** (2026-12-27) — *Claude*. Antes cualquier fallo al leer dejaba un mapa vacío
+    en memoria que la siguiente escritura guardaba encima, y si faltaba la clave se creaba otra (el archivo quedaba
+    ilegible para siempre); los errores al guardar se ignoraban. Ahora (`SecretStore.kt`) se distingue sin archivo /
+    fallo pasajero (no se cachea ni se escribe; `SecretRead.Unavailable`, las escrituras lanzan
+    `SecretStoreException`) / archivo dañado o sin clave (se aparta como `vault-danado-<fecha>.bin` y
+    `AccountsState.sessionsLost` pide volver a entrar). Nunca se crea una clave con un archivo cifrado presente.
+    `AccountStore` reintenta la lectura y no escribe si no pudo leer.

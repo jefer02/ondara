@@ -1,8 +1,5 @@
 package app.ondara.core.data
 
-import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.SpotifyAuthorizationResult
@@ -13,9 +10,7 @@ import app.ondara.source.innertube.InnerTubeClient
 import app.ondara.source.spotify.PkceAuthProvider
 import app.ondara.source.spotify.SpotifyAuthProvider
 import app.ondara.source.spotify.SpotifyClient
-import app.ondara.source.spotify.SpotifyTokenStore
 import app.ondara.source.spotify.WebCookieAuthProvider
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,92 +18,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import java.io.File
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
-
-/**
- * Almacén cifrado de secretos (cookies de sesión y tokens): un mapa clave → valor serializado en
- * JSON y cifrado con **AES-256-GCM**, con la clave guardada en el **Android Keystore** (no exportable).
- *
- * Si el Keystore no está disponible (tests en JVM), los secretos viven solo en memoria: nunca se
- * escribe nada en claro en disco. Lecturas O(1) tras la primera carga; cada escritura reescribe el archivo.
- */
-@Singleton
-class SecretStore @Inject constructor(@ApplicationContext context: Context) : SpotifyTokenStore {
-    private val file = File(context.filesDir, "secrets/vault.bin")
-    private val mutex = Mutex()
-    private var cache: MutableMap<String, String>? = null
-    private val json = Json { ignoreUnknownKeys = true }
-    private val serializer = MapSerializer(String.serializer(), String.serializer())
-
-    override suspend fun load(key: String): String? = mutex.withLock { entries()[key] }
-
-    override suspend fun save(key: String, value: String?) = mutex.withLock {
-        val map = entries()
-        if (value == null) map.remove(key) else map[key] = value
-        persist(map)
-    }
-
-    private suspend fun entries(): MutableMap<String, String> = cache ?: withContext(Dispatchers.IO) {
-        val loaded = runCatching {
-            val key = key() ?: return@runCatching null
-            if (!file.exists()) return@runCatching null
-            val bytes = file.readBytes()
-            val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, IV_SIZE)) }
-            json.decodeFromString(serializer, cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE).decodeToString())
-        }.getOrNull()
-        HashMap(loaded.orEmpty()).also { cache = it }
-    }
-
-    private suspend fun persist(map: Map<String, String>) = withContext(Dispatchers.IO) {
-        runCatching {
-            val key = key() ?: return@runCatching
-            val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
-            val body = cipher.doFinal(json.encodeToString(serializer, map).toByteArray())
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeBytes(cipher.iv + body)
-            if (!tmp.renameTo(file)) {
-                file.writeBytes(tmp.readBytes())
-                tmp.delete()
-            }
-        }
-        Unit
-    }
-
-    private fun key(): SecretKey? = runCatching {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply {
-            init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build(),
-            )
-        }.generateKey()
-    }.getOrNull()
-
-    private companion object {
-        const val KEYSTORE = "AndroidKeyStore"
-        const val ALIAS = "ondara_secrets_v1"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_SIZE = 12
-    }
-}
 
 @Serializable
 internal data class StoredYouTubeAccount(val account: YouTubeAccount, val cookie: String)
@@ -136,11 +51,32 @@ class AccountStore @Inject constructor(private val secrets: SecretStore, @Applic
     val activeCookie: String
         get() = _vault.value.let { v -> v.youtube.firstOrNull { it.account.id == v.activeId }?.cookie.orEmpty() }
 
+    /** Las cuentas se leyeron bien (o no había): solo entonces se puede escribir encima. */
+    @Volatile private var readable = false
+
     init {
         scope.launch {
-            secrets.load(KEY)?.let { text -> runCatching { json.decodeFromString(AccountsVault.serializer(), text) }.getOrNull() }?.let(::publish)
+            // Un fallo pasajero del Keystore no debe parecer «sin cuentas»: se reintenta antes de rendirse.
+            for (wait in RETRY_DELAYS_MS) {
+                if (reload()) break
+                kotlinx.coroutines.delay(wait)
+            }
             loaded.value = true
         }
+        scope.launch { secrets.sessionsLost.collect { lost -> publish(_vault.value, lost) } }
+    }
+
+    private suspend fun reload(): Boolean = when (val read = secrets.read(KEY)) {
+        is SecretRead.Value -> {
+            runCatching { json.decodeFromString(AccountsVault.serializer(), read.text) }.getOrNull()?.let { publish(it) }
+            readable = true
+            true
+        }
+        SecretRead.Absent -> {
+            readable = true
+            true
+        }
+        is SecretRead.Unavailable -> false
     }
 
     internal suspend fun awaitLoaded() {
@@ -149,20 +85,27 @@ class AccountStore @Inject constructor(private val secrets: SecretStore, @Applic
 
     internal val vault: AccountsVault get() = _vault.value
 
+    /**
+     * Guarda las cuentas. Si no se pudieron leer, se reintenta y, si sigue fallando, no se escribe nada: si no,
+     * se sobrescribirían las cuentas guardadas con una lista vacía. @throws SecretStoreException
+     */
     internal suspend fun update(transform: (AccountsVault) -> AccountsVault) {
         awaitLoaded()
+        if (!readable && !reload()) throw SecretStoreException("No se pudo acceder a las cuentas guardadas. Inténtalo de nuevo.")
         val next = transform(_vault.value)
-        publish(next)
         secrets.save(KEY, json.encodeToString(AccountsVault.serializer(), next))
+        if (next.youtube.isNotEmpty() || next.spotify != null) secrets.acknowledgeLostSessions()
+        publish(next)
     }
 
-    private fun publish(vault: AccountsVault) {
+    private fun publish(vault: AccountsVault, lost: Boolean = secrets.sessionsLost.value) {
         _vault.value = vault
-        _state.value = AccountsState(vault.youtube.map { it.account }, vault.activeId, vault.spotify)
+        _state.value = AccountsState(vault.youtube.map { it.account }, vault.activeId, vault.spotify, sessionsLost = lost)
     }
 
     private companion object {
         const val KEY = "accounts"
+        val RETRY_DELAYS_MS = listOf(1_000L, 3_000L, 0L)
     }
 }
 

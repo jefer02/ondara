@@ -44,6 +44,12 @@ internal fun ConnectedAccounts(
         verticalArrangement = Arrangement.spacedBy(OndaraTheme.spacing.md),
     ) {
         Text("Cuentas conectadas", style = OndaraTheme.type.headline)
+        if (state.accounts.sessionsLost) {
+            Text(
+                "No se pudieron leer tus sesiones guardadas en este dispositivo. Vuelve a iniciar sesión en tus cuentas.",
+                style = OndaraTheme.type.caption, color = OndaraTheme.colors.error,
+            )
+        }
         Row { Icon(OndaraIcons.YouTube, null); Text("YouTube Music") }
         Text(state.accounts.activeYouTube?.let { "Conectado como ${it.name}" } ?: "Sin conectar")
         state.accounts.youtube.forEach { account ->

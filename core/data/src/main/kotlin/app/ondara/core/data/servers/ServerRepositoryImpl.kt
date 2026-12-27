@@ -1,7 +1,9 @@
 package app.ondara.core.data.servers
 
 import android.content.Context
+import app.ondara.core.data.SecretRead
 import app.ondara.core.data.SecretStore
+import app.ondara.core.data.SecretStoreException
 import app.ondara.core.domain.provider.MusicProvider
 import app.ondara.core.domain.provider.ServerRepository
 import app.ondara.core.model.ServerConfig
@@ -79,7 +81,7 @@ class ServerRepositoryImpl @Inject constructor(
         scope.launch {
             try {
                 val loaded = runCatching { json.decodeFromString(serializer, file.readText()) }.getOrDefault(emptyList())
-                loaded.forEach { config -> secrets.load(config.secretKey)?.let { secretCache[config.secretKey] = it } }
+                loaded.forEach { config -> loadSecret(config.secretKey) }
                 _servers.value = loaded
                 allowCleartext()
             } finally {
@@ -107,17 +109,32 @@ class ServerRepositoryImpl @Inject constructor(
         val normalized = config.copy(id = config.id.ifBlank { UUID.randomUUID().toString().take(8) }, baseUrl = normalizeBaseUrl(config.baseUrl))
         // Un servidor `http://` nuevo se puede probar antes de guardarlo; la interfaz ya pidió confirmación.
         val result = CleartextPolicy.whileTesting(normalized.baseUrl) { build(normalized, secret).testConnection() }
-        result.onSuccess { description ->
+        val description = result.getOrElse { return result }
+        return try {
             mutex.withLock {
                 if (secret != null) {
+                    // Si el almacén cifrado falla, no se guarda el servidor: quedaría sin contraseña.
                     secrets.save(normalized.secretKey, secret)
                     secretCache[normalized.secretKey] = secret
                 }
                 _servers.update { list -> list.filterNot { it.id == normalized.id } + normalized.copy(serverVersion = description) }
                 persist()
             }
+            result
+        } catch (e: SecretStoreException) {
+            Result.failure(e)
         }
-        return result
+    }
+
+    /** Contraseña de un servidor; un fallo pasajero del almacén se reintenta un par de veces. */
+    private suspend fun loadSecret(key: String) {
+        repeat(SECRET_ATTEMPTS) { attempt ->
+            when (val read = secrets.read(key)) {
+                is SecretRead.Value -> { secretCache[key] = read.text; return }
+                SecretRead.Absent -> return
+                is SecretRead.Unavailable -> if (attempt < SECRET_ATTEMPTS - 1) kotlinx.coroutines.delay(SECRET_RETRY_MS)
+            }
+        }
     }
 
     override suspend fun remove(id: String): Unit = mutex.withLock {
@@ -156,3 +173,6 @@ class ServerRepositoryImpl @Inject constructor(
 abstract class ServersModule {
     @Binds abstract fun servers(impl: ServerRepositoryImpl): ServerRepository
 }
+
+private const val SECRET_ATTEMPTS = 3
+private const val SECRET_RETRY_MS = 1_500L
