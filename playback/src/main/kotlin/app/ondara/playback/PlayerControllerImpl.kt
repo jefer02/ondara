@@ -21,7 +21,6 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -41,7 +40,6 @@ import app.ondara.core.model.ResolvedStream
 import app.ondara.core.model.Song
 import app.ondara.core.model.AudioQualityInfo
 import app.ondara.core.model.StreamInfo
-import app.ondara.source.resolver.StreamUnavailableException
 import app.ondara.core.model.UserSettings
 import app.ondara.core.domain.audio.OverlapPolicy
 import app.ondara.core.domain.audio.engine.allowsMixer
@@ -102,6 +100,15 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Fallos seguidos sin que ninguna canción llegue a sonar; corta el bucle de saltos. */
     private var consecutiveFailures = 0
+
+    /** Aparición que eligió el usuario (tocarla, siguiente, anterior, saltar): si falla no se cambia sola por otra. */
+    private var chosenItem: MediaItem? = null
+
+    /** Reintentos automáticos desde cero de la canción actual tras un fallo pasajero. */
+    private val autoRetries = RetryBudget()
+
+    /** El último fallo ocurrió sin conexión: se reintenta al volver la red. */
+    private var retryWhenOnline = false
     override val pendingPlayback = PendingPlayback()
     private val playbackQueue = MediaQueue()
     private var sleepJob: Job? = null
@@ -150,6 +157,11 @@ class PlayerControllerImpl @Inject constructor(
             factory.network.estimator.state.collect {
                 prefetchNext()
                 scheduleMix()
+            }
+        }
+        scope.launch {
+            factory.network.estimator.state.map { it.kind != NetworkClass.OFFLINE }.distinctUntilChanged().drop(1).collect { online ->
+                if (online && retryWhenOnline && player.playerError != null && player.playWhenReady) retryCurrent()
             }
         }
         scope.launch {
@@ -262,6 +274,8 @@ class PlayerControllerImpl @Inject constructor(
         radio = context?.type == "Radio"
         consecutiveFailures = 0
         playbackQueue.start(player, items, selectedIndex, shuffle) { touch(it, "play") }
+        // Con Aleatorio sobre la colección la primera la sortea Ondara: si falla puede pasar a otra.
+        chosenItem = if (shuffle && selectedIndex == null) null else player.currentMediaItem
         _state.update { it.copy(shuffle = shuffle, error = null, context = context) }
     }
 
@@ -278,12 +292,17 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun togglePlayPause() {
-        setPlaying(!(player.isPlaying || player.playWhenReady && player.playbackState == Player.STATE_BUFFERING))
+        setPlaying(!(player.isPlaying || player.playWhenReady && (player.playbackState == Player.STATE_BUFFERING || recovering())))
     }
+
+    /** Se está renovando el enlace o esperando para reintentar: para el usuario la canción está cargando. */
+    private fun recovering() = recoveryJob?.isActive == true
 
     internal fun setPlaying(playing: Boolean) {
         pendingPlayback.cancel()
         if (!playing) {
+            // Pausar durante un reintento lo anula; al volver a reproducir se intenta desde cero.
+            if (recovering()) recoveryJob?.cancel()
             player.pause()
             return
         }
@@ -291,12 +310,31 @@ class PlayerControllerImpl @Inject constructor(
         val item = if (ended && player.mediaItemCount > 0) player.getMediaItemAt(0) else player.currentMediaItem
         item?.let { if (ended) touch(it.mediaId, "play") else PerfLog.begin(it.mediaId, "play") }
         ensureService()
-        if (player.playbackState == Player.STATE_IDLE) {
-            recoveries = 0
-            player.prepare()
+        if (player.playbackState == Player.STATE_IDLE && !recovering()) {
+            if (player.playerError != null) {
+                retryCurrent()
+            } else {
+                recoveries = 0
+                player.prepare()
+            }
         }
         if (ended) player.seekTo(0, 0)
         player.play()
+    }
+
+    /**
+     * «Toca reproducir para reintentar»: vuelve a pedir la canción actual desde cero. El enlace que falló se olvida
+     * aunque siga dentro de su TTL; si no, el reintento repetía la misma URL rechazada.
+     */
+    private fun retryCurrent() {
+        recoveryJob?.cancel()
+        player.currentMediaItem?.mediaId?.let(factory::forget)
+        recoveries = 0
+        autoRetries.reset()
+        consecutiveFailures = 0
+        retryWhenOnline = false
+        _state.update { it.copy(error = null) }
+        player.prepare()
     }
 
     override fun next() {
@@ -321,6 +359,7 @@ class PlayerControllerImpl @Inject constructor(
         if (player.hasNextMediaItem()) {
             touch(player.getMediaItemAt(player.nextMediaItemIndex).mediaId, "next")
             player.seekToNextMediaItem()
+            chosenItem = player.currentMediaItem
             if (player.playerError != null) player.prepare()
         } else if (canExtendQueue()) {
             pendingFlowSkip = player.currentMediaItem?.mediaId
@@ -333,11 +372,14 @@ class PlayerControllerImpl @Inject constructor(
         pendingFlowSkip = null
         if (player.currentPosition > 4_000 || !player.hasPreviousMediaItem()) {
             player.seekTo(0)
+            chosenItem = player.currentMediaItem
+            if (player.playerError != null) retryCurrent()
         } else {
             touch(player.getMediaItemAt(player.previousMediaItemIndex).mediaId, "anterior")
             player.seekToPreviousMediaItem()
+            chosenItem = player.currentMediaItem
+            if (player.playerError != null) player.prepare()
         }
-        if (player.playerError != null) player.prepare()
     }
 
     override fun seekTo(positionMs: Long) = player.seekTo(positionMs)
@@ -345,9 +387,11 @@ class PlayerControllerImpl @Inject constructor(
     internal fun seekTo(index: Int, positionMs: Long) {
         if (index !in 0 until player.mediaItemCount) return
         pendingPlayback.cancel()
-        if (index != player.currentMediaItemIndex) touch(player.getMediaItemAt(index).mediaId, "salto")
+        val same = index == player.currentMediaItemIndex
+        if (!same) touch(player.getMediaItemAt(index).mediaId, "salto")
         player.seekTo(index, positionMs)
-        if (player.playerError != null) player.prepare()
+        chosenItem = player.currentMediaItem
+        if (player.playerError != null) if (same) retryCurrent() else player.prepare()
     }
 
     override fun seekBy(deltaMs: Long) {
@@ -360,9 +404,13 @@ class PlayerControllerImpl @Inject constructor(
     override fun skipToIndex(index: Int) {
         if (index in 0 until player.mediaItemCount) {
             pendingPlayback.cancel()
+            val same = index == player.currentMediaItemIndex
             touch(player.getMediaItemAt(index).mediaId, "salto")
             player.seekTo(index, 0)
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            chosenItem = player.currentMediaItem
+            if (player.playbackState == Player.STATE_IDLE) {
+                if (same && player.playerError != null) retryCurrent() else player.prepare()
+            }
             player.play()
         }
     }
@@ -479,6 +527,8 @@ class PlayerControllerImpl @Inject constructor(
         recoveryJob?.cancel()
         cancelFlow()
         recoveries = 0
+        autoRetries.reset()
+        retryWhenOnline = false
         _state.update { it.copy(error = null) }
         _streamInfo.value = null
         loggedStream = false
@@ -509,28 +559,19 @@ class PlayerControllerImpl @Inject constructor(
         transition.clear()
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
-        val causes = generateSequence<Throwable>(error) { it.cause }
-        val resolutionFailure = causes.filterIsInstance<StreamUnavailableException>().firstOrNull()
-        val http = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        if (resolutionFailure?.transientFailure() != null) {
-            // Media3 ya agotó los intentos o el servidor pide una espera larga.
-            fail(PlaybackErrors.message(error.errorCode, null, resolutionFailure), PlaybackErrors.Action.KEEP)
-            return
-        }
-        if (player.currentPosition - lastRecoveryPosition >= 30_000L) recoveries = 0
-        val retriedUrl = recoveries >= MAX_RECOVERIES
         val song = songs[id] ?: item.toSong()
-        val action = PlaybackErrors.action(error.errorCode, http?.responseCode, song.isLocal, retriedUrl, song.isMusicVideo())
-        // Sin enlace de audio: se reintenta una vez la resolución completa y, si sigue sin haberlo, se pasa a la siguiente.
-        val retryResolution = resolutionFailure != null && !song.isLocal && !retriedUrl
-        if (!retryResolution && (action != PlaybackErrors.Action.REFRESH_URL || resolutionFailure != null)) {
-            val unresolved = resolutionFailure?.let(PlaybackErrors::unresolvedAction)
-            fail(PlaybackErrors.message(error.errorCode, http?.responseCode, resolutionFailure), unresolved ?: action)
-            return
+        if (player.currentPosition - lastRecoveryPosition >= 30_000L) recoveries = 0
+        when (val decision = PlaybackErrors.decide(error, song.isLocal, song.isMusicVideo(), recoveries >= MAX_RECOVERIES)) {
+            is PlaybackErrors.Decision.Fail -> fail(error, id, decision)
+            PlaybackErrors.Decision.Refresh -> refreshSource(error, id)
         }
+    }
 
+    /** Pide otro enlace para la canción actual y la reanuda en la misma posición. */
+    private fun refreshSource(error: PlaybackException, id: String) {
         lastRecoveryPosition = player.currentPosition
         recoveries++
+        _state.update { it.copy(error = null, isBuffering = true) }
         val quality = factory.providerSelection(id)?.quality ?: factory.streamSelection(id)?.quality ?: factory.effectiveStreamQuality()
         recoveryJob = scope.launch {
             try {
@@ -539,24 +580,43 @@ class PlayerControllerImpl @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val unresolved = e as? StreamUnavailableException
-                if (player.playerError === error) {
-                    fail(
-                        PlaybackErrors.message(error.errorCode, http?.responseCode, unresolved),
-                        unresolved?.let(PlaybackErrors::unresolvedAction) ?: PlaybackErrors.Action.KEEP,
-                    )
-                }
+                if (player.playerError === error) fail(error, id, PlaybackErrors.afterFailedRefresh(error, e))
             }
         }
     }
 
-    private fun fail(message: String?, action: PlaybackErrors.Action) {
-        _state.update { it.copy(error = message ?: "No se pudo reproducir", isBuffering = false) }
+    private fun fail(error: PlaybackException, id: String, failure: PlaybackErrors.Decision.Fail) {
+        if (failure.retryable && retryAutomatically(error, id)) return
+        _state.update { it.copy(error = failure.message, isBuffering = false) }
         consecutiveFailures++
-        if (PlaybackErrors.shouldAdvance(action, consecutiveFailures, player.playWhenReady) && player.hasNextMediaItem()) {
+        val chosen = chosenItem != null && player.currentMediaItem == chosenItem
+        if (PlaybackErrors.shouldAdvance(failure.action, consecutiveFailures, player.playWhenReady, chosen) && player.hasNextMediaItem()) {
             player.seekToNextMediaItem()
             player.prepare()
         }
+    }
+
+    /**
+     * Un fallo pasajero (YouTube rechaza esa extracción, la red se corta un momento) se reintenta solo, desde cero y
+     * tras una espera breve, mientras la interfaz muestra «Cargando…». Sin conexión se espera a que vuelva la red.
+     * `false` si ya no quedan reintentos y hay que mostrar el error.
+     */
+    private fun retryAutomatically(error: PlaybackException, id: String): Boolean {
+        if (!player.playWhenReady) return false
+        if (factory.network.estimator.state.value.kind == NetworkClass.OFFLINE) {
+            retryWhenOnline = true
+            return false
+        }
+        val wait = autoRetries.next(player.currentPosition) ?: return false
+        _state.update { it.copy(error = null, isBuffering = true) }
+        recoveryJob = scope.launch {
+            delay(wait)
+            if (player.playerError === error && player.currentMediaItem?.mediaId == id) {
+                factory.forget(id)
+                player.prepare()
+            }
+        }
+        return true
     }
 
     // ---- Internos ---------------------------------------------------------------------------
@@ -572,7 +632,7 @@ class PlayerControllerImpl @Inject constructor(
                 queue = queue,
                 currentIndex = if (player.mediaItemCount == 0) -1 else player.currentMediaItemIndex,
                 isPlaying = player.isPlaying,
-                isBuffering = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady,
+                isBuffering = player.playWhenReady && (player.playbackState == Player.STATE_BUFFERING || recovering()),
                 canExtendQueue = canExtendQueue(),
                 durationMs = player.duration.takeIf { it > 0 } ?: (queue.getOrNull(player.currentMediaItemIndex)?.durationSec ?: 0) * 1000L,
                 repeatMode = when (player.repeatMode) {

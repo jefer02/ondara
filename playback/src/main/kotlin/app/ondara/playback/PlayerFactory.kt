@@ -234,6 +234,31 @@ class PlayerFactory @Inject constructor(
 
     internal fun streamSelection(id: String): StreamSelection? = selections.get(id)
 
+    /**
+     * Olvida el enlace elegido para [id] antes de reintentar desde cero: un enlace que falló no se vuelve a usar
+     * aunque siga dentro de su TTL. Los bytes ya guardados se conservan (la clave no depende de la URL). O(q).
+     */
+    internal fun forget(id: String) {
+        selections.remove(id)
+        renewal.getAndUpdate { if (it?.id == id) null else it }
+        if (!id.startsWith(SERVER_PREFIX) && !id.startsWith(Song.LOCAL_PREFIX)) {
+            AudioQuality.entries.map { it.forYouTube() }.distinct().forEach { resolver.invalidate(id, it) }
+        } else {
+            providerSelections.remove(id)
+        }
+    }
+
+    /** YouTube firma cada enlace para la IP que lo pidió: al cambiar de red (wifi ↔ datos) todos darían 403. O(c). */
+    private fun forgetAll() {
+        selections.evictAll()
+        renewal.set(null)
+        resolver.clear()
+    }
+
+    init {
+        network.onChanged = ::forgetAll
+    }
+
     internal fun providerSelection(id: String): ProviderSelection? = providerSelections.get(id)
 
     /** Proveedor dueño de un id prefijado (`srv.<id>:…`), o `null` para YouTube Music. O(p). */

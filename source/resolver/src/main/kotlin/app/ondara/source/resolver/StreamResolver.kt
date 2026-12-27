@@ -43,8 +43,11 @@ interface StreamStrategy {
 }
 
 class StreamFormatException : IllegalStateException("Sin formato de audio compatible")
-class StreamAccessException(val kind: Kind) : IllegalStateException(kind.name) {
+class StreamAccessException(val kind: Kind, cause: Throwable? = null) : IllegalStateException(kind.name, cause) {
     enum class Kind { AGE, REGION, UNAVAILABLE, TEMPORARY }
+
+    /** La propia canción lo impide (edad, región, retirada): repetir la petición no lo cambia. */
+    val definitive: Boolean get() = kind != Kind.TEMPORARY
 }
 
 class StreamUnavailableException(val videoId: String, val errors: List<Throwable>) :
@@ -237,6 +240,12 @@ class StreamResolver(
     fun cached(videoId: String, quality: AudioQuality): ResolvedStream? = cache.get(cacheKey(videoId, quality))
 
     fun invalidate(videoId: String, quality: AudioQuality) = cache.invalidate(cacheKey(videoId, quality))
+
+    /** Tras cambiar de red: YouTube firma cada enlace para la IP que lo pidió y los anteriores dan 403. O(c). */
+    fun clear() {
+        cache.clear()
+        pending = null
+    }
 
     /**
      * Resuelve las pistas de **vídeo** de [videoId] para Canvas, con preferencia por 1080p sin audio.

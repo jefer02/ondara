@@ -790,3 +790,12 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     anteriores. Perfil de gustos local (`core/domain/taste`: `TasteProfileBuilder`, `RecommendationRanker` con MMR,
     `TasteRepositoryImpl`) sin cambios de esquema. Red adaptativa en `PlaybackNetwork.kt`. Cupertino sin `homeRandomHero`,
     rediseño de Cupertino y Spotify, Ajustes con buscador. Detalle en `docs/INFORME_v9.md` y `docs/v9/`.
+113. **Fallos de reproducción: no cambiar la canción elegida y reintentar solo** (2026-12-27) — *Claude*.
+    `PlayerControllerImpl` recuerda la aparición que eligió el usuario (`chosenItem`: tocarla, siguiente, anterior, saltar);
+    si falla se queda con su mensaje y nunca se cambia sola por otra. Solo salta la que llegó por avance automático.
+    `PlaybackErrors.decide` concentra la política; un fallo no definitivo se reintenta solo desde cero (`RetryBudget`:
+    1,5 s y 4 s, con «Cargando…») y sin conexión espera a que vuelva la red. «Toca reproducir» olvida el enlace que falló
+    (`PlayerFactory.forget`). NewPipe repite la extracción ante el aviso antibot o el «no disponible» genérico y traduce
+    sus rechazos a `StreamAccessException` (edad, región, retirada = definitivos; antibot = pasajero). Al cambiar de red
+    se vacía la caché de enlaces (`PlaybackNetwork.onChanged`): YouTube los firma para la IP que los pidió.
+    `LivePlaybackTest` (app, `ONDARA_LIVE=1`) prueba el controlador real con ExoPlayer contra YouTube.

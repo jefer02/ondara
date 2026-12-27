@@ -96,4 +96,50 @@ class PlaybackErrorsTest {
         val offline = IOException("red", java.net.UnknownHostException("www.youtube.com"))
         assertEquals(Action.KEEP, PlaybackErrors.unresolvedAction(StreamUnavailableException("id", listOf(offline))))
     }
+
+    @Test
+    fun `nunca cambia sola la cancion que eligio el usuario`() {
+        assertFalse(PlaybackErrors.shouldAdvance(Action.SKIP, 1, true, chosenByUser = true))
+        assertTrue(PlaybackErrors.shouldAdvance(Action.SKIP, 1, true, chosenByUser = false))
+    }
+
+    @Test
+    fun `reintenta solo lo pasajero y no lo que impide la propia cancion`() {
+        val code = PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        fun unresolved(vararg errors: Throwable) = StreamUnavailableException("id", errors.toList())
+        val bot = StreamAccessException(StreamAccessException.Kind.TEMPORARY)
+        val age = StreamAccessException(StreamAccessException.Kind.AGE)
+        assertTrue(PlaybackErrors.retryable(code, null, local = false, resolution = unresolved(bot)))
+        assertTrue(PlaybackErrors.retryable(code, null, local = false, resolution = unresolved(TimeoutException())))
+        assertTrue(PlaybackErrors.retryable(code, null, local = false, resolution = unresolved()))
+        assertTrue(PlaybackErrors.retryable(code, 403, local = false, resolution = null))
+        assertTrue(PlaybackErrors.retryable(PlaybackException.ERROR_CODE_UNSPECIFIED, null, local = false, resolution = null))
+        assertFalse(PlaybackErrors.retryable(code, null, local = false, resolution = unresolved(age)))
+        assertFalse(PlaybackErrors.retryable(code, null, local = false, resolution = unresolved(age, StreamAccessException(StreamAccessException.Kind.REGION))))
+        assertTrue(PlaybackErrors.retryable(code, null, local = false, resolution = unresolved(age, TimeoutException())))
+        assertFalse(PlaybackErrors.retryable(code, 404, local = false, resolution = null))
+        assertFalse(PlaybackErrors.retryable(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, null, local = false, resolution = null))
+        assertFalse(PlaybackErrors.retryable(code, null, local = true, resolution = null))
+    }
+
+    @Test
+    fun `el aviso antibot no se presenta como contenido no disponible`() {
+        val bot = StreamUnavailableException("id", listOf(StreamAccessException(StreamAccessException.Kind.TEMPORARY)))
+        assertEquals(
+            "La reproducción falló temporalmente. Toca reproducir para reintentar.",
+            PlaybackErrors.message(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, null, bot),
+        )
+        assertFalse(PlaybackErrors.definitive(bot))
+    }
+
+    @Test
+    fun `los reintentos automaticos se agotan y se renuevan si la cancion avanza`() {
+        val budget = RetryBudget(longArrayOf(10, 20))
+        assertEquals(10L, budget.next(0))
+        assertEquals(20L, budget.next(500))
+        assertEquals(null, budget.next(900))
+        assertEquals(10L, budget.next(40_000))
+        budget.reset()
+        assertEquals(10L, budget.next(40_100))
+    }
 }

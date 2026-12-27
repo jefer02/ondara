@@ -161,6 +161,11 @@ internal class NetworkEstimator(private val clock: () -> Long = PerfLog::now) : 
 internal class PlaybackNetwork(private val context: Context) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var network: Network? = null
+
+    private var lastOnline: Network? = null
+
+    /** Se llama al pasar de una red a otra (no al perderla ni al recuperar la misma). */
+    @Volatile var onChanged: (() -> Unit)? = null
     val estimator = NetworkEstimator()
     val meter = DefaultBandwidthMeter.Builder(context).build()
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -200,6 +205,11 @@ internal class PlaybackNetwork(private val context: Context) {
             reset = active != network,
         )
         network = active
+        if (active != null) {
+            val previous = lastOnline
+            lastOnline = active
+            if (previous != null && previous != active) onChanged?.invoke()
+        }
     }
 }
 

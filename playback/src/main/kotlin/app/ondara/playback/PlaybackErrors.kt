@@ -18,6 +18,48 @@ import java.net.ConnectException
 internal object PlaybackErrors {
     enum class Action { KEEP, REFRESH_URL, SKIP }
 
+    /** Qué hacer con un error que Media3 ya no reintenta. */
+    sealed interface Decision {
+        /** Pedir otro enlace para la misma canción y seguir en la misma posición. */
+        data object Refresh : Decision
+
+        /** Mostrar [message]; [retryable] permite reintentarlo solo antes de mostrarlo. */
+        data class Fail(val message: String, val action: Action, val retryable: Boolean) : Decision
+    }
+
+    /**
+     * Sin enlace de audio se reintenta la resolución completa; un 403/404/410 renueva el enlace mientras queden
+     * renovaciones ([refreshesExhausted]). Lo demás se muestra (y se reintenta solo si es pasajero). O(d) causas.
+     */
+    @OptIn(UnstableApi::class)
+    fun decide(error: PlaybackException, local: Boolean, musicVideo: Boolean, refreshesExhausted: Boolean): Decision {
+        val resolution = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<StreamUnavailableException>().firstOrNull()
+        val http = httpStatus(error)
+        val retryable = retryable(error.errorCode, http, local, resolution)
+        // Media3 ya agotó sus intentos con la resolución o el servidor pide una espera larga.
+        if (resolution?.transientFailure() != null) return Decision.Fail(message(error.errorCode, null, resolution), Action.KEEP, retryable)
+        val action = action(error.errorCode, http, local, refreshesExhausted, musicVideo)
+        val retryResolution = resolution != null && !local && !refreshesExhausted
+        if (!retryResolution && (action != Action.REFRESH_URL || resolution != null)) {
+            return Decision.Fail(message(error.errorCode, http, resolution), resolution?.let(::unresolvedAction) ?: action, retryable)
+        }
+        return Decision.Refresh
+    }
+
+    /** No se consiguió otro enlace tras [error]. O(d). */
+    fun afterFailedRefresh(error: PlaybackException, failure: Exception): Decision.Fail {
+        val unresolved = failure as? StreamUnavailableException
+        return Decision.Fail(
+            message(error.errorCode, httpStatus(error), unresolved),
+            unresolved?.let(::unresolvedAction) ?: Action.KEEP,
+            retryable = unresolved == null || !definitive(unresolved),
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun httpStatus(error: Throwable): Int? = generateSequence(error) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+
     private val refreshableStatus = setOf(403, 404, 410, 416)
 
     /** O(d) sobre la cadena de d excepciones que envuelven el error de carga. */
@@ -82,8 +124,48 @@ internal object PlaybackErrors {
         if (player.playerError === error && player.currentMediaItem?.mediaId == mediaId) player.prepare()
     }
 
-    fun shouldAdvance(action: Action, consecutiveFailures: Int, playWhenReady: Boolean): Boolean =
-        action == Action.SKIP && consecutiveFailures < 3 && playWhenReady
+    /**
+     * Solo se salta sola una canción a la que se llegó por avance automático. La que el usuario eligió (tocarla,
+     * siguiente, anterior, saltar en la cola) se queda con su mensaje: cambiarla por otra era peor que el error.
+     */
+    fun shouldAdvance(action: Action, consecutiveFailures: Int, playWhenReady: Boolean, chosenByUser: Boolean = false): Boolean =
+        action == Action.SKIP && consecutiveFailures < 3 && playWhenReady && !chosenByUser
+
+    /**
+     * ¿Merece la pena volver a intentarlo solo? No si lo impide la propia canción (edad, región, retirada, 404, formato
+     * incompatible). Sin conexión también vale la pena, pero quien llama espera a que vuelva la red. O(d) sobre las causas.
+     */
+    fun retryable(code: Int, httpStatus: Int?, local: Boolean, resolution: StreamUnavailableException?): Boolean {
+        if (local || httpStatus == 404 || httpStatus == 410 || incompatible(code)) return false
+        if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return false
+        return resolution == null || !definitive(resolution)
+    }
+
+    /** Todas las fuentes lo impiden por algo de la canción, no de la red ni de la identidad. O(d). */
+    fun definitive(failure: StreamUnavailableException): Boolean = failure.errors.isNotEmpty() && failure.errors.all { error ->
+        generateSequence(error) { it.cause }.any { it is StreamFormatException || it is StreamAccessException && it.definitive }
+    }
+}
+
+/**
+ * Reintentos automáticos desde cero de una canción, con esperas crecientes. Se renuevan si la canción llegó a avanzar
+ * 30 s desde el último, para que un corte a mitad no herede los de su inicio. O(1).
+ */
+internal class RetryBudget(private val delaysMs: LongArray = longArrayOf(1_500L, 4_000L)) {
+    private var used = 0
+    private var lastPositionMs = 0L
+
+    fun reset() {
+        used = 0
+    }
+
+    /** Espera antes del siguiente reintento en [positionMs], o `null` si ya no quedan. */
+    fun next(positionMs: Long): Long? {
+        if (positionMs - lastPositionMs >= 30_000L) used = 0
+        if (used >= delaysMs.size) return null
+        lastPositionMs = positionMs
+        return delaysMs[used++]
+    }
 }
 
 /** Envía el fallo al controlador cuando repetir la misma petición volvería a usar la URL rechazada. */

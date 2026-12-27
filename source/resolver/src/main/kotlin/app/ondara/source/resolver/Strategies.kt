@@ -25,6 +25,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -36,7 +37,16 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.AccountTerminatedException
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.PaidContentException
+import org.schabi.newpipe.extractor.exceptions.ParsingException
+import org.schabi.newpipe.extractor.exceptions.UnsupportedContentInCountryException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -62,7 +72,11 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
         resultOf { candidates(videoId, quality).getOrThrow().first() }
 
     override suspend fun candidates(videoId: String, quality: AudioQuality): Result<List<ResolvedStream>> = resultOf {
-        retryingFreshPlayer { extractServable(videoId, quality) }
+        try {
+            retryingFreshPlayer { extractServable(videoId, quality) }
+        } catch (refused: ParsingException) {
+            throw refused.asAccessFailure()
+        }
     }
 
     /**
@@ -76,11 +90,30 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     private suspend fun extractServable(videoId: String, quality: AudioQuality): List<ResolvedStream> {
         var streams = emptyList<ResolvedStream>()
         for (attempt in 1..MAX_EXTRACTIONS) {
-            streams = extractAudio(videoId, quality)
+            streams = extractAudioPatiently(videoId, quality)
             if (streams.none { StreamUrls.servesOnlyPrefix(it.url) }) return streams
             PerfLog.record(videoId, "audio/$name/solo_inicio/$attempt")
         }
         return streams
+    }
+
+    /**
+     * YouTube responde a veces «Confirma que no eres un bot» o un «no disponible» genérico a una identidad de
+     * visitante concreta, sobre todo en datos móviles (IP compartida por muchos usuarios). Cada extracción usa una
+     * identidad nueva, así que se repite con una espera breve. Los rechazos propios de la canción (edad, región,
+     * privada, de pago) no se repiten. O(r) extracciones, r ≤ [MAX_REFUSALS] + 1.
+     */
+    private suspend fun extractAudioPatiently(videoId: String, quality: AudioQuality): List<ResolvedStream> {
+        var refusals = 0
+        while (true) {
+            try {
+                return extractAudio(videoId, quality)
+            } catch (refused: ParsingException) {
+                if (!refused.isTemporaryRefusal() || ++refusals > MAX_REFUSALS) throw refused
+                PerfLog.record(videoId, "audio/$name/rechazo_temporal/$refusals")
+                delay(REFUSAL_BACKOFF_MS * refusals)
+            }
+        }
     }
 
     /**
@@ -95,8 +128,8 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     } catch (e: ContentNotAvailableException) {
         throw e
     } catch (e: Exception) {
-        // Ante limitación, DNS o timeout no se invalida el JS ni se repite la petición inmediatamente.
-        if (generateSequence<Throwable>(e) { it.cause }.any { it is java.io.IOException }) throw e
+        // Ante limitación, DNS, timeout o el aviso antibot no se invalida el JS ni se repite la petición inmediatamente.
+        if (e.isTemporaryRefusal() || generateSequence<Throwable>(e) { it.cause }.any { it is java.io.IOException }) throw e
         refresh()
         load()
     }
@@ -268,6 +301,8 @@ class NewPipeStrategy(private val okHttp: OkHttpClient) : StreamStrategy, VideoS
     private companion object {
         /** Con un tercio de extracciones marcadas, seis seguidas salen marcadas una vez de cada 700. */
         const val MAX_EXTRACTIONS = 6
+        const val MAX_REFUSALS = 2
+        const val REFUSAL_BACKOFF_MS = 600L
         val sequence = AtomicLong()
         val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue<Runnable>()) { task ->
             Thread(task, "Ondara-NewPipe").apply { isDaemon = true }
@@ -454,3 +489,25 @@ internal fun AudioCandidate.toResolved(videoId: String, source: String) = Resolv
     source = source,
     itag = itag,
 )
+
+/** Solo el aviso antibot o el «no disponible» genérico, que YouTube da a una identidad y no a la canción. O(1). */
+internal fun Throwable.isTemporaryRefusal(): Boolean =
+    this is SignInConfirmNotBotException || this.javaClass == ContentNotAvailableException::class.java
+
+/**
+ * Traduce el rechazo de NewPipe a [StreamAccessException] para que el reproductor distinga lo definitivo (edad,
+ * región, privada, de pago) de lo pasajero. Un «no disponible» genérico queda como pasajero: YouTube lo usa también
+ * para identidades que limita. O(1).
+ */
+internal fun ParsingException.asAccessFailure(): Exception {
+    val kind = when {
+        this is AgeRestrictedContentException -> StreamAccessException.Kind.AGE
+        this is GeographicRestrictionException || this is UnsupportedContentInCountryException -> StreamAccessException.Kind.REGION
+        this is PrivateContentException || this is PaidContentException || this is YoutubeMusicPremiumContentException ||
+            this is AccountTerminatedException -> StreamAccessException.Kind.UNAVAILABLE
+        isTemporaryRefusal() -> StreamAccessException.Kind.TEMPORARY
+        // Un fallo de análisis (JS, firma) no es un rechazo de YouTube: se conserva tal cual.
+        else -> return this
+    }
+    return StreamAccessException(kind, this)
+}
