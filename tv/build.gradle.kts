@@ -35,6 +35,7 @@ android {
             }
         }
     }
+    buildFeatures { buildConfig = true }
     buildTypes {
         // Igual que el teléfono: el APK de prueba no es depurable para medir la fluidez real (perfil base aplicado).
         debug {
@@ -42,16 +43,20 @@ android {
             versionNameSuffix = "-prueba"
             isDebuggable = providers.gradleProperty("ondara.debuggable").orNull.toBoolean()
             isJniDebuggable = isDebuggable
+            buildConfigField("boolean", "CHECK_UPDATES", "false")
         }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
+            // Solo el APK publicado busca actualizaciones al abrir: los demás van firmados con otra clave.
+            buildConfigField("boolean", "CHECK_UPDATES", "true")
         }
         create("benchmark") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             isDebuggable = false
+            buildConfigField("boolean", "CHECK_UPDATES", "false")
         }
     }
     packaging {
@@ -71,6 +76,7 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:network"))
     implementation(project(":core:designsystem"))
+    implementation(project(":core:update"))
     implementation(project(":core:ui"))
     implementation(project(":core:tvui"))
     implementation(project(":source:innertube"))

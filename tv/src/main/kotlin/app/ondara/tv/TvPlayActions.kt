@@ -1,5 +1,6 @@
 package app.ondara.tv
 
+import android.os.SystemClock
 import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
@@ -7,7 +8,11 @@ import app.ondara.core.domain.playSelectedSong
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.Song
 import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 
 /**
@@ -15,19 +20,30 @@ import kotlinx.coroutines.flow.first
  * playlist o un artista cargan sus canciones y las reproducen. `PendingPlayback` descarta una carga anterior si se
  * pulsa otra tarjeta antes de que termine. La TV reproduce directamente desde internet con el mismo reproductor.
  */
+@Singleton
 class TvPlayActions @Inject constructor(
     private val catalog: CatalogRepository,
     private val player: PlayerController,
 ) {
+    private val _started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+
+    /**
+     * Emite cuándo se pidió (reloj `uptimeMillis`) cada reproducción que llegó a empezar: la raíz abre «Reproduciendo»
+     * salvo que el usuario haya pulsado algo desde entonces (una playlist lenta no le quita la pantalla en la que está).
+     */
+    val started: SharedFlow<Long> = _started.asSharedFlow()
+
     /** `false` si no se pudo cargar nada que reproducir (se muestra un aviso). */
     suspend fun play(item: MusicItem): Boolean {
+        val requestedAt = SystemClock.uptimeMillis()
         if (item is MusicItem.SongItem) {
             player.playSelectedSong(item.song)
-            return true
+        } else {
+            val songs = player.pendingPlayback.load { songsOf(item) }
+            if (songs.isEmpty()) return false
+            player.play(songs)
         }
-        val songs = player.pendingPlayback.load { songsOf(item) }
-        if (songs.isEmpty()) return false
-        player.play(songs)
+        _started.tryEmit(requestedAt)
         return true
     }
 

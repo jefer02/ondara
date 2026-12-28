@@ -1,10 +1,10 @@
-package app.ondara
+package app.ondara.core.update
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
-class AppUpdatesTest {
+class ReleasesTest {
     private fun release(tag: String = "v0.2.0", flags: String = "", url: String = "https://github.com/jefer02/ondara/releases/download/$tag/Ondara-${tag.removePrefix("v")}.apk") =
         """{"tag_name":"$tag",$flags"assets":[{"name":"Ondara-${tag.removePrefix("v")}.apk","browser_download_url":"$url"}]}"""
 
@@ -58,13 +58,31 @@ class AppUpdatesTest {
         assertEquals(listOf("Uno"), parseAppUpdate(notes, 1000)?.notes)
     }
 
-    @Test fun whatsNewShowsOnlyVersionsAfterTheLastSeen() {
-        assertEquals(listOf("0.3.11"), pendingNotes(3010, 3011).map { it.version })
-        assertEquals(listOf("0.3.11", "0.3.10"), pendingNotes(3009, 3011).map { it.version })
-        assertEquals(emptyList<String>(), pendingNotes(3011, 3011).map { it.version })
+    private val both = """{"tag_name":"v0.4.0","assets":[
+        {"name":"Ondara-0.4.0.apk","browser_download_url":"https://github.com/jefer02/ondara/releases/download/v0.4.0/Ondara-0.4.0.apk"},
+        {"name":"Ondara-TV-0.4.0.apk","browser_download_url":"https://github.com/jefer02/ondara/releases/download/v0.4.0/Ondara-TV-0.4.0.apk"},
+        {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/jefer02/ondara/releases/download/v0.4.0/SHA256SUMS.txt"}]}"""
+
+    @Test fun cadaAppDescargaSuPropioApkDelMismoRelease() {
+        val phone = parseAppUpdate(both, 3025, ApkFlavor.PHONE)!!
+        val tv = parseAppUpdate(both, 3025, ApkFlavor.TV)!!
+        assertEquals("Ondara-0.4.0.apk", phone.fileName)
+        assertEquals("Ondara-TV-0.4.0.apk", tv.fileName)
+        assertEquals("https://github.com/jefer02/ondara/releases/download/v0.4.0/Ondara-TV-0.4.0.apk", tv.downloadUrl)
+        assertEquals(phone.checksumUrl, tv.checksumUrl)
     }
 
-    @Test fun newestReleaseNotesMatchTheAppVersion() {
-        assertEquals(BuildConfig.VERSION_NAME.substringBefore('-'), RELEASE_NOTES.first().version)
+    @Test fun laTvNoOfreceElApkDelTelefono() {
+        // Un release sin APK de TV (como los anteriores a Ondara TV) no ofrece nada a la TV.
+        assertNull(parseAppUpdate(release("v0.4.0"), 3025, ApkFlavor.TV))
+        assertEquals(UpdateCheck.Current, parseUpdateCheck(200, release("v0.4.0"), 3025, ApkFlavor.TV))
+    }
+
+    @Test fun elHashDeLaTvNoSeConfundeConElDelTelefono() {
+        val a = "a".repeat(64)
+        val b = "b".repeat(64)
+        val sums = "$a  Ondara-0.4.0.apk\n$b  Ondara-TV-0.4.0.apk"
+        assertEquals(a, expectedSha256(sums, "Ondara-0.4.0.apk"))
+        assertEquals(b, expectedSha256(sums, "Ondara-TV-0.4.0.apk"))
     }
 }

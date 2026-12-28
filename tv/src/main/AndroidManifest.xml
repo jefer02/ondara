@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Actualizaciones: instalar Ondara-TV-<versión>.apk descargado desde los releases oficiales. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- App de televisor: interfaz Leanback y nada que exija hardware de teléfono. -->
     <uses-feature android:name="android.software.leanback" android:required="true" />
@@ -29,6 +31,16 @@
         tools:targetApi="34">
 
         <profileable android:shell="true" tools:targetApi="29" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
 
         <activity
             android:name=".TvActivity"

@@ -130,6 +130,19 @@ class TvScreenshotTest(private val tier: PerformanceTier) {
         captureScreenRoboImage("build/outputs/roborazzi/tv_salir_$name.png")
     }
 
+    @Test fun reproduciendo() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), initial = TvRoutes.NOW) }
+        compose.waitForIdle()
+        shot("reproduciendo")
+    }
+
+    @Test fun actualizacionDisponible() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, update = app.ondara.tv.update.TvUpdateState.Available(sampleUpdate())) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/tv_actualizacion_$name.png")
+    }
+
     @Test fun primerInicio() {
         compose.setContent {
             TvTheme(ondaraSpec, tier = tier, reduceMotion = false) {

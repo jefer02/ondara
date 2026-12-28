@@ -88,6 +88,7 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:network"))
     implementation(project(":core:designsystem"))
+    implementation(project(":core:update"))
     implementation(project(":core:ui"))
     implementation(project(":source:innertube"))
     implementation(project(":source:resolver"))

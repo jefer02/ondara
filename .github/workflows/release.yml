@@ -29,7 +29,7 @@ jobs:
       # Antes de tocar la firma: si falla detekt, una prueba de cualquier módulo o lint, el trabajo se detiene aquí
       # y no se compila ni se publica nada.
       - name: Comprobar calidad (detekt, pruebas y lint)
-        run: ./gradlew detekt test testDebugUnitTest :app:lintDebug
+        run: ./gradlew detekt test testDebugUnitTest :app:lintDebug :tv:lintDebug
       - name: Preparar firma
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -54,8 +54,13 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f'ONDARA_SIGNING_PROPERTIES={properties}\n')
           PY
-      - name: Compilar APK firmado
-        run: ./gradlew :app:assembleRelease
+      # Teléfono y TV salen del mismo commit, con la misma versión y la misma clave de firma.
+      - name: Compilar APK firmados
+        run: ./gradlew :app:assembleRelease :tv:assembleRelease
+      - name: Comprobar bibliotecas nativas de la TV (32/64 bits, páginas de 16 KB)
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          bash tv/check-native.sh tv/build/outputs/apk/release/tv-release.apk
       # Con R8 (`-Pondara.minify=true`) el mapa permite leer las trazas de fallos ofuscadas. Sin R8 no existe.
       - name: Guardar mapping.txt de R8
         uses: actions/upload-artifact@v4
@@ -75,15 +80,18 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p dist
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose tv/build/outputs/apk/release/tv-release.apk
+          # El nombre del APK del teléfono no cambia: lo buscan las versiones ya instaladas. La TV busca el suyo.
           cp app/build/outputs/apk/release/app-release.apk "dist/Ondara-$VERSION.apk"
+          cp tv/build/outputs/apk/release/tv-release.apk "dist/Ondara-TV-$VERSION.apk"
           cd dist
-          sha256sum "Ondara-$VERSION.apk" > SHA256SUMS.txt
+          sha256sum "Ondara-$VERSION.apk" "Ondara-TV-$VERSION.apk" > SHA256SUMS.txt
           NOTES="$GITHUB_WORKSPACE/release-notes/$GITHUB_REF_NAME.md"
           if [ -f "$NOTES" ]; then
             # Las viñetas del archivo son las novedades que la app enseña antes de actualizar.
-            gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --notes-file "$NOTES"
+            gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" "Ondara-TV-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --notes-file "$NOTES"
           else
-            gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "Ondara-$VERSION.apk" "Ondara-TV-$VERSION.apk" SHA256SUMS.txt --verify-tag --title "Ondara $VERSION" --generate-notes
           fi
       - name: Eliminar firma temporal
         if: always()

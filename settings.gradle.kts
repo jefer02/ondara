@@ -32,3 +32,5 @@ include(
 include(":benchmark")
 // Ondara TV (Android TV, Google TV y Fire TV con Fire OS).
 include(":tv", ":core:tvui")
+// Actualizador común: el teléfono descarga Ondara-<versión>.apk y la TV Ondara-TV-<versión>.apk del mismo release.
+include(":core:update")

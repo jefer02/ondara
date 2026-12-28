@@ -176,4 +176,4 @@ private fun SidebarItem(
     }
 }
 
-private const val PILL_OPEN = 196
+private const val PILL_OPEN = 220

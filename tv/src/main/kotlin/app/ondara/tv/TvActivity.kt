@@ -17,7 +17,14 @@ import app.ondara.core.domain.PlayerController
 import app.ondara.core.tvui.KeyRepeatThrottle
 import app.ondara.core.tvui.TvTheme
 import dagger.hilt.android.AndroidEntryPoint
+import androidx.compose.runtime.Composable
+import app.ondara.tv.update.TvUpdateActions
+import app.ondara.tv.update.TvUpdateDialog
+import app.ondara.tv.update.isDialog
+import app.ondara.tv.update.TvUpdates
 import javax.inject.Inject
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Única Activity de Ondara TV. Todo se maneja con cruceta, OK y Atrás; los botones multimedia del control (Play,
@@ -30,6 +37,10 @@ class TvActivity : ComponentActivity() {
     @Inject lateinit var player: PlayerController
 
     @Inject lateinit var themes: ThemeStore
+
+    @Inject lateinit var playActions: TvPlayActions
+
+    @Inject lateinit var updates: TvUpdates
 
     private var tracker: JankStats? = null
     private val throttle = KeyRepeatThrottle()
@@ -46,11 +57,16 @@ class TvActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updates.checkOnStart()
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         setContent {
             val tier by governor.tier.collectAsStateWithLifecycle()
             val needsProbe by governor.needsProbe.collectAsStateWithLifecycle()
             val spec = remember { themes.default }
+            val hasQueueFlow = remember { player.state.map { it.current != null }.distinctUntilChanged() }
+            val dialogFlow = remember { updates.state.map { it.isDialog }.distinctUntilChanged() }
+            val updateDialogOpen by dialogFlow.collectAsStateWithLifecycle(false)
+            val hasQueue by hasQueueFlow.collectAsStateWithLifecycle(false)
             TvTheme(spec, tier = tier, reduceMotion = rememberReduceMotion(), clipHardware = governor.clipHardware) {
                 TvRoot(
                     version = version,
@@ -62,14 +78,27 @@ class TvActivity : ComponentActivity() {
                         finish()
                     },
                     onNavigated = governor::navigated,
+                    hasQueue = hasQueue,
+                    openPlayer = playActions.started,
+                    dialogOpen = updateDialogOpen,
+                    overlay = { UpdateDialogHost() },
                 )
             }
         }
     }
 
+    /** Recoge el estado del actualizador aquí dentro: cada 1 % de descarga solo recompone el diálogo. */
+    @Composable
+    private fun UpdateDialogHost() {
+        val state by updates.state.collectAsStateWithLifecycle()
+        val actions = remember { TvUpdateActions(updates::download, updates::install, updates::dismiss) }
+        TvUpdateDialog(state, actions)
+    }
+
     @Suppress("DEPRECATION")
     override fun onResume() {
         super.onResume()
+        updates.onResume()
         displays?.registerDisplayListener(refreshListener, null)
         governor.resume(window.decorView.display?.refreshRate ?: windowManager.defaultDisplay.refreshRate)
         runCatching {

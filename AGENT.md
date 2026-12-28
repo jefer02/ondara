@@ -899,15 +899,67 @@ queda fuera.
     música, pregunta («Seguir escuchando», «Detener y salir», «Cancelar»): la música nunca se corta sin avisar.
     Botones multimedia: solo cuenta la primera pulsación (mantener Siguiente no salta veinte canciones).
 129. **Medidas de TV** (`TvTheme.kt`) — *Claude*. Márgenes seguros 48 × 27 dp; texto ≥ 18 sp y secundario ≥ 14 sp
-    (comprobado en `TvLogicTest`); barra de 112 dp que se abre a 264 dp con etiquetas sobre el contenido (fondo opaco,
+    (comprobado en `TvLogicTest`); barra de 112 dp que se abre a 288 dp con etiquetas sobre el contenido (fondo opaco,
     sin desplazar la pantalla). Las capturas se generan con Robolectric a 1920 × 1080 en los tres niveles.
 130. **APK** — *Claude*. 32 y 64 bits; todas las `.so` con segmentos LOAD alineados a 16 KB y `zipalign -P 16`
     (`tv/check-native.sh`). Banner 320 × 180 generado desde `branding/tv/ondara-tv-banner.svg`
     (`branding/scripts/build_tv.py`). Leanback obligatorio y táctil, micrófono, cámara, etc. opcionales. Sin servicios
     de Google (Fire TV). El `dispatchKeyEvent` de `TvActivity` lleva `@SuppressLint("RestrictedApi")`: es un falso
     positivo de androidx.core sobre un método público de `Activity`.
-131. **Pendiente tras la fase 1** — Buscar, Videos y Biblioteca muestran «llega en la próxima versión» (fases 2 y 3);
-    falta el reproductor de música y vídeo de TV, la conexión con el teléfono (fase 4: `:core:connect`, `:connect`,
-    `:feature:connect`, `docs/connect/PROTOCOLO.md`), la pantalla de bienvenida con QR, el actualizador propio
-    (`Ondara-TV-<versión>.apk` + SHA-256), Baseline Profile y macrobenchmarks de `:tv`. Nada se probó aún en un
-    televisor real.
+131. **Pendiente tras la fase 1** — Buscar, Videos y Biblioteca muestran «llega en la próxima versión» (fases 2 y 3).
+    Ya están el actualizador propio (`Ondara-TV-<versión>.apk` + SHA-256, punto 136) y un reproductor de música básico
+    («Reproduciendo», punto 135); faltan la letra y la cola completa en ese reproductor, el reproductor de vídeo
+    (fase 3), la conexión con el teléfono (fase 4: `:core:connect`, `:connect`, `:feature:connect`,
+    `docs/connect/PROTOCOLO.md`), la pantalla de bienvenida con QR, Baseline Profile y macrobenchmarks de `:tv`, y la
+    fluidez en cajas débiles (punto 137).
+
+## Decisiones TV (primeras pruebas en un televisor, 2026-12-28)
+
+Todo lo de esta sección se comprobó en un aparato real salvo que se diga lo contrario.
+
+132. **Primer televisor real: dos cajas TX8** — *Claude*. `Build` dice «Amlogic TX8», pero son Allwinner H616
+    (`sun50iw9p1`, Mali-G31, 4 núcleos a 1,34 GHz) con Android 10 / API 29, solo 32 bits (armeabi-v7a), 2 GB con
+    `low_ram` y 1280 × 720 a 160 dpi. Sus ajustes no tienen depuración inalámbrica, pero con «Depuración por USB»
+    activada aceptan `adb connect <ip>:5555`. `screencap` devuelve todo blanco cuando la pantalla de la caja duerme
+    (`dumpsys power` → `mWakefulness=Asleep`): no es un fallo de la app.
+133. **Fallo al reproducir en Android 8–12 (también en el teléfono)** — *Claude*. NewPipe Extractor llama a
+    `URLDecoder.decode(String, Charset)` (API 33+): `NoSuchMethodError` en `NewPipeStrategy` en el hilo
+    `ExoPlayer:Playback`, y la app se cerraba en cuanto se resolvía una canción. Arreglo: el desugaring de la biblioteca
+    estándar usa ahora `desugar_jdk_libs_nio` (la misma 2.1.5) en `gradle/libs.versions.toml`. Lint no ve llamadas
+    dentro de bibliotecas: solo un aparato real con Android antiguo lo detecta. El teléfono solo se había probado en
+    Android 14.
+134. **Lienzo fijo de 960 dp** — *Claude*. Algunos televisores declaran 160 dpi a 720p (1280 dp de ancho) y todo se
+    veía a 2/3 del tamaño. `TvTheme` provee una `LocalDensity` con la que la pantalla mide siempre 960 dp de ancho
+    (`tvCanvasDensity`, comprobado en `TvLogicTest`) y conserva la escala de fuente del usuario; `TvDialog` la vuelve a
+    proveer porque la ventana del `Dialog` trae la densidad del sistema.
+135. **«Reproduciendo»** (`tv/.../player/TvNowPlaying.kt`) — *Claude*. Muchos mandos (el de la TX8 incluido) no tienen
+    teclas multimedia: al poner una canción no había respuesta visible ni forma de pausar. Nueva entrada de la barra,
+    visible solo mientras hay cola (`TvRoutes.visible`): portada, título, artista, progreso (la posición se lee solo en
+    la fase de dibujo de la barra), Anterior · Pausar · Siguiente (`TvIconButton`, con `contentDescription`) y «A
+    continuación» con la cola (OK salta a esa canción y el foco vuelve a Pausar porque la tarjeta sale de la fila).
+    Reproducir desde una tarjeta la abre (`TvPlayActions.started` emite el `uptimeMillis` de la petición); si el
+    usuario pulsó cualquier tecla desde entonces (lista o artista lentos), no le roba la pantalla. Sin cola, vuelve a
+    Inicio.
+136. **Actualizaciones de la TV** — *Claude*. La lógica de `app/.../AppUpdates.kt` pasa al módulo nuevo `:core:update`
+    (`Releases.kt`, `UpdateClient.kt`), común a teléfono y TV. El teléfono no cambia (sigue buscando
+    `Ondara-<versión>.apk`); la TV busca `Ondara-TV-<versión>.apk` en la misma release de GitHub (`ApkFlavor`),
+    comprobado contra `SHA256SUMS.txt`, y Android verifica la firma (la misma clave que el teléfono). `TvUpdates`
+    (máquina de estados única) consulta una vez al arrancar solo en la compilación publicada
+    (`BuildConfig.CHECK_UPDATES`, falso en debug y benchmark, que usan otra clave) y a mano desde Ajustes ›
+    Actualización. Los diálogos ofrecen, descargan con %, piden el permiso de «instalar apps desconocidas» (si falta la
+    pantalla por app, cosa común en televisores, abre Seguridad y luego Ajustes; la TX8 tiene `ExternalSourcesActivity`)
+    y lanzan el instalador por el FileProvider `<paquete>.share` (`res/xml/update_paths.xml`, solo `cache/updates/`). El
+    progreso se actualiza con compare-and-set para que una lectura que termina tras «Cancelar» no reabra el diálogo;
+    solo corre una consulta a la vez; el diálogo recoge su propio estado para que cada 1 % no recomponga la raíz. El
+    flujo de release compila `:tv:assembleRelease`, pasa `tv/check-native.sh` y lint de `:tv`, y publica
+    `Ondara-TV-<versión>.apk` junto al APK del teléfono con ambos hashes en `SHA256SUMS.txt`. En la TX8 la consulta
+    manual contra las releases reales responde «al día» (0.3.25 aún no tiene APK de TV).
+137. **Medido en la TX8** (release, `speed-profile` al instalar) — *Claude*. Arranque en frío 3,1–5,1 s (4,6–5,1 s en
+    los primeros tras instalar; no cumple el objetivo de < 3 s). Con «Alto» forzado a mano la pantalla se redibuja sin
+    parar (fondo animado) y el 85 % de los fotogramas fueron lentos (mediana 19 ms). «Automático» elige «Bajo» en esta
+    caja y solo redibuja cuando algo se mueve (261 frente a 3055 fotogramas para la misma secuencia del mando), pero
+    mover el foco aún da ~15–20 % de fotogramas lentos según gfxinfo (38 por hilo de UI lento, 38 por comandos de
+    dibujo lentos y 61 plazos perdidos de 452) y 10 % según el JankStats de la app; las teclas inyectadas por adb
+    inflan la «high input latency» de gfxinfo. No cumple < 5 % en esta caja: falta perfilar (desplazamiento de filas,
+    composición de tarjetas, portadas).
+138. **Barra lateral** — *Claude*. Abierta mide 288 dp y la píldora de foco 220 dp, para que quepa «Reproduciendo».

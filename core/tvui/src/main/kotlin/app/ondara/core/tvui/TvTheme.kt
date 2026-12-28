@@ -6,7 +6,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -32,7 +35,7 @@ object TvSpacing {
     val sidebarCollapsed: Dp = 112.dp
 
     /** Ancho de la barra lateral abierta (se dibuja encima del contenido, no lo empuja). */
-    val sidebarExpanded: Dp = 264.dp
+    val sidebarExpanded: Dp = 288.dp
 
     /** Inicio del contenido: a la derecha de la barra contraída. */
     val contentStart: Dp = sidebarCollapsed + 20.dp
@@ -101,6 +104,25 @@ fun TvTheme(
     clipHardware: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val current = LocalDensity.current
+    val widthPx = LocalWindowInfo.current.containerSize.width
+    val canvas = remember(widthPx, current) {
+        Density(tvCanvasDensity(widthPx, current.density), current.fontScale)
+    }
+    CompositionLocalProvider(LocalDensity provides canvas) {
+        TvThemeContent(spec, tier, reduceMotion, videoPlaying, clipHardware, content)
+    }
+}
+
+@Composable
+private fun TvThemeContent(
+    spec: ThemeSpec,
+    tier: PerformanceTier,
+    reduceMotion: Boolean,
+    videoPlaying: Boolean,
+    clipHardware: Boolean,
+    content: @Composable () -> Unit,
+) {
     OndaraTheme(spec, reduceMotion = reduceMotion, animateColors = false, lite = tier.isLite, tier = tier) {
         val base = OndaraTheme.type
         val type = remember(base) { base.forTv() }
@@ -116,3 +138,13 @@ fun TvTheme(
         )
     }
 }
+
+/** Ancho lógico de la pantalla de TV: 1080p a 320 dpi y 720p a 213 dpi dan 960 dp. */
+const val TV_CANVAS_WIDTH_DP = 960f
+
+/**
+ * Densidad que hace que la pantalla mida siempre [TV_CANVAS_WIDTH_DP] de ancho. Hay televisores que declaran 160 dpi a
+ * 720p (1280 dp): sin esto todo se vería a dos tercios del tamaño previsto. Con ancho desconocido se deja la del sistema.
+ */
+fun tvCanvasDensity(widthPx: Int, systemDensity: Float): Float =
+    if (widthPx <= 0) systemDensity else widthPx / TV_CANVAS_WIDTH_DP

@@ -1,5 +1,6 @@
 package app.ondara.tv
 
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,7 +12,12 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PlayerState
+import app.ondara.tv.player.TvPlayerActions
+import app.ondara.tv.update.TvUpdateState
+import kotlinx.coroutines.flow.MutableSharedFlow
 import app.ondara.core.model.PerformanceTier
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -183,5 +189,94 @@ class TvFocusTest {
         assertFocused("Buscar")
         press(Key.DirectionRight)
         compose.onNode(isFocused()).assertExists()
+    }
+
+    @Test fun reproducirAbreReproduciendoYLosBotonesFuncionanConLaCruceta() {
+        val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        var player by mutableStateOf<PlayerState?>(null)
+        val calls = mutableListOf<String>()
+        val actions = TvPlayerActions(
+            toggle = { calls += "pausa" },
+            next = { calls += "siguiente" },
+            previous = { calls += "anterior" },
+            skipTo = { calls += "salto $it" },
+        )
+        compose.setContent {
+            TestTvApp(
+                PerformanceTier.LIGHT,
+                sampleHome(),
+                onPlay = {
+                    player = samplePlayer()
+                    started.tryEmit(SystemClock.uptimeMillis())
+                },
+                player = player,
+                playerActions = actions,
+                openPlayer = started,
+            )
+        }
+        compose.waitForIdle()
+        // Sin cola no hay «Reproduciendo» en la barra.
+        assertEquals(0, compose.onAllNodesWithContentDescription("Reproduciendo").fetchSemanticsNodes().size)
+        press(Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused("Pausar")
+        assertEquals(1, compose.onAllNodesWithContentDescription("Reproduciendo").fetchSemanticsNodes().size)
+        press(Key.DirectionCenter)
+        press(Key.DirectionRight)
+        assertFocused("Siguiente")
+        press(Key.DirectionCenter)
+        press(Key.DirectionLeft, 2)
+        assertFocused("Anterior")
+        press(Key.DirectionCenter)
+        // Abajo, a la cola (la tarjeta que queda debajo de Anterior, la segunda): OK salta a esa canción y el foco vuelve
+        // a Pausar, porque la tarjeta deja la fila.
+        press(Key.DirectionDown)
+        assertFocused(sampleSong(5).title)
+        press(Key.DirectionCenter)
+        player = samplePlayer().copy(currentIndex = 2)
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertFocused("Pausar")
+        assertEquals(listOf("pausa", "siguiente", "anterior", "salto 2"), calls)
+    }
+
+    @Test fun siLaColaSeVaciaVuelveAInicioSinPerderElFoco() {
+        var player by mutableStateOf<PlayerState?>(samplePlayer())
+        val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), player = player, openPlayer = started) }
+        compose.waitForIdle()
+        started.tryEmit(SystemClock.uptimeMillis())
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused("Pausar")
+        player = null
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithContentDescription("Reproduciendo").fetchSemanticsNodes().size)
+        assertTrue(compose.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun elDialogoDeActualizacionTieneElFocoYElGuardianNoSeLoQuita() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), update = TvUpdateState.Available(sampleUpdate())) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused("Actualizar")
+        press(Key.DirectionRight)
+        assertFocused("Más tarde")
+    }
+
+    @Test fun unaCargaLentaNoQuitaLaPantallaSiElUsuarioSiguioNavegando() {
+        val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), player = samplePlayer(), openPlayer = started) }
+        compose.waitForIdle()
+        val requestedAt = SystemClock.uptimeMillis()
+        compose.mainClock.advanceTimeBy(500)
+        press(Key.DirectionDown)
+        // La playlist termina de cargar después de que el usuario se moviera: se queda donde está.
+        started.tryEmit(requestedAt)
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused(sampleSong(1).title)
     }
 }

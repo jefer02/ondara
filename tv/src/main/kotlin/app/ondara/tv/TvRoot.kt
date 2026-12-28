@@ -1,5 +1,6 @@
 package app.ondara.tv
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,7 +26,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import app.ondara.core.designsystem.icon.OndaraIcons
 import app.ondara.core.tvui.TvDestination
 import app.ondara.core.tvui.TvDialog
@@ -38,10 +42,14 @@ import app.ondara.core.tvui.TvTheme
 import app.ondara.core.tvui.rememberTvNoticeState
 import app.ondara.core.tvui.tryFocus
 import app.ondara.tv.home.TvHomeScreen
+import app.ondara.tv.player.TvNowPlayingScreen
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import app.ondara.tv.settings.TvSettingsScreen
 
 /** Destinos de la barra lateral, en el orden del encargo. */
 object TvRoutes {
+    const val NOW = "now"
     const val HOME = "home"
     const val SEARCH = "search"
     const val VIDEOS = "videos"
@@ -55,6 +63,12 @@ object TvRoutes {
         TvDestination(LIBRARY, "Biblioteca", OndaraIcons.Library),
         TvDestination(SETTINGS, "Ajustes", OndaraIcons.Settings),
     )
+
+    /** «Reproduciendo» encabeza la barra solo cuando hay algo en la cola: nunca un destino vacío. */
+    val nowPlaying = TvDestination(NOW, "Reproduciendo", OndaraIcons.Headphones)
+    val all = listOf(nowPlaying) + destinations
+
+    fun visible(hasQueue: Boolean) = if (hasQueue) all else destinations
 }
 
 /** Qué hacer al pulsar Atrás según dónde esté el foco. Pura (se prueba en la JVM). */
@@ -82,13 +96,20 @@ fun TvRoot(
     onProbe: (app.ondara.core.domain.perf.TvProbe) -> Unit,
     onExit: (stopMusic: Boolean) -> Unit,
     onNavigated: () -> Unit,
+    hasQueue: Boolean = false,
+    openPlayer: Flow<Long> = emptyFlow(),
+    /** Un diálogo de fuera de la pantalla (actualización) tiene el foco. */
+    dialogOpen: Boolean = false,
+    /** Lo que se pinta encima (el diálogo de actualización recoge su propio estado: su progreso no recompone la raíz). */
+    overlay: @Composable () -> Unit = {},
 ) {
     if (needsProbe) {
         TvIntro(onProbe)
         return
     }
-    TvShell(isPlaying, onExit, onNavigated) { route, contentReady, notices ->
+    TvShell(isPlaying, onExit, onNavigated, hasQueue = hasQueue, openPlayer = openPlayer, dialogOpen = dialogOpen) { route, contentReady, notices ->
         when (route) {
+            TvRoutes.NOW -> TvNowPlayingScreen(onContentReady = contentReady)
             TvRoutes.HOME -> TvHomeScreen(onContentReady = contentReady, onMessage = notices::show)
             TvRoutes.SETTINGS -> TvSettingsScreen(version, onContentReady = contentReady)
             TvRoutes.SEARCH -> Upcoming("Buscar", "Teclado para el control, voz si el televisor la ofrece y texto desde tu teléfono.")
@@ -96,6 +117,7 @@ fun TvRoot(
             else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
         }
     }
+    overlay()
 }
 
 /** Barra lateral, pantalla, foco, Atrás y avisos; [screen] pinta el destino (las pruebas pasan pantallas sin red). */
@@ -105,16 +127,21 @@ fun TvShell(
     onExit: (stopMusic: Boolean) -> Unit,
     onNavigated: () -> Unit,
     initialRoute: String = TvRoutes.HOME,
+    hasQueue: Boolean = false,
+    openPlayer: Flow<Long> = emptyFlow(),
+    /** Hay un diálogo de fuera (actualización) con el foco: el guardián no debe quitárselo. */
+    dialogOpen: Boolean = false,
     screen: @Composable (route: String, contentReady: () -> Unit, notices: TvNoticeState) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(initialRoute) }
-    val sidebarRequesters = remember { TvRoutes.destinations.associate { it.key to FocusRequester() } }
+    val sidebarRequesters = remember { TvRoutes.all.associate { it.key to FocusRequester() } }
     // Una entrada por pantalla: durante el fundido conviven la que sale y la que entra, y el foco debe ir a la nueva.
-    val screenEntries = remember { TvRoutes.destinations.associate { it.key to FocusRequester() } }
+    val screenEntries = remember { TvRoutes.all.associate { it.key to FocusRequester() } }
     var sidebarFocused by remember { mutableStateOf(false) }
     var contentFocused by remember { mutableStateOf(false) }
     var pendingContentFocus by remember { mutableStateOf(true) }
     var exitDialog by remember { mutableStateOf(false) }
+    var lastKeyAt by remember { mutableLongStateOf(0L) }
     val notices = rememberTvNoticeState()
     val holder = rememberSaveableStateHolder()
 
@@ -126,9 +153,28 @@ fun TvShell(
         }
     }
 
+    // Al empezar a sonar algo desde una tarjeta se abre «Reproduciendo»: se ve al momento que el OK hizo algo.
+    LaunchedEffect(openPlayer) {
+        openPlayer.collect { requestedAt ->
+            if (lastKeyAt > requestedAt) return@collect
+            if (selected != TvRoutes.NOW) {
+                selected = TvRoutes.NOW
+                onNavigated()
+            }
+            pendingContentFocus = true
+        }
+    }
+    // Si la cola se vacía con «Reproduciendo» abierto, se vuelve a Inicio (el destino desaparece de la barra).
+    LaunchedEffect(hasQueue) {
+        if (!hasQueue && selected == TvRoutes.NOW) {
+            selected = TvRoutes.HOME
+            pendingContentFocus = true
+        }
+    }
+
     // Guardián del foco: dos fotogramas sin foco en ningún sitio (y sin diálogo) → se recupera.
-    LaunchedEffect(sidebarFocused || contentFocused, exitDialog) {
-        if (sidebarFocused || contentFocused || exitDialog) return@LaunchedEffect
+    LaunchedEffect(sidebarFocused || contentFocused, exitDialog || dialogOpen) {
+        if (sidebarFocused || contentFocused || exitDialog || dialogOpen) return@LaunchedEffect
         repeat(2) { withFrameNanos { } }
         if (sidebarFocused || contentFocused) return@LaunchedEffect
         tryFocus(screenEntries.getValue(selected))
@@ -136,7 +182,7 @@ fun TvShell(
         if (!sidebarFocused && !contentFocused) focusSidebar()
     }
 
-    BackHandler(enabled = !exitDialog) {
+    BackHandler(enabled = !exitDialog && !dialogOpen) {
         when (backAction(sidebarFocused, selected)) {
             BackAction.FOCUS_SIDEBAR -> focusSidebar()
             BackAction.GO_HOME -> {
@@ -154,6 +200,7 @@ fun TvShell(
             // Si el usuario ya movió el foco, la carga de Inicio no se lo quita.
             .onPreviewKeyEvent {
                 pendingContentFocus = false
+                if (it.type == KeyEventType.KeyDown) lastKeyAt = SystemClock.uptimeMillis()
                 false
             },
     ) {
@@ -175,7 +222,7 @@ fun TvShell(
             }
         }
         TvSidebar(
-            destinations = TvRoutes.destinations,
+            destinations = TvRoutes.visible(hasQueue),
             selected = selected,
             onSelect = { key ->
                 if (key != selected) {

@@ -1,5 +1,18 @@
 package app.ondara.tv
 
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import app.ondara.core.model.PlaybackContext
+import app.ondara.core.model.PlayerState
+import app.ondara.core.update.AppUpdate
+import app.ondara.tv.player.TvNowPlayingContent
+import app.ondara.tv.player.TvPlayerActions
+import app.ondara.tv.update.TvUpdateActions
+import app.ondara.tv.update.TvUpdateDialog
+import app.ondara.tv.update.TvUpdateState
+import app.ondara.tv.update.isDialog
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -152,10 +165,27 @@ internal fun TestTvApp(
     playing: Boolean = false,
     onExit: (Boolean) -> Unit = {},
     onPlay: (MusicItem) -> Unit = {},
+    player: PlayerState? = null,
+    playerActions: TvPlayerActions = TvPlayerActions(),
+    openPlayer: Flow<Long> = emptyFlow(),
+    update: TvUpdateState = TvUpdateState.Idle,
+    initial: String = TvRoutes.HOME,
 ) {
     TvTheme(ondaraSpec, tier = tier, reduceMotion = reduceMotion) {
-        TvShell(isPlaying = { playing }, onExit = onExit, onNavigated = {}) { route, ready, _ ->
+        TvShell(
+            isPlaying = { playing },
+            onExit = onExit,
+            onNavigated = {},
+            hasQueue = player?.current != null,
+            openPlayer = openPlayer,
+            dialogOpen = update.isDialog,
+            initialRoute = initial,
+        ) { route, ready, _ ->
             when (route) {
+                TvRoutes.NOW -> {
+                    TvNowPlayingContent(player ?: PlayerState(), remember { mutableLongStateOf(83_000L) }, playerActions)
+                    LaunchedEffect(Unit) { ready() }
+                }
                 TvRoutes.HOME -> TvHomeContent(home, onPlay = onPlay, onRetry = {}, onContentReady = ready)
                 TvRoutes.SETTINGS -> {
                     TvSettingsContent(sampleSnapshot(tier), "0.3.25", onMode = {})
@@ -166,8 +196,25 @@ internal fun TestTvApp(
                 else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
             }
         }
+        TvUpdateDialog(update, TvUpdateActions())
     }
 }
+
+/** Cola de prueba: suena la canción 3 de 12, con contexto. */
+internal fun samplePlayer(playing: Boolean = true) = PlayerState(
+    queue = List(12) { sampleSong(it + 3) },
+    currentIndex = 0,
+    isPlaying = playing,
+    durationMs = 214_000L,
+    context = PlaybackContext("playlist", "Mix Otra frecuencia"),
+)
+
+internal fun sampleUpdate() = AppUpdate(
+    version = "0.4.0",
+    downloadUrl = "https://github.com/jefer02/ondara/releases/download/v0.4.0/Ondara-TV-0.4.0.apk",
+    notes = listOf("Reproductor de TV con Anterior, Pausa y Siguiente", "Ondara TV se actualiza sola"),
+    fileName = "Ondara-TV-0.4.0.apk",
+)
 
 /** Texto del elemento con foco (texto propio o descripción fusionada), para las aserciones. */
 internal fun SemanticsNodeInteractionsProvider.focusedLabel(): String {

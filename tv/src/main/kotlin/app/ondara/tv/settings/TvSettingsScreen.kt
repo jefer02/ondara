@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.unit.dp
@@ -39,20 +40,30 @@ import app.ondara.core.tvui.rememberFocus
 import app.ondara.core.tvui.rememberTvFocusMemory
 import app.ondara.tv.TvPerformanceGovernor
 import app.ondara.tv.TvPerformanceSnapshot
+import app.ondara.tv.update.TvUpdateState
+import app.ondara.tv.update.TvUpdates
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
 @HiltViewModel
-class TvSettingsViewModel @Inject constructor(private val governor: TvPerformanceGovernor) : ViewModel() {
+class TvSettingsViewModel @Inject constructor(
+    private val governor: TvPerformanceGovernor,
+    private val updates: TvUpdates,
+) : ViewModel() {
     val performance = governor.snapshot
+    val update = updates.state
     fun setMode(mode: TvVisualMode) = governor.setMode(mode)
+    fun checkUpdates() = updates.check(manual = true)
+
+    override fun onCleared() = updates.clearCheck()
 }
 
 @Composable
 fun TvSettingsScreen(version: String, onContentReady: () -> Unit, viewModel: TvSettingsViewModel = hiltViewModel()) {
     val snapshot by viewModel.performance.collectAsStateWithLifecycle()
+    val update by viewModel.update.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { onContentReady() }
-    TvSettingsContent(snapshot, version, viewModel::setMode)
+    TvSettingsContent(snapshot, version, viewModel::setMode, update, viewModel::checkUpdates)
 }
 
 /**
@@ -60,7 +71,13 @@ fun TvSettingsScreen(version: String, onContentReady: () -> Unit, viewModel: TvS
  * se midió del televisor. Calidad de vídeo, dispositivos conectados, idioma y actualización llegan con sus fases.
  */
 @Composable
-fun TvSettingsContent(snapshot: TvPerformanceSnapshot, version: String, onMode: (TvVisualMode) -> Unit) {
+fun TvSettingsContent(
+    snapshot: TvPerformanceSnapshot,
+    version: String,
+    onMode: (TvVisualMode) -> Unit,
+    update: TvUpdateState = TvUpdateState.Idle,
+    onCheckUpdates: () -> Unit = {},
+) {
     val memory = rememberTvFocusMemory()
     TvBackdrop(null) {
         ProvideColumnPivot(0.25f) {
@@ -106,6 +123,19 @@ fun TvSettingsContent(snapshot: TvPerformanceSnapshot, version: String, onMode: 
                     Section("Este televisor", "Lo que Ondara midió para elegir los efectos.")
                 }
                 item(key = "device") { DeviceInfo(snapshot) }
+                item(key = "update-header") {
+                    Spacer(Modifier.height(28.dp))
+                    Section("Actualización", "Ondara TV se actualiza desde los releases oficiales, como la app del teléfono.")
+                }
+                item(key = "update") {
+                    TvOptionRow(
+                        title = "Buscar actualizaciones",
+                        description = update.settingsLine(version),
+                        onClick = onCheckUpdates,
+                        role = Role.Button,
+                        modifier = Modifier.widthIn(max = 760.dp).rememberFocus(memory, "update"),
+                    )
+                }
                 item(key = "about-header") {
                     Spacer(Modifier.height(28.dp))
                     Section("Acerca de", null)
@@ -120,6 +150,18 @@ fun TvSettingsContent(snapshot: TvPerformanceSnapshot, version: String, onMode: 
             }
         }
     }
+}
+
+/** Lo que se ve bajo «Buscar actualizaciones»; los pasos con diálogo dicen que hay una versión en curso. */
+private fun TvUpdateState.settingsLine(version: String): String = when (this) {
+    TvUpdateState.Checking -> "Buscando…"
+    TvUpdateState.UpToDate -> "Ondara TV está al día (versión $version)."
+    TvUpdateState.CheckFailed -> "No se pudo comprobar. Revisa la conexión del televisor e inténtalo de nuevo."
+    is TvUpdateState.Downloading -> "Descargando ${update.version}: ${(progress * 100).toInt()} %"
+    is TvUpdateState.Available -> "Ondara TV ${update.version} está disponible."
+    is TvUpdateState.NeedsPermission, is TvUpdateState.Installing -> "Actualización descargada, lista para instalar."
+    is TvUpdateState.Failed -> message
+    TvUpdateState.Idle -> "Versión instalada: $version. Se comprueba sola al abrir la app."
 }
 
 @Composable

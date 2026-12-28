@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -70,6 +71,40 @@ fun TvButton(
 }
 
 /**
+ * Botón redondo solo con icono (Anterior, Siguiente). [label] es obligatorio: lo lee TalkBack y no hay texto visible.
+ */
+@Composable
+fun TvIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    var focused by rememberFocusedState()
+    val progress = rememberFocusProgress(focused)
+    val colors = OndaraTheme.colors
+    val idle = colors.surfaceHigh
+    val active = colors.accent
+    val tint = when {
+        focused -> colors.onAccent
+        enabled -> colors.onBackground
+        else -> colors.onMuted
+    }
+    Box(
+        modifier
+            .size(60.dp)
+            .semantics { contentDescription = label }
+            .tvClickable(onClick = { if (enabled) onClick() }, onFocus = { focused = it }, label = label)
+            .tvFocusFrame(progress, CircleShape, glow = TvTheme.effects.focusGlow, borderColor = active)
+            .drawBehind { drawCircle(lerp(idle, active, progress.value)) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, size = 28.dp)
+    }
+}
+
+/**
  * Fila de opción para Ajustes: título, descripción y una marca a la derecha cuando está elegida. Enfocable en todo
  * su ancho; con foco se ilumina el fondo (sin escalar, para que las listas largas no bailen).
  */
@@ -80,6 +115,7 @@ fun TvOptionRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     selected: Boolean = false,
+    role: Role = Role.RadioButton,
     trailing: String? = null,
 ) {
     var focused by rememberFocusedState()
@@ -93,7 +129,7 @@ fun TvOptionRow(
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .semantics { this.selected = selected }
-            .tvClickable(onClick = onClick, onFocus = { focused = it }, role = Role.RadioButton, label = title)
+            .tvClickable(onClick = onClick, onFocus = { focused = it }, role = role, label = title)
             .tvFocusFrame(progress, RoundedCornerShape(16.dp), glow = false, borderColor = border, scale = 1f, border = 2.dp)
             .drawBehind { drawRoundRect(lerp(idle, active, progress.value), cornerRadius = CornerRadius(16.dp.toPx())) }
             .padding(horizontal = 24.dp, vertical = 14.dp),

@@ -52,4 +52,11 @@ class TvLogicTest {
         assertTrue(TV_BODY_MIN_SP >= 18f)
         assertTrue(TV_SECONDARY_MIN_SP >= 14f)
     }
+
+    @Test fun elLienzoDeTvMideSiempre960dpDeAncho() {
+        assertEquals(2f, tvCanvasDensity(1920, 2f), 0.001f) // 1080p a 320 dpi: igual que el sistema
+        assertEquals(1.3333f, tvCanvasDensity(1280, 1f), 0.001f) // 720p que declara 160 dpi (TX8)
+        assertEquals(4f, tvCanvasDensity(3840, 2f), 0.001f) // 4K
+        assertEquals(1.5f, tvCanvasDensity(0, 1.5f), 0.001f) // ancho desconocido: la del sistema
+    }
 }
