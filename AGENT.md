@@ -1190,3 +1190,72 @@ Robolectric/Roborazzi; **no se probó aún entre un teléfono y un televisor rea
     vez; si la TV olvidó el teléfono, el teléfono lo olvida también y ofrece emparejar de nuevo. Pendiente: escribir
     la IP a mano (redes que bloquean mDNS), `play_media` desde la interfaz del teléfono (la TV ya lo acepta), prueba
     de Atrás con tecla real en el diálogo del código y prueba con aparatos reales.
+
+## Decisiones TV (fase 5: el teléfono como Spotify Connect, 2026-12-28)
+
+Queja del usuario tras probar la fase 4 en un teléfono y una caja reales: al conectar sonaba la cola propia de la TV y
+lo que se buscaba o tocaba en el teléfono sonaba en el teléfono. Ahora elegir el televisor transfiere y, mientras
+dura la sesión, todo lo que se toque en el teléfono suena en la TV. Probado con JUnit (planificador, gancho, estado
+combinado, protocolo y extremo a extremo por la interfaz de bucle) y compilado; **no se probó aún en aparatos reales**.
+
+163. **Un gancho de redirección en el reproductor, no pantalla por pantalla** — *Claude*. `core:domain` define
+    `PlaybackAction` (lo que pide una pantalla, la notificación o los auriculares), `PlaybackRedirect` (`fun redirect
+    (action): Boolean`; `true` = ya atendida, no se toca el reproductor local) con `PlaybackRedirect.None`, y
+    `PlaybackRedirectSlot`, el objeto del proceso donde se instala. `PlayerControllerImpl` lo consulta en `play`,
+    `playShuffledFrom`, `playNext`, `addToQueue`, `togglePlayPause`, `setPlaying` (notificación, pantalla de bloqueo,
+    auriculares, coche, widget), `next`, `previous`, los dos `seekTo`, `seekBy`, `skipToIndex` (la cola del teléfono
+    desde esa canción) y `startRadio`; además, si el reproductor local se pone a sonar por otro camino (reanudar desde
+    el sistema con la app cerrada) con la redirección activa, se pausa y la orden va a la TV. Ondara Flow extiende la
+    cola local por `appendToQueue`, que no se redirige (la TV extiende la suya). `PlayerController.pauseHere()` (con
+    implementación por defecto, así los dobles de prueba no cambian) pausa aquí sin pasar por el gancho. Se revisaron
+    todos los puntos de entrada (Buscar, Inicio, Biblioteca y Dispositivo, Álbum, Playlist, Artista, Radio, Noticias,
+    Perfil, Sin emparejar de Spotify, `SongMenu`, `MainActivity.queueNext`, `StartOndaraFlowUseCase`, la cola del
+    reproductor, widget y `PlaybackService`/`DacVolumePlayer`): todos pasan por `PlayerController`. Una ranura y no un
+    enlace de Hilt: la TV y las pruebas siguen con `None` sin configurar nada y no hay ciclo (el mando también usa el
+    `PlayerController`). Sin televisor, cada punto añade una llamada que devuelve `false`: el teléfono funciona igual.
+164. **Elegir el televisor = transferir** — *Claude*. `PhoneConnect` instala `ConnectRedirector` al crearse; está
+    activo con `Connected` y con `Connecting(reconnecting = true)` (corte de red con la sesión abierta: la música sigue
+    siendo de la TV y se avisa «Reconectando con …»). Al autenticarse tras elegir o emparejar la TV
+    (`TransferOnConnect`, armado solo en `connect()`), `ConnectStart` decide: si el teléfono tiene cola se manda
+    `transfer` como antes (hasta 100 pistas públicas alrededor de la actual, posición) **con su estado**: si sonaba,
+    suena; si estaba en pausa, queda en pausa en la misma posición (lo mismo que en el teléfono, como Spotify). El
+    teléfono se pausa al llegar el `ack`, también si la TV la rechaza (se avisa; la música ya es de la TV). Sin cola se
+    adopta lo de la TV; si todo era local o de servidores propios, se avisa y se adopta. La reconexión automática se
+    autentica sin volver a transferir (la TV ya tiene la cola, quizá cambiada desde su mando).
+165. **Qué se manda por cada orden** (`ConnectRedirectPlanner`, puro) — *Claude*. Tocar una canción de una lista manda
+    `transfer` con **la lista** y la tocada en `index`, no `play_media`: así la TV conserva el contexto («Siguiente»
+    sigue por los resultados, el álbum o la playlist), y para una canción suelta (`playSelectedSong` = lista de una)
+    la TV arma con su propio `PlayerControllerImpl` la misma cola extensible que el teléfono; `play_media` solo lleva
+    un id y daría lo mismo en el mejor caso. Aleatorio sortea la lista (la primera también); desde una fila, la tocada
+    va primero. Radio: `transfer` de una pista con `radio` (la TV llama a su `startRadio`). «Añadir a la cola» y
+    «Reproducir a continuación»: `queue_add`/`queue_next`. Play/pausa alterna según el último estado de la TV;
+    buscar relativo usa la posición extrapolada. **Lo que no puede salir no sale**: si la canción tocada es `local:` o
+    `srv.` se avisa «Esta canción solo puede sonar en el teléfono» y no suena en ninguna parte (reproducirla a
+    escondidas en el teléfono mientras la TV suena serían dos músicas a la vez); en una lista, las no públicas se
+    saltan, y al añadir a la cola se avisa si alguna quedó fuera. Sin conexión momentánea se avisa y tampoco suena aquí.
+166. **Protocolo v2: `queue_add`, `queue_next` y `transfer.radio`** — *Claude*. Tipos nuevos exigen versión (un `t`
+    desconocido se rechaza con un `error` sin `ref`): `Protocol.VERSION = 2`, `MIN_VERSION = 1`, así teléfonos y TV
+    de la fase 4 siguen hablando con los nuevos. `ConnectClient.tvVersion` sale del saludo; con una TV v1 las órdenes
+    de cola no se mandan: si en la TV no suena nada se usa `transfer`, si no, se pide actualizarla. Validación: 1–100
+    pistas, todas con id público y textos/portadas válidos (la misma regla que `transfer`); `radio` solo con una pista.
+    En `TvConnect`, `queue_add` → `addToQueue`; `queue_next` → `playNext` de cada pista al revés (quedan en su orden),
+    o `play` si la TV no tenía cola; `radio` → `startRadio` y abre «Reproduciendo». `PROTOCOLO.md` documenta las
+    órdenes, la tabla de versiones y el comportamiento esperado de un cliente (para la app de webOS).
+167. **Interfaz: estado combinado aparte, no dentro de `PlayerController.state`** — *Claude*. `TvNowPlaying` (puro,
+    `PhoneConnect.nowPlaying`) es `null` cuando suena el teléfono y, si no, lleva el televisor, lo último que contó y
+    «Sonando en …»/«Reconectando con …»; al reconectar descarta el estado viejo en vez de inventarlo. Se descartó
+    mezclar el estado remoto en `PlayerController.state`: lo leen todas las pantallas (filas resaltadas, letras
+    sincronizadas con la posición local, canvas, ecualizador, cola editable, temporizador, información del flujo) y
+    cualquier fallo afectaría al teléfono sin TV. La mini barra de la TV muestra portada, título, «Sonando en …» con
+    el icono de dispositivo resaltado, play/pausa y el progreso en vivo (una línea que solo se redibuja). El
+    reproductor completo durante la sesión es `ConnectRemoteScreen` (encabezado «Sonando en», progreso con búsqueda,
+    anterior/play/siguiente, volumen, «A continuación» con salto). Al conectarse ya no se abre solo: la hoja se cierra
+    y se sigue donde se estaba para seguir buscando y tocando; si se eligió la TV desde el reproductor completo, se
+    pasa a ver el de la TV. «Pasar lo que suena en este teléfono» deja de ser un paso: solo queda en «Nada sonando»
+    como reintento. «Buscar en el televisor» queda como extra, debajo de la cola.
+168. **Soltar el televisor** — *Claude*. Desconectar (o volver a «Este teléfono») cierra la sesión: la TV sigue
+    sonando, como Spotify al soltar un altavoz, y el teléfono queda con su cola local en pausa; desde ahí todo vuelve
+    a sonar en el teléfono. Cerrar la app no corta la TV (el servidor no pausa al cerrarse una sesión). Pendiente y
+    no hecho a propósito: copiar la cola de la TV al teléfono al soltarla; reordenar o quitar de la cola, aleatorio,
+    repetir y temporizador siguen siendo locales mientras hay sesión (no hacen sonar nada); la notificación del
+    sistema sigue mostrando la canción local en pausa (sus botones sí van a la TV); prueba con aparatos reales.
