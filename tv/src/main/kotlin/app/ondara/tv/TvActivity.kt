@@ -23,6 +23,16 @@ import app.ondara.tv.update.TvUpdateDialog
 import app.ondara.tv.update.isDialog
 import app.ondara.tv.update.TvUpdates
 import app.ondara.tv.player.TvVideoBackground
+import app.ondara.tv.connect.TvConnect
+import app.ondara.tv.connect.TvPairingDialog
+import app.ondara.tv.connect.TvPairingUi
+import app.ondara.tv.settings.LocalTvConnectSettings
+import app.ondara.tv.settings.TvConnectSettingsModel
+import app.ondara.tv.settings.TvPhoneRow
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -45,6 +55,8 @@ class TvActivity : ComponentActivity() {
 
     @Inject lateinit var videoBackground: TvVideoBackground
 
+    @Inject lateinit var connect: TvConnect
+
     private var tracker: JankStats? = null
     private val throttle = KeyRepeatThrottle()
 
@@ -61,6 +73,7 @@ class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates.checkOnStart()
+        connect.bind()
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         setContent {
             val tier by governor.tier.collectAsStateWithLifecycle()
@@ -71,6 +84,8 @@ class TvActivity : ComponentActivity() {
             val updateDialogOpen by dialogFlow.collectAsStateWithLifecycle(false)
             val hasQueue by hasQueueFlow.collectAsStateWithLifecycle(false)
             val videoPlaying by videoBackground.playing.collectAsStateWithLifecycle()
+            val pairingOpen by remember { connect.prompt.map { it != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
+            val openPlayer = remember { merge(playActions.started, connect.openPlayer) }
             TvTheme(
                 spec,
                 tier = tier,
@@ -78,21 +93,26 @@ class TvActivity : ComponentActivity() {
                 videoPlaying = videoPlaying,
                 clipHardware = governor.clipHardware,
             ) {
-                TvRoot(
-                    version = version,
-                    isPlaying = { player.state.value.isPlayingOrBuffering },
-                    needsProbe = needsProbe,
-                    onProbe = governor::probeMeasured,
-                    onExit = { stop ->
-                        if (stop && player.state.value.isPlayingOrBuffering) player.togglePlayPause()
-                        finish()
-                    },
-                    onNavigated = governor::navigated,
-                    hasQueue = hasQueue,
-                    openPlayer = playActions.started,
-                    dialogOpen = updateDialogOpen,
-                    overlay = { UpdateDialogHost() },
-                )
+                CompositionLocalProvider(LocalTvConnectSettings provides connectSettings()) {
+                    TvRoot(
+                        version = version,
+                        isPlaying = { player.state.value.isPlayingOrBuffering },
+                        needsProbe = needsProbe,
+                        onProbe = governor::probeMeasured,
+                        onExit = { stop ->
+                            if (stop && player.state.value.isPlayingOrBuffering) player.togglePlayPause()
+                            finish()
+                        },
+                        onNavigated = governor::navigated,
+                        hasQueue = hasQueue,
+                        openPlayer = openPlayer,
+                        dialogOpen = updateDialogOpen || pairingOpen,
+                        overlay = {
+                            UpdateDialogHost()
+                            PairingDialogHost()
+                        },
+                    )
+                }
             }
         }
     }
@@ -103,6 +123,27 @@ class TvActivity : ComponentActivity() {
         val state by updates.state.collectAsStateWithLifecycle()
         val actions = remember { TvUpdateActions(updates::download, updates::install, updates::dismiss) }
         TvUpdateDialog(state, actions)
+    }
+
+    /** Código de emparejamiento de Ondara Connect encima de todo (Atrás lo cancela). */
+    @Composable
+    private fun PairingDialogHost() {
+        val prompt by connect.prompt.collectAsStateWithLifecycle()
+        prompt?.let { TvPairingDialog(TvPairingUi(it.deviceName, it.code, it.expiresAtMs), connect::cancelPairing) }
+    }
+
+    /** Ajustes › Teléfonos conectados. */
+    @Composable
+    private fun connectSettings(): TvConnectSettingsModel {
+        val phones by connect.phones.collectAsStateWithLifecycle()
+        val connected by connect.connected.collectAsStateWithLifecycle()
+        val scope = rememberCoroutineScope()
+        val name = remember { connect.tvName() }
+        return remember(phones, connected) {
+            TvConnectSettingsModel(name, phones.map { TvPhoneRow(it.id, it.name, it.pairedAtMs, it.id in connected) }) { phone ->
+                scope.launch { connect.forget(phone.id) }
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

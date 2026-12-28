@@ -23,6 +23,7 @@ import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
 import app.ondara.core.model.Song
 import app.ondara.core.model.StreamInfo
+import app.ondara.core.ui.LocalOpenDevices
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.SongMenuSheet
@@ -111,7 +112,14 @@ internal fun PlayerBottomActions(
 ) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        OndaraIconButton(OndaraIcons.Cast, "Dispositivos de audio", { openAudioOutput(context) }, tint = foreground)
+        // Con Ondara Connect el botón abre el selector propio (este teléfono, Bluetooth o un televisor).
+        val openDevices = LocalOpenDevices.current
+        OndaraIconButton(
+            OndaraIcons.Cast,
+            if (openDevices != null) "Conectar a un dispositivo" else "Dispositivos de audio",
+            { openDevices?.invoke() ?: openAudioOutput(context) },
+            tint = foreground,
+        )
         OndaraIconButton(OndaraIcons.Timer, "Temporizador", { onPanel("Temporizador") }, tint = foreground)
         if (!song.isLocal) {
             OndaraIconButton(OndaraIcons.Share, "Compartir canción", {

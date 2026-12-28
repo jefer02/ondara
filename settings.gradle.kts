@@ -34,3 +34,5 @@ include(":benchmark")
 include(":tv", ":core:tvui")
 // Actualizador común: el teléfono descarga Ondara-<versión>.apk y la TV Ondara-TV-<versión>.apk del mismo release.
 include(":core:update")
+// Ondara Connect: el teléfono controla el televisor (docs/connect/PROTOCOLO.md).
+include(":core:connect", ":connect", ":feature:connect")

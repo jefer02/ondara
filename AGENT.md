@@ -1126,3 +1126,67 @@ Nada de esta sección se probó todavía en un televisor: solo en tests JVM y Ro
     Buscar) y capturas en los tres niveles (Buscar vacío, escribiendo, cargando, resultados, sin resultados, Biblioteca
     llena y vacía, detalle de álbum y de artista). Pendiente: probar en la TX8 (fluidez del teclado con la flecha
     pulsada y de las filas de resultados), continuaciones de playlists largas del catálogo y un teclado con acentos.
+
+## Decisiones TV (fase 4: Ondara Connect, 2026-12-28)
+
+El teléfono controla el televisor como Spotify Connect. Especificación completa (para una futura app de webOS) en
+`docs/connect/PROTOCOLO.md`. Probado con pruebas JVM (incluida una de extremo a extremo por la interfaz de bucle) y
+Robolectric/Roborazzi; **no se probó aún entre un teléfono y un televisor reales**.
+
+154. **Módulos** — *Claude*. `:core:connect` es JVM pura (curva, SPAKE2, AES-GCM, WebSocket, mensajes, servidor y
+    cliente) para probarla sin Android y portarla. `:connect` (Android) une ambos lados: NSD, identidad del aparato,
+    emparejamientos en `SecretStore` (`connect.phones.v1` en la TV, `connect.tvs.v1` en el teléfono), `PhoneConnect` y
+    las conversiones `Song` ↔ `Track`. `:feature:connect` es la interfaz del teléfono y, por excepción, depende de
+    `:connect` (no hay otro sitio para un estado compartido de proceso). En la TV, `tv/.../connect/` (servidor,
+    código en pantalla) y `tv/.../settings/TvConnectSettings.kt`; `:tv` sigue sin depender de `:app` ni `:feature:*`.
+155. **Emparejamiento con SPAKE2 y no ECDH + código** — *Claude*. Un Diffie-Hellman confirmado con el código de 6
+    dígitos deja a quien esté en medio probar el millón de códigos sin conexión; SPAKE2 (RFC 9382, P-256) solo permite
+    probar uno por intento en línea. La aritmética de curva es propia (≈ 150 líneas de `BigInteger`, escalera de
+    Montgomery de 256 pasos fijos) porque la JDK y Android no exponen suma de puntos y no vale la pena una dependencia
+    (Bouncy Castle) para esto; comprobada contra el ECDH de la JDK y contra una implementación independiente en Python
+    (vectores en el documento). Límite: cada 5 fallos (código malo, caducado, cancelado o conexión cortada) bloquea
+    30 s, doblando hasta 1 h; global y no por IP (en una LAN la IP la elige el atacante). Un emparejamiento a la vez;
+    el código caduca a los 2 min. Hasta 16 aparatos recordados por lado.
+156. **Autenticación y cifrado** — *Claude*. Cada conexión: reto-respuesta HMAC con nonces de ambos lados (la TV prueba
+    también que conoce el secreto) y claves de sesión HKDF por sentido; después todo va en AES-256-GCM con número de
+    secuencia estricto (sin repeticiones ni reordenación). Se cifra, y no solo se firma, porque lo que se busca y lo que
+    suena es privado; GCM cuesta lo mismo y está en la JDK, Android 8+ y Web Crypto. No viajan credenciales: solo ids
+    públicos de YouTube Music y portadas de una lista de hosts (`ytimg.com`, `googleusercontent.com`, `ggpht.com`,
+    `scdn.co`); las canciones locales o de servidores propios no mandan id ni portada (sus URL pueden llevar tokens) y
+    no se pueden pasar a la TV. Nada de códigos, secretos ni claves en `Log`.
+157. **WebSocket a mano, sin OkHttp** — *Claude*. Servidor y cliente RFC 6455 propios (≈ 400 líneas): el servidor hace
+    falta igual (OkHttp no lo tiene) y así ambos extremos validan lo mismo: máscara según el lado, RSV a 0, longitudes
+    mínimas, tamaño comprobado antes de leer el cuerpo (4 KiB sin autenticar, 256 KiB después: el peor `transfer` de
+    100 pistas mide ~190 KB), control ≤ 125 B, UTF-8 estricto, ritmo 40/20 por s, latido de 15 s, cola de escritura
+    acotada (si el otro lado no lee se corta en vez de bloquear). El servidor solo acepta direcciones de red local,
+    8 conexiones y 4 teléfonos; el apretón tiene 10 s y autenticarse 30 s. Un `error` se manda antes de cerrar
+    (`closeAfterSending`).
+158. **Descubrimiento** — *Claude*. NSD (`_ondara._tcp`, TXT `v` e `id`, puerto 47810 o uno libre). `NsdManager` usa el
+    demonio mDNS del sistema: no hace falta `MulticastLock` ni `CHANGE_WIFI_MULTICAST_STATE`; solo `INTERNET`. Con
+    targetSdk 36 no se pide `ACCESS_LOCAL_NETWORK`; los dos manifiestos llevan el aviso y el documento explica qué hacer
+    al pasar a 37. Las resoluciones van de una en una (Android < 14 falla con varias a la vez).
+159. **Servidor en la TV** (`TvConnect`) — *Claude*. Activo mientras la app está a la vista o suena música; 60 s después
+    de que no se dé ninguna de las dos se para (servidor, anuncio y publicación), para no gastar memoria ni red en cajas
+    de 2 GB. Las órdenes van al `PlayerController` existente en el hilo principal (`play`/`pause` no alternan, así que
+    repetirlas no hace daño); `transfer` sustituye la cola, busca la posición y abre «Reproduciendo»; volumen por
+    `AudioManager` (con su indicador del sistema); `play_media` usa `TvPlayActions`. Estado completo al autenticar, en
+    cada cambio (como mucho 4 por s) y posición cada segundo mientras suena.
+160. **Código en la TV y ajustes** — *Claude*. El código sale en un diálogo encima de cualquier pantalla con el nombre
+    del teléfono, los 6 dígitos en dos grupos y la cuenta atrás; el foco va a «Cancelar» y Atrás cancela (cuenta como
+    fallo). Lectores de pantalla leen los dígitos separados. Ajustes › «Teléfonos conectados» (archivo propio,
+    una línea en `TvSettingsScreen.kt`) muestra el nombre con el que se anuncia la TV y cada teléfono con «Olvidar»
+    (corta su sesión al momento).
+161. **Texto a Buscar** — *Claude*. `search_text` entra por `TvTextInbox` (contenido acordado con la fase de Buscar):
+    al fusionar con Buscar se quedó su mecanismo (decisión 148): `TvConnect` solo publica el texto y
+    `TvSearchEntryViewModel` abre Buscar, que no lo pierde aunque aún no estuviera abierta. Se quitó la entrega
+    diferida por fotogramas que traía esta fase, que hacía lo mismo por otro camino.
+162. **Teléfono** — *Claude*. Botón de dispositivos (icono de emisión) en la barra mini y en el reproductor; si no hay
+    `LocalOpenDevices` (otras pantallas, pruebas) todo queda como antes. Lista de televisores (encontrados y ya
+    emparejados, con esqueletos mientras busca y un texto si no aparece ninguno a los 6 s), hoja del código que se
+    envía sola al sexto dígito, y un mando a pantalla completa (portada, progreso con búsqueda, controles, volumen,
+    escribir en Buscar de la TV, «A continuación» con salto, desconectar). «Reproducir en el televisor» pasa la cola
+    (hasta 100 pistas públicas alrededor de la actual) con su posición y pausa el teléfono solo cuando la TV confirma.
+    Conectado, la barra mini muestra la TV y el reproductor del teléfono no se abre; si la red cae se reintenta una
+    vez; si la TV olvidó el teléfono, el teléfono lo olvida también y ofrece emparejar de nuevo. Pendiente: escribir
+    la IP a mano (redes que bloquean mDNS), `play_media` desde la interfaz del teléfono (la TV ya lo acepta), prueba
+    de Atrás con tecla real en el diálogo del código y prueba con aparatos reales.

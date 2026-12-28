@@ -46,6 +46,9 @@ private val SPOTIFY_PROGRESS_INSET = 8.dp
 private const val SPOTIFY_MINI_DARKEN = 0.45f
 private val CupertinoMiniArtworkShape = RoundedCornerShape(6.dp)
 
+/** Etiqueta del botón de dispositivos (Ondara Connect), igual en todos los temas. */
+internal const val DEVICES_LABEL = "Conectar a un dispositivo"
+
 /** Vista del mini-reproductor. El host aporta el progreso y los modificadores de transición. */
 @Composable
 fun MiniPlayer(
@@ -71,6 +74,7 @@ fun MiniPlayer(
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     val cupertino = OndaraTheme.cupertinoChrome
+    val openDevices = LocalOpenDevices.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val showNext = maxWidth >= MiniPlayerNextMinWidth
         GlassSurface(
@@ -92,6 +96,7 @@ fun MiniPlayer(
                     Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
                     Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
                 }
+                if (openDevices != null) OndaraIconButton(OndaraIcons.Cast, DEVICES_LABEL, openDevices, size = 20.dp)
                 OndaraIconButton(
                     if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
                     if (player.isPlayingOrBuffering) "Pausar" else "Reproducir",
@@ -130,6 +135,7 @@ private fun SpotifyMiniPlayer(
     val song = player.current ?: return
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
+    val openDevices = LocalOpenDevices.current
     val artworkTop = rememberImmersiveColors(song.thumbnailUrl).artworkTop
     val tint by androidx.compose.animation.animateColorAsState(
         androidx.compose.ui.graphics.lerp(artworkTop, Color.Black, SPOTIFY_MINI_DARKEN).takeIf { artworkTop != colors.background } ?: colors.surfaceHigh,
@@ -164,6 +170,7 @@ private fun SpotifyMiniPlayer(
                 Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
                 Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
             }
+            if (openDevices != null) OndaraIconButton(OndaraIcons.Cast, DEVICES_LABEL, openDevices, tint = colors.onBackground, size = 20.dp)
             OndaraIconButton(
                 if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
                 if (player.isPlayingOrBuffering) "Pausar" else "Reproducir",

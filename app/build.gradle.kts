@@ -108,6 +108,7 @@ dependencies {
     implementation(project(":feature:news"))
     implementation(project(":feature:radio"))
     implementation(project(":feature:account"))
+    implementation(project(":feature:connect"))
     implementation(project(":source:spotify"))
 
     implementation(libs.androidx.core.ktx)

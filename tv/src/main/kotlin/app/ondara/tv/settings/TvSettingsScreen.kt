@@ -176,6 +176,7 @@ fun TvSettingsContent(
                         modifier = Modifier.widthIn(max = 760.dp).rememberFocus(memory, "update"),
                     )
                 }
+                connectedPhonesSection(memory)
                 item(key = "about-header") {
                     Spacer(Modifier.height(28.dp))
                     Section("Acerca de", null)
