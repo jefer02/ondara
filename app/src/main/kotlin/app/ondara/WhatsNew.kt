@@ -23,6 +23,17 @@ internal data class ReleaseNotes(val version: String, val code: Int, val items: 
 
 internal val RELEASE_NOTES = listOf(
     ReleaseNotes(
+        "0.3.26", 3026,
+        listOf(
+            "Nueva app Ondara TV para Android TV, Google TV y Fire TV.",
+            "Elige tu TV en el botón de dispositivos y la canción sigue allí en el mismo segundo, como en Spotify.",
+            "Lo que buscas y reproduces en el teléfono suena en la TV, sin usar el mando.",
+            "Los botones de volumen del teléfono cambian el volumen de la TV.",
+            "«Este teléfono» trae la música de vuelta en el punto donde iba.",
+            "La app se reconecta sola a la última TV al abrirla.",
+        ),
+    ),
+    ReleaseNotes(
         "0.3.25", 3025,
         listOf(
             "La cola se conserva al cerrar la app y se reanuda en pausa, también desde los auriculares.",
