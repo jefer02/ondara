@@ -13,6 +13,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.semantics.SemanticsProperties
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.PlayerState
 import app.ondara.tv.player.TvPlayerActions
@@ -239,6 +243,39 @@ class TvFocusTest {
         compose.waitForIdle()
         assertFocused("Pausar")
         assertEquals(listOf("pausa", "siguiente", "anterior", "salto 1"), calls)
+    }
+
+    @Test fun alSubirDesdeLaColaElEscenarioSeVeEnteroOtraVez() {
+        val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        var player by mutableStateOf<PlayerState?>(null)
+        compose.setContent {
+            TestTvApp(
+                PerformanceTier.LIGHT,
+                sampleHome(),
+                onPlay = {
+                    player = samplePlayer()
+                    started.tryEmit(SystemClock.uptimeMillis())
+                },
+                player = player,
+                openPlayer = started,
+            )
+        }
+        compose.waitForIdle()
+        press(Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused("Pausar")
+        press(Key.DirectionDown)
+        assertFocused(sampleSong(4).title)
+        press(Key.DirectionUp)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertTrue(compose.focusedLabel().let { it.contains("Pausar") || it.contains("Anterior") })
+        // Lo de más arriba del escenario (la línea «REPRODUCIENDO», bajo la portada) vuelve a estar dentro de la pantalla.
+        val top = compose.onAllNodesWithText("REPRODUCIENDO", substring = true).onFirst().fetchSemanticsNode().boundsInRoot.top
+        assertTrue("El escenario sigue cortado por arriba (línea de estado en $top px)", top >= 0f)
+        val list = compose.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode()
+        assertEquals(0f, list.config[SemanticsProperties.VerticalScrollAxisRange].value(), 0.5f)
     }
 
     @Test fun siLaColaSeVaciaVuelveAInicioSinPerderElFoco() {

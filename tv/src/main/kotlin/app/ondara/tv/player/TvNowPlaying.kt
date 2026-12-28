@@ -260,6 +260,7 @@ private fun StageList(
         }
     }
 
+    val animate = TvTheme.effects.screenMs != 0
     val upcoming = state.queue.withIndex().drop(state.currentIndex + 1).take(UPCOMING_MAX)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val stageHeight = maxHeight - if (upcoming.isEmpty()) 0.dp else QUEUE_PEEK
@@ -273,7 +274,10 @@ private fun StageList(
                 contentPadding = PaddingValues(bottom = TvSpacing.safeVertical + 24.dp),
             ) {
                 item(key = "stage") {
-                    Stage(song, state, position, actions, stage, memory, lyricsShown, videoVisible, chrome, Modifier.height(stageHeight))
+                    Stage(
+                        song, state, position, actions, stage, memory, lyricsShown, videoVisible, chrome,
+                        Modifier.height(stageHeight).onFocusChanged { if (it.hasFocus) scope.launch { showWholeStage(list, animate) } },
+                    )
                 }
                 if (upcoming.isNotEmpty()) {
                     item(key = "next") {
@@ -293,6 +297,17 @@ private fun StageList(
             }
         }
     }
+}
+
+/**
+ * Al volver de «A continuación» a los controles, el pivote del foco solo desplaza lo justo para verlos y el escenario
+ * quedaba cortado por arriba (sin portada). Aquí se lleva siempre al principio. Se espera un fotograma para que este
+ * desplazamiento llegue después del del foco y lo sustituya, en vez de pelear con él.
+ */
+private suspend fun showWholeStage(list: LazyListState, animate: Boolean) {
+    withFrameNanos { }
+    if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return
+    if (animate) list.animateScrollToItem(0) else list.scrollToItem(0)
 }
 
 @Composable
