@@ -144,6 +144,11 @@ import app.ondara.feature.lyrics.CurrentLyricLine
 import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
 import app.ondara.feature.player.LyricsSlots
+import app.ondara.feature.connect.ConnectMiniBar
+import app.ondara.feature.connect.ConnectOverlays
+import app.ondara.feature.connect.isConnected
+import app.ondara.feature.connect.rememberConnectController
+import app.ondara.core.ui.LocalOpenDevices
 import app.ondara.feature.player.PlayerHost
 import app.ondara.feature.player.PictureInPictureVideo
 import app.ondara.core.designsystem.component.LocalPictureInPicture
@@ -670,7 +675,11 @@ private fun AppScaffold(
         navStyle == NavStyle.BOTTOM_BAR -> 58.dp
         else -> 0.dp
     }
-    val hasPlayer = state.nowPlaying.songId != null && !fullscreen
+    // Ondara Connect: mientras se controla un televisor, la mini barra es la del televisor.
+    val connect = rememberConnectController()
+    val tvConnected = connect.isConnected()
+    LaunchedEffect(tvConnected) { if (tvConnected) playerExpanded = false }
+    val hasPlayer = (state.nowPlaying.songId != null || tvConnected) && !fullscreen
     // Lo que las listas deben dejar libre abajo: barra + mini-reproductor + márgenes.
     val miniHeight = when {
         spotify -> SpotifyMiniHeight
@@ -758,7 +767,11 @@ private fun AppScaffold(
             if (!fullscreen && !rail && !cupertino) BottomFade(bottomInset + 28.dp, Modifier.align(Alignment.BottomCenter))
         }
 
-        CompositionLocalProvider(LocalHazeState provides haze, LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp) {
+        CompositionLocalProvider(
+            LocalHazeState provides haze,
+            LocalStartInset provides if (rail && !fullscreen) RailWidth + 1.dp else 0.dp,
+            LocalOpenDevices provides connect::openDevices,
+        ) {
             if (!fullscreen && (!playerExpanded || rail)) {
                 if (spotify) SpotifyBottomBar(
                     items = remember { SPOTIFY_TABS.map { it.first } },
@@ -806,7 +819,11 @@ private fun AppScaffold(
                     motion.spring(),
                     label = "miniBottom",
                 )
-                PlayerHost(
+                if (tvConnected) ConnectMiniBar(
+                    connect,
+                    Modifier.align(Alignment.BottomCenter).padding(start = side + if (rail) RailWidth + 1.dp else 0.dp, end = side, bottom = bottom)
+                        .then(if (ondara) Modifier.widthIn(max = 600.dp) else Modifier),
+                ) else PlayerHost(
                     expanded = playerExpanded,
                     onExpandedChange = { playerExpanded = it },
                     // El riel lateral (tema Mono) ocupa el borde izquierdo: el mini-reproductor empieza después.
@@ -822,6 +839,8 @@ private fun AppScaffold(
                     },
                 )
             }
+
+            ConnectOverlays(connect)
 
             if (!fullscreen && spotify && creating) OndaraSheet({ creating = false }, title = "Crear") {
                 MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = false; namingPlaylist = true })

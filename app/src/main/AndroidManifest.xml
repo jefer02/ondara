@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Ondara Connect (mando del televisor): NSD y un WebSocket en la red local solo necesitan INTERNET. Con
+         targetSdk 37 habrá que declarar y pedir ACCESS_LOCAL_NETWORK (docs/connect/PROTOCOLO.md, «Permisos»); con 36
+         no se pide. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Actualizaciones dentro de la app: abrir el instalador del sistema con el APK descargado. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
