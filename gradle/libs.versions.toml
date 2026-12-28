@@ -118,7 +118,9 @@ newpipe-extractor = { module = "com.github.teamnewpipe:NewPipeExtractor", versio
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 acra-core = { module = "ch.acra:acra-core", version.ref = "acra" }
-desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
+# Variante _nio: NewPipe Extractor usa URLDecoder.decode(String, Charset) y java.nio.file, que solo existen desde
+# Android 13; sin ella la resolución falla con NoSuchMethodError en Android 8–12.
+desugar = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugar" }
 javax-inject = { module = "javax.inject:javax.inject", version = "1" }
 
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit5" }
