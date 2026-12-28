@@ -74,7 +74,6 @@ fun MiniPlayer(
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
     val cupertino = OndaraTheme.cupertinoChrome
-    val openDevices = LocalOpenDevices.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val showNext = maxWidth >= MiniPlayerNextMinWidth
         GlassSurface(
@@ -94,9 +93,9 @@ fun MiniPlayer(
                 Spacer(Modifier.width(if (cupertino) spacing.sm else spacing.md))
                 Column(Modifier.weight(1f).then(titleModifier)) {
                     Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
-                    Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+                    MiniSubtitle(song.artistLine, colors.onMuted)
                 }
-                if (openDevices != null) OndaraIconButton(OndaraIcons.Cast, DEVICES_LABEL, openDevices, size = 20.dp)
+                DevicesButton(size = 20.dp)
                 OndaraIconButton(
                     if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
                     if (player.isPlayingOrBuffering) "Pausar" else "Reproducir",
@@ -135,7 +134,6 @@ private fun SpotifyMiniPlayer(
     val song = player.current ?: return
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
-    val openDevices = LocalOpenDevices.current
     val artworkTop = rememberImmersiveColors(song.thumbnailUrl).artworkTop
     val tint by androidx.compose.animation.animateColorAsState(
         androidx.compose.ui.graphics.lerp(artworkTop, Color.Black, SPOTIFY_MINI_DARKEN).takeIf { artworkTop != colors.background } ?: colors.surfaceHigh,
@@ -168,9 +166,9 @@ private fun SpotifyMiniPlayer(
             Spacer(Modifier.width(spacing.md))
             Column(Modifier.weight(1f).then(titleModifier)) {
                 Text(song.title, style = OndaraTheme.type.bodyStrong, maxLines = 1)
-                Text(song.artistLine, style = OndaraTheme.type.caption, color = colors.onMuted, maxLines = 1)
+                MiniSubtitle(song.artistLine, colors.onMuted)
             }
-            if (openDevices != null) OndaraIconButton(OndaraIcons.Cast, DEVICES_LABEL, openDevices, tint = colors.onBackground, size = 20.dp)
+            DevicesButton(size = 20.dp, tint = colors.onBackground)
             OndaraIconButton(
                 if (player.isPlayingOrBuffering) OndaraIcons.Pause else OndaraIcons.Play,
                 if (player.isPlayingOrBuffering) "Pausar" else "Reproducir",
@@ -178,5 +176,16 @@ private fun SpotifyMiniPlayer(
             )
             if (showNext) OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, enabled = player.hasNext, haptic = true)
         }
+    }
+}
+
+/** Segunda línea: el artista o, si la música suena en otro aparato, «Sonando en …» (como Spotify). */
+@Composable
+private fun MiniSubtitle(artist: String, color: Color) {
+    val device = LocalPlaybackDevice.current
+    if (device != null) {
+        PlaybackDeviceLabel(device)
+    } else {
+        Text(artist, style = OndaraTheme.type.caption, color = color, maxLines = 1)
     }
 }

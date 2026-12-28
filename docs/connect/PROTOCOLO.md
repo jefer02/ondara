@@ -240,8 +240,15 @@ No forma parte del formato, pero una app de webOS debería imitarlo para que se 
 - **Lo que no puede salir no sale**: canciones locales o de servidores propios no tienen id público. Si la tocada es
   una de ellas, el cliente avisa («Esta canción solo puede sonar en el teléfono») y no la reproduce a escondidas; en
   una lista, las no públicas se saltan.
-- **Soltar la TV** (desconectar o cerrar la app del cliente) no la para: sigue sonando y el cliente vuelve a su
+- **Soltar la TV** («Desconectar», o cerrar la app del cliente) no la para: sigue sonando y el cliente vuelve a su
   estado local, en pausa.
+- **«Este teléfono» recupera la música**: el cliente arma su cola con `track` + `upcoming` del último `state` (solo
+  ids públicos), en la posición extrapolada y sonando o en pausa como en la TV; manda `pause` y cierra la sesión.
+- **El reproductor del cliente muestra la TV** (no es un modo aparte): portada, título, progreso extrapolado, cola
+  (`upcoming`) y letra sincronizada con esa posición. Aleatorio y repetir no viajan en esta versión: el cliente los
+  enseña desactivados. Con `volume` no fijo, las teclas de volumen del cliente mandan `volume`; con `fixed`, no.
+- **Al volver a abrir la app** el cliente puede reconectar con la última TV **sin transferir**: si el primer `state`
+  dice que suena algo (y el cliente está callado) lo adopta; si no, cierra sin cambiar nada. Nunca empareja solo.
 
 ## 7. Códigos de error
 

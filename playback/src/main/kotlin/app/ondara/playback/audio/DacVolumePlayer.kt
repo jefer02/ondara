@@ -9,6 +9,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.common.util.UnstableApi
+import app.ondara.core.domain.RemotePlayback
+import app.ondara.core.domain.RemoteSession
 import app.ondara.playback.PlayerControllerImpl
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -53,8 +55,11 @@ internal class DacVolumePlayer(
     states: Flow<DacSessionVolume>,
     scope: CoroutineScope,
     artworkUrl: (String) -> String? = { null },
+    /** Ondara Connect: con un televisor conectado la sesión muestra y controla lo que suena allí (decisión 172). */
+    private val remote: RemotePlayback = RemotePlayback.None,
 ) : ForwardingSimpleBasePlayer(player) {
     private var current = DacSessionVolume(remote = false, step = 0, maxStep = 0, muted = false)
+    private var tv: RemoteSession? = null
     private var shuffle = false
     private var canExtendQueue = false
     private var underlyingTimeline: Timeline? = null
@@ -70,10 +75,15 @@ internal class DacVolumePlayer(
                 canExtendQueue = endless
                 invalidateState()
             }.launchIn(scope)
+        remote.session.onEach { session ->
+            tv = session
+            invalidateState()
+        }.launchIn(scope)
     }
 
     override fun getState(): State {
         val base = super.getState()
+        tv?.let { session -> return RemoteSessionState.build(base, session, remote::positionMs) }
         val commands = base.availableCommands.buildUpon()
         val delegate = getPlayer()
         if (!base.timeline.isEmpty && (canExtendQueue || delegate.hasNextMediaItem())) {
@@ -113,12 +123,12 @@ internal class DacVolumePlayer(
     }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
-        if (controller.state.value.shuffle != shuffleModeEnabled) controller.toggleShuffle()
+        if (tv == null && controller.state.value.shuffle != shuffleModeEnabled) controller.toggleShuffle()
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
-        controller.setRepeatMode(repeatMode)
+        if (tv == null) controller.setRepeatMode(repeatMode)
         return Futures.immediateVoidFuture()
     }
 
@@ -129,30 +139,48 @@ internal class DacVolumePlayer(
             Player.COMMAND_SEEK_BACK -> controller.seekBy(-seekBackIncrement)
             Player.COMMAND_SEEK_FORWARD -> controller.seekBy(seekForwardIncrement)
             Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> controller.seekTo(positionMs)
-            else -> if (mediaItemIndex != C.INDEX_UNSET) controller.seekTo(mediaItemIndex, positionMs)
+            // Con la TV la sesión tiene una sola fila (la de la TV): buscar en ella, no en la cola del teléfono.
+            else -> if (tv != null) controller.seekTo(positionMs) else if (mediaItemIndex != C.INDEX_UNSET) controller.seekTo(mediaItemIndex, positionMs)
         }
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSetDeviceVolume(volume: Int, flags: Int): ListenableFuture<*> {
+        tv?.volume?.let {
+            remote.setVolume(volume)
+            return Futures.immediateVoidFuture()
+        }
         if (!current.remote) return super.handleSetDeviceVolume(volume, flags)
         this.volume.setStep(volume)
         return Futures.immediateVoidFuture()
     }
 
     override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> {
+        tv?.volume?.let {
+            remote.setVolume(it.level + 1)
+            return Futures.immediateVoidFuture()
+        }
         if (!current.remote) return super.handleIncreaseDeviceVolume(flags)
         volume.adjust(1)
         return Futures.immediateVoidFuture()
     }
 
     override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> {
+        tv?.volume?.let {
+            remote.setVolume(it.level - 1)
+            return Futures.immediateVoidFuture()
+        }
         if (!current.remote) return super.handleDecreaseDeviceVolume(flags)
         volume.adjust(-1)
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> {
+        // La TV no tiene silencio propio en el protocolo: silenciar baja su volumen a 0.
+        tv?.volume?.let {
+            if (muted) remote.setVolume(0)
+            return Futures.immediateVoidFuture()
+        }
         if (!current.remote) return super.handleSetDeviceMuted(muted, flags)
         volume.setMuted(muted)
         return Futures.immediateVoidFuture()

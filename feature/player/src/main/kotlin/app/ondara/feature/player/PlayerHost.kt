@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -43,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.core.designsystem.component.rememberHaptics
 import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
+import app.ondara.core.ui.LocalPlaybackDevice
 import app.ondara.core.ui.MiniPlayer
 import app.ondara.core.ui.Nav
 import kotlinx.coroutines.delay
@@ -165,46 +167,49 @@ fun PlayerHost(
         }
     }
 
-    SharedTransitionLayout(modifier.fillMaxSize()) {
-        transition.AnimatedContent(
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = {
-                when {
-                    motion.reduced -> EnterTransition.None togetherWith ExitTransition.None
-                    !targetState && !lite ->
-                        (EnterTransition.None togetherWith slideOutVertically(motion.playerSettle(lite)) { it })
-                            .apply { targetContentZIndex = -1f }
-                    else -> fadeIn(motion.navigationFade(entering = true)) togetherWith fadeOut(motion.navigationFade())
-                }
-            },
-            contentAlignment = Alignment.BottomCenter,
-        ) { isExpanded ->
-            if (isExpanded) {
-                FullPlayer(
-                    state = state,
-                    onEvent = viewModel::onEvent,
-                    positionFlow = viewModel.positionFlow(),
-                    onCollapse = { onExpandedChange(false) },
-                    onNavigate = { onExpandedChange(false); onNavigate(it) },
-                    lyrics = lyrics,
-                    sharedScope = this@SharedTransitionLayout,
-                    visibilityScope = this,
-                    dragModifier = dragModifier,
-                    active = expanded,
-                )
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    val width = if (OndaraTheme.mochyChrome) Modifier.widthIn(max = 600.dp) else Modifier
-                    AnimatedMiniPlayer(
-                        player = player,
-                        positionMs = viewModel::positionMs,
-                        onToggle = { viewModel.onEvent(PlayerEvent.TogglePlay) },
-                        onNext = { viewModel.onEvent(PlayerEvent.Next) },
-                        onExpand = { onExpandedChange(true) },
+    // Con un televisor conectado, el mismo reproductor muestra lo que suena allí y dice dónde (decisión 170).
+    CompositionLocalProvider(LocalPlaybackDevice provides state.remote) {
+        SharedTransitionLayout(modifier.fillMaxSize()) {
+            transition.AnimatedContent(
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    when {
+                        motion.reduced -> EnterTransition.None togetherWith ExitTransition.None
+                        !targetState && !lite ->
+                            (EnterTransition.None togetherWith slideOutVertically(motion.playerSettle(lite)) { it })
+                                .apply { targetContentZIndex = -1f }
+                        else -> fadeIn(motion.navigationFade(entering = true)) togetherWith fadeOut(motion.navigationFade())
+                    }
+                },
+                contentAlignment = Alignment.BottomCenter,
+            ) { isExpanded ->
+                if (isExpanded) {
+                    FullPlayer(
+                        state = state,
+                        onEvent = viewModel::onEvent,
+                        positionFlow = viewModel.positionFlow(),
+                        onCollapse = { onExpandedChange(false) },
+                        onNavigate = { onExpandedChange(false); onNavigate(it) },
+                        lyrics = lyrics,
                         sharedScope = this@SharedTransitionLayout,
-                        visibilityScope = this@AnimatedContent,
-                        modifier = width.padding(miniPadding).then(dragModifier),
+                        visibilityScope = this,
+                        dragModifier = dragModifier,
+                        active = expanded,
                     )
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        val width = if (OndaraTheme.mochyChrome) Modifier.widthIn(max = 600.dp) else Modifier
+                        AnimatedMiniPlayer(
+                            player = player,
+                            positionMs = viewModel::positionMs,
+                            onToggle = { viewModel.onEvent(PlayerEvent.TogglePlay) },
+                            onNext = { viewModel.onEvent(PlayerEvent.Next) },
+                            onExpand = { onExpandedChange(true) },
+                            sharedScope = this@SharedTransitionLayout,
+                            visibilityScope = this@AnimatedContent,
+                            modifier = width.padding(miniPadding).then(dragModifier),
+                        )
+                    }
                 }
             }
         }

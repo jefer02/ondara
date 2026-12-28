@@ -13,6 +13,12 @@ import app.ondara.core.model.UserSettings
 import app.ondara.core.model.CanvasState
 import app.ondara.core.model.CanvasSurfaces
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.RemotePlayback
+import app.ondara.core.domain.RemoteSession
+import app.ondara.core.domain.displayed
+import app.ondara.core.domain.displayedPlayer
+import app.ondara.core.domain.displayedPositionFlow
+import app.ondara.core.domain.displayedPositionMs
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.Song
 import app.ondara.core.model.StreamInfo
@@ -21,6 +27,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -43,6 +50,12 @@ data class PlayerUiState(
     val videoNotice: String? = null,
     val videoSize: Pair<Int, Int> = 0 to 0,
     val videoQualities: List<Int> = emptyList(),
+    /**
+     * La música suena en un televisor (Ondara Connect): [player] es lo que suena allí y lo que solo existe en el
+     * reproductor del teléfono (calidad, vídeo, canvas, ecualizador, temporizador, aleatorio, repetir, editar la cola)
+     * se oculta o se desactiva (decisión 170).
+     */
+    val remote: RemoteSession? = null,
 )
 
 sealed interface PlayerEvent {
@@ -81,13 +94,31 @@ class PlayerViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val video: VideoModeController,
     private val governor: PerformanceGovernor,
+    private val remote: RemotePlayback,
 ) : MviViewModel<PlayerUiState, PlayerEvent, Nothing>(PlayerUiState()) {
+    /** Lo que se muestra: el televisor si hay sesión, si no el reproductor local tal cual. */
+    private val shown = remote.displayed(player.state)
+
     init {
         viewModelScope.launch { canvas.surfaces.collect { setState { copy(canvasSurfaces = it) } } }
-        viewModelScope.launch { canvas.state.collect { setState { copy(canvas = it) } } }
+        viewModelScope.launch {
+            combine(canvas.state, remote.session) { clip, session -> if (session == null) clip else CanvasState.Idle }
+                .collect { setState { copy(canvas = it) } }
+        }
         viewModelScope.launch { settings.settings.collect { setState { copy(settings = it) } } }
-        viewModelScope.launch { player.state.collect { setState { copy(player = it) } } }
-        viewModelScope.launch { player.streamInfo.collect { setState { copy(streamInfo = it) } } }
+        viewModelScope.launch {
+            combine(player.state, remote.session) { local, session -> displayedPlayer(local, session) to session }
+                .collect { (displayedState, session) -> setState { copy(player = displayedState, remote = session) } }
+        }
+        // La calidad del flujo es la del teléfono, no la de la TV: con sesión no se muestra.
+        viewModelScope.launch {
+            combine(player.streamInfo, remote.session) { info, session -> info.takeIf { session == null } }
+                .collect { setState { copy(streamInfo = it) } }
+        }
+        viewModelScope.launch {
+            // El clip de fondo es de la canción local: al empezar una sesión se suelta.
+            remote.session.map { it != null }.distinctUntilChanged().drop(1).collect { setCanvasActive() }
+        }
         viewModelScope.launch { video.state.collect { setState { copy(videoMode = it) } } }
         viewModelScope.launch { video.available.collect { setState { copy(videoAvailable = it) } } }
         viewModelScope.launch { video.notice.collect { setState { copy(videoNotice = it) } } }
@@ -105,19 +136,19 @@ class PlayerViewModel @Inject constructor(
             }.distinctUntilChanged().collect(video::setQuality)
         }
         viewModelScope.launch {
-            player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
+            shown.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged()
                 .flatMapLatest { id -> if (id == null) flowOf(null to false) else library.isFavorite(id).map { id to it } }
                 .collect { (id, favorite) -> setState { copy(favorite = favorite, favoriteSongId = id) } }
         }
     }
 
-    fun positionMs(): Long = player.positionMs()
+    fun positionMs(): Long = remote.displayedPositionMs(player)
 
     /**
      * Una sola instancia: antes cada recomposición de `PlayerHost` creaba un flujo nuevo y la barra de progreso
      * reiniciaba su suscripción (y volvía a 0 un instante) en cada redibujado.
      */
-    private val position: Flow<Long> = player.positionFlow(500)
+    private val position: Flow<Long> = remote.displayedPositionFlow(player, 500)
 
     fun positionFlow(): Flow<Long> = position
 
@@ -130,7 +161,7 @@ class PlayerViewModel @Inject constructor(
 
     private fun setCanvasActive(active: Boolean = canvasWanted) {
         canvasWanted = active
-        if (active && !canvasCovered) canvas.start() else canvas.stop()
+        if (active && !canvasCovered && remote.session.value == null) canvas.start() else canvas.stop()
     }
 
     override fun onCleared() {
@@ -139,6 +170,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun onQueueEvent(event: PlayerEvent) {
+        // Con sesión la cola que se ve es la de la TV: tocar una fila salta allí; editarla no está disponible.
+        if (remote.session.value != null) {
+            if (event is PlayerEvent.SkipTo) remote.skipTo(event.index)
+            return
+        }
         when (event) {
             PlayerEvent.NotInterested -> player.removeQueueItem(state.value.player.currentIndex)
             is PlayerEvent.SkipTo -> player.skipToIndex(event.index)
@@ -160,18 +196,24 @@ class PlayerViewModel @Inject constructor(
             PlayerEvent.Next -> player.next()
             PlayerEvent.Previous -> player.previous()
             is PlayerEvent.SeekFraction -> player.seekTo((state.value.player.durationMs * event.fraction).toLong())
-            PlayerEvent.ToggleShuffle -> player.toggleShuffle()
-            PlayerEvent.CycleRepeat -> player.cycleRepeat()
+            PlayerEvent.ToggleShuffle, PlayerEvent.CycleRepeat -> onModeEvent(event)
             PlayerEvent.ToggleFavorite -> toggleFavorite()
             PlayerEvent.NotInterested, is PlayerEvent.SkipTo, is PlayerEvent.MoveQueueItem, is PlayerEvent.RemoveQueueItem -> onQueueEvent(event)
+            // El temporizador sigue funcionando con la TV: al acabar la pausa a ella (gancho de redirección).
             is PlayerEvent.SleepTimer -> player.setSleepTimer(event.minutes)
             PlayerEvent.ToggleVideoMode, is PlayerEvent.VideoSurface, is PlayerEvent.VideoSurfaceGone, is PlayerEvent.VideoVisible, PlayerEvent.VideoNoticeShown -> onVideoEvent(event)
         }
     }
 
+    /** Aleatorio y repetir son del teléfono: con la TV no viajan (el protocolo no los tiene) y no se tocan aquí. */
+    private fun onModeEvent(event: PlayerEvent) {
+        if (remote.session.value != null) return
+        if (event == PlayerEvent.ToggleShuffle) player.toggleShuffle() else player.cycleRepeat()
+    }
+
     private fun onVideoEvent(event: PlayerEvent) {
         when (event) {
-            PlayerEvent.ToggleVideoMode -> video.toggle()
+            PlayerEvent.ToggleVideoMode -> if (remote.session.value == null) video.toggle()
             is PlayerEvent.VideoSurface -> video.setSurface(event.surface)
             is PlayerEvent.VideoSurfaceGone -> video.clearSurface(event.surface)
             is PlayerEvent.VideoVisible -> video.setVisible(event.visible)

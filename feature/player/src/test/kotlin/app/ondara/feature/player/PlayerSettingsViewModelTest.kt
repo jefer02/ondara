@@ -44,7 +44,7 @@ class PlayerSettingsViewModelTest {
         every { video.videoSize } returns MutableStateFlow(0 to 0)
         every { video.qualities } returns MutableStateFlow(emptyList())
         val selector = PlayerSettingsViewModel(repository, player)
-        val opened = PlayerViewModel(player, mockk<LibraryRepository>(relaxed = true), canvas, repository, video, mockk(relaxed = true))
+        val opened = PlayerViewModel(player, mockk<LibraryRepository>(relaxed = true), canvas, repository, video, mockk(relaxed = true), app.ondara.core.domain.RemotePlayback.None)
         try {
             runCurrent()
             selector.onEvent(PlayerSettingsEvent.Layout("cupertino", PlayerLayout.CINEMATIC))

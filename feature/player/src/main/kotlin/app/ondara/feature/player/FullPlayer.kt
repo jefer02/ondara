@@ -82,10 +82,39 @@ import app.ondara.core.ui.PlaylistPickerSheet
 import app.ondara.core.ui.formatPosition
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Reproductor completo. Con un televisor conectado es el mismo, en el diseño elegido, con lo que suena allí y la
+ * franja «Sonando en …» abajo (decisión 170); sin televisor, exactamente el de siempre.
+ */
 @Suppress("ModifierParameter") // dragModifier no es el modificador raíz: marca las zonas que aceptan el gesto de colapsar
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun FullPlayer(
+    state: PlayerUiState,
+    onEvent: (PlayerEvent) -> Unit,
+    positionFlow: Flow<Long>,
+    onCollapse: () -> Unit,
+    onNavigate: (Nav) -> Unit,
+    lyrics: LyricsSlots,
+    sharedScope: SharedTransitionScope,
+    visibilityScope: AnimatedVisibilityScope,
+    dragModifier: Modifier,
+    active: Boolean,
+) {
+    val remote = state.remote
+    if (remote == null) {
+        FullPlayerContent(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier, active)
+        return
+    }
+    RemoteDeviceFrame(remote) {
+        FullPlayerContent(state, onEvent, positionFlow, onCollapse, onNavigate, lyrics, sharedScope, visibilityScope, dragModifier, active)
+    }
+}
+
+@Suppress("ModifierParameter")
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun FullPlayerContent(
     state: PlayerUiState,
     onEvent: (PlayerEvent) -> Unit,
     positionFlow: Flow<Long>,

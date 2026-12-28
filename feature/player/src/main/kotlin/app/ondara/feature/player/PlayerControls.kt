@@ -23,7 +23,9 @@ import app.ondara.core.model.PlayerState
 import app.ondara.core.model.RepeatMode
 import app.ondara.core.model.Song
 import app.ondara.core.model.StreamInfo
+import app.ondara.core.ui.DevicesButton
 import app.ondara.core.ui.LocalOpenDevices
+import app.ondara.core.ui.LocalPlaybackDevice
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.MenuAction
 import app.ondara.core.ui.SongMenuSheet
@@ -63,10 +65,15 @@ internal fun PlayerTransport(
     val colors = OndaraTheme.colors
     val tokens = OndaraTheme.cupertinoPlayer
     val accent = if (cupertino) cupertinoPlayerAccent() else colors.accent
+    // Con un televisor conectado aleatorio y repetir se ven atenuados: el protocolo no los lleva (decisión 171).
+    val remote = LocalPlaybackDevice.current != null
+    val notice = rememberRemoteNotice()
+    val modeAlpha = if (remote) REMOTE_DISABLED_ALPHA else 1f
     Row(Modifier.fillMaxWidth().padding(vertical = OndaraTheme.spacing.sm),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        OndaraIconButton(OndaraIcons.Shuffle, "Aleatorio", { onEvent(PlayerEvent.ToggleShuffle) },
-            tint = if (player.shuffle) accent else foreground)
+        OndaraIconButton(OndaraIcons.Shuffle, if (remote) "Aleatorio (no disponible en el televisor)" else "Aleatorio",
+            { if (remote) notice(RemoteOnly.SHUFFLE_REPEAT) else onEvent(PlayerEvent.ToggleShuffle) },
+            tint = (if (player.shuffle) accent else foreground).copy(alpha = modeAlpha))
         if (cupertino) {
             OndaraIconButton(OndaraIcons.Previous, "Anterior", { onEvent(PlayerEvent.Previous) },
                 tint = foreground, size = tokens.skipGlyph)
@@ -89,8 +96,9 @@ internal fun PlayerTransport(
             OndaraIconButton(OndaraIcons.Next, "Siguiente", { onEvent(PlayerEvent.Next) }, tint = foreground, enabled = player.canSkipNext)
         }
         OndaraIconButton(if (player.repeatMode == RepeatMode.ONE) OndaraIcons.RepeatOne else OndaraIcons.Repeat,
-            "Repetir", { onEvent(PlayerEvent.CycleRepeat) },
-            tint = if (player.repeatMode == RepeatMode.OFF) foreground else accent)
+            if (remote) "Repetir (no disponible en el televisor)" else "Repetir",
+            { if (remote) notice(RemoteOnly.SHUFFLE_REPEAT) else onEvent(PlayerEvent.CycleRepeat) },
+            tint = (if (player.repeatMode == RepeatMode.OFF) foreground else accent).copy(alpha = modeAlpha))
     }
 }
 
@@ -112,14 +120,16 @@ internal fun PlayerBottomActions(
 ) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        // Con Ondara Connect el botón abre el selector propio (este teléfono, Bluetooth o un televisor).
+        // Con Ondara Connect el botón abre el selector propio (este teléfono, Bluetooth o un televisor), resaltado
+        // mientras la música suena en un televisor.
         val openDevices = LocalOpenDevices.current
-        OndaraIconButton(
-            OndaraIcons.Cast,
-            if (openDevices != null) "Conectar a un dispositivo" else "Dispositivos de audio",
-            { openDevices?.invoke() ?: openAudioOutput(context) },
-            tint = foreground,
-        )
+        val remote = LocalPlaybackDevice.current != null
+        val notice = rememberRemoteNotice()
+        if (openDevices != null) {
+            DevicesButton(size = 24.dp, tint = foreground)
+        } else {
+            OndaraIconButton(OndaraIcons.Cast, "Dispositivos de audio", { openAudioOutput(context) }, tint = foreground)
+        }
         OndaraIconButton(OndaraIcons.Timer, "Temporizador", { onPanel("Temporizador") }, tint = foreground)
         if (!song.isLocal) {
             OndaraIconButton(OndaraIcons.Share, "Compartir canción", {
@@ -136,7 +146,10 @@ internal fun PlayerBottomActions(
         }
         if (onLyrics != null) OndaraIconButton(OndaraIcons.Lyrics, "Abrir letra", onLyrics, tint = foreground)
         // Mantener presionado el botón de la cola abre el ecualizador (atajo de v5).
-        OndaraIconButton(OndaraIcons.Queue, "Cola · mantén presionado para el ecualizador", { onPanel("Cola") }, tint = foreground, onLongClick = onEffects)
+        OndaraIconButton(
+            OndaraIcons.Queue, if (remote) "Cola del televisor" else "Cola · mantén presionado para el ecualizador", { onPanel("Cola") },
+            tint = foreground, onLongClick = if (remote) ({ notice(RemoteOnly.EFFECTS) }) else onEffects,
+        )
     }
 }
 
@@ -150,6 +163,7 @@ internal fun PlayerSongMenu(
     onNotInterested: (() -> Unit)? = null,
     onToggleLyrics: () -> Unit = {},
 ) {
+    val remote = LocalPlaybackDevice.current != null
     SongMenuSheet(
         song, onDismiss,
         onArtist = { onNavigate(Nav.Artist(it)) },
@@ -159,8 +173,14 @@ internal fun PlayerSongMenu(
             if (lyricsShown != null && song.canShowLyrics) {
                 MenuAction(OndaraIcons.Lyrics, if (lyricsShown) "Ocultar letra en el reproductor" else "Mostrar letra en el reproductor", { onToggleLyrics(); onDismiss() })
             }
-            MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) })
-            if (onNotInterested != null) MenuAction(OndaraIcons.Close, "No me interesa", { onDismiss(); onNotInterested() })
+            if (remote) {
+                // El ecualizador, la velocidad y el DAC son del teléfono: no se aplican a la TV.
+                Text(RemoteOnly.EFFECTS, Modifier.padding(horizontal = OndaraTheme.spacing.screen, vertical = OndaraTheme.spacing.sm),
+                    style = OndaraTheme.type.caption, color = OndaraTheme.colors.onMuted)
+            } else {
+                MenuAction(OndaraIcons.Equalizer, "Ecualizador y efectos", { onDismiss(); onNavigate(Nav.AudioEffects) })
+                if (onNotInterested != null) MenuAction(OndaraIcons.Close, "No me interesa", { onDismiss(); onNotInterested() })
+            }
         },
     )
 }
@@ -182,3 +202,6 @@ internal fun PlayerScrollHint(foreground: Color) {
         Icon(OndaraIcons.ChevronDown, null, tint = foreground.copy(alpha = .55f), size = OndaraTheme.spacing.lg)
     }
 }
+
+/** Atenuado de lo que no se puede usar mientras suena en un televisor (sigue respondiendo con una explicación). */
+internal const val REMOTE_DISABLED_ALPHA = 0.38f

@@ -97,6 +97,10 @@ import app.ondara.core.designsystem.theme.LyricsMotion
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.LyricsRepository
 import app.ondara.core.domain.PlayerController
+import app.ondara.core.domain.RemotePlayback
+import app.ondara.core.domain.displayed
+import app.ondara.core.domain.displayedPositionFlow
+import app.ondara.core.domain.displayedPositionMs
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.model.LyricLine
 import app.ondara.core.model.Lyrics
@@ -141,13 +145,16 @@ class LyricsViewModel @Inject constructor(
     private val player: PlayerController,
     private val library: LibraryRepository,
     private val settings: SettingsRepository,
+    /** Con un televisor conectado la letra sigue la canción y la posición de la TV (decisión 170). */
+    private val remote: RemotePlayback,
 ) : MviViewModel<LyricsUiState, LyricsEvent, Nothing>(LyricsUiState()) {
     private var loadJob: Job? = null
+    private val shown = remote.displayed(player.state)
 
     init {
         viewModelScope.launch {
             combine(
-                player.state.map { it.current?.takeIf(Song::canShowLyrics) }.distinctUntilChanged { a, b -> a?.id == b?.id },
+                shown.map { it.current?.takeIf(Song::canShowLyrics) }.distinctUntilChanged { a, b -> a?.id == b?.id },
                 settings.settings.map { it.translateLyrics }.distinctUntilChanged(),
             ) { song, translate -> song to translate }.collect { (song, translate) ->
                 val translationChanged = state.value.translate != translate
@@ -156,15 +163,15 @@ class LyricsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            player.state.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged().collectLatest { id ->
+            shown.map { it.current?.takeUnless(Song::isLocal)?.id }.distinctUntilChanged().collectLatest { id ->
                 setState { copy(favorite = false) }
                 if (id != null) library.isFavorite(id).collect { setState { copy(favorite = it) } }
             }
         }
     }
 
-    fun positionMs(): Long = player.positionMs()
-    fun positions(periodMs: Long): Flow<Long> = player.positionFlow(periodMs)
+    fun positionMs(): Long = remote.displayedPositionMs(player)
+    fun positions(periodMs: Long): Flow<Long> = remote.displayedPositionFlow(player, periodMs)
 
     override fun onEvent(event: LyricsEvent) {
         when (event) {

@@ -19,6 +19,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.CacheBitmapLoader
 import app.ondara.core.domain.LibraryRepository
+import app.ondara.core.domain.RemotePlayback
 import app.ondara.core.domain.provider.ServerRepository
 import app.ondara.playback.audio.CoverBitmapLoader
 import app.ondara.playback.audio.DacSessionVolume
@@ -56,6 +57,9 @@ class PlaybackService : MediaLibraryService() {
 
     @Inject lateinit var servers: ServerRepository
 
+    /** Ondara Connect en el teléfono (ausente en la TV): la sesión muestra y controla el televisor conectado. */
+    @Inject lateinit var remote: java.util.Optional<RemotePlayback>
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: MediaLibrarySession? = null
     private var wrapperScope: CoroutineScope? = null
@@ -79,7 +83,7 @@ class PlaybackService : MediaLibraryService() {
             wrapperScope?.cancel()
             val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
             wrapperScope = child
-            return DacVolumePlayer(this, player, controller, routes.dacVolume, volumeStates, child, servers::artworkUrl)
+            return DacVolumePlayer(this, player, controller, routes.dacVolume, volumeStates, child, servers::artworkUrl, remote.orElse(RemotePlayback.None))
         }
         val builder = MediaLibrarySession.Builder(this, withDac(controller.player), LibraryCallback())
             // Notificación y pantalla de bloqueo: las portadas de servidores propios se firman al descargarlas.

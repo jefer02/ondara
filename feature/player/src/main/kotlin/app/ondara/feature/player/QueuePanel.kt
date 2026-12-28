@@ -38,6 +38,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.Song
 import app.ondara.core.domain.SwipeQueueLogic
+import app.ondara.core.ui.LocalPlaybackDevice
 import app.ondara.core.ui.LocalSongSwipe
 import app.ondara.core.ui.SongRow
 import sh.calvin.reorderable.ReorderableItem
@@ -54,9 +55,13 @@ internal fun queueEntries(queue: List<Song>): List<QueueEntry> {
     }
 }
 
-/** Cola editable: arrastra el asa para reordenar, toca para saltar, ✕ para quitar. */
+/**
+ * Cola editable: arrastra el asa para reordenar, toca para saltar, ✕ para quitar. Con un televisor conectado es la
+ * cola de la TV (la actual y lo que viene): solo se puede tocar para saltar (decisión 170).
+ */
 @Composable
 internal fun QueuePanel(player: PlayerState, onEvent: (PlayerEvent) -> Unit, onClose: () -> Unit) {
+    val device = LocalPlaybackDevice.current
     val colors = OndaraTheme.colors
     val haptics = rememberHaptics()
     var entries by remember { mutableStateOf(queueEntries(player.queue)) }
@@ -85,7 +90,7 @@ internal fun QueuePanel(player: PlayerState, onEvent: (PlayerEvent) -> Unit, onC
         Row(Modifier.fillMaxWidth().padding(start = OndaraTheme.spacing.screen, end = OndaraTheme.spacing.sm, top = OndaraTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("A continuación", Modifier.semantics { heading() }, style = OndaraTheme.type.display, maxLines = 1)
-                Label("${entries.size} canciones · arrastra para reordenar")
+                Label(if (device != null) "${entries.size} canciones · ${device.label}" else "${entries.size} canciones · arrastra para reordenar")
             }
             OndaraIconButton(OndaraIcons.Close, "Cerrar cola", onClose)
         }
@@ -101,11 +106,12 @@ internal fun QueuePanel(player: PlayerState, onEvent: (PlayerEvent) -> Unit, onC
                             }
                             .background(if (isDragging) colors.surfaceHigh else colors.background),
                     ) {
-                        CompositionLocalProvider(LocalSongSwipe provides { song -> swipeMove(index, song) }) {
+                        CompositionLocalProvider(LocalSongSwipe provides if (device != null) null else { song -> swipeMove(index, song) }) {
                         SongRow(
                             entry.song,
                             onClick = { onEvent(PlayerEvent.SkipTo(index)) },
-                            trailing = {
+                            trailing = trailing@{
+                                if (device != null) return@trailing
                                 if (index != player.currentIndex) {
                                     OndaraIconButton(OndaraIcons.Close, "Quitar ${entry.song.title} de la cola", { onEvent(PlayerEvent.RemoveQueueItem(index)) }, tint = colors.onMuted, size = 16.dp)
                                 }

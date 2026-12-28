@@ -1259,3 +1259,69 @@ combinado, protocolo y extremo a extremo por la interfaz de bucle) y compilado; 
     no hecho a propósito: copiar la cola de la TV al teléfono al soltarla; reordenar o quitar de la cola, aleatorio,
     repetir y temporizador siguen siendo locales mientras hay sesión (no hacen sonar nada); la notificación del
     sistema sigue mostrando la canción local en pausa (sus botones sí van a la TV); prueba con aparatos reales.
+
+## Decisiones TV (fase 6: la TV dentro del reproductor de siempre, 2026-12-28)
+
+Petición del usuario: «Entonces haz que cada que reproduzca una canción en el celular salga en el tele y no como un
+modo aparte». El reproductor del teléfono (completo en todos sus diseños, mini en todos los temas, cola y letra) pasa
+a mostrar lo que suena en la TV durante la sesión; desaparecen `ConnectRemoteScreen` y la mini barra sustituta. Probado
+con JUnit (estado mostrado, conversión, «Este teléfono», volumen, filas del selector y reglas de reconexión) y
+compilado; **no se probó en aparatos reales** (ni teclas de volumen, ni notificación, ni NSD al abrir la app).
+
+169. **`RemotePlayback` en `core:domain`, con «nada remoto» por defecto** — *Claude*. `RemoteSession` (nombre de la
+    TV, reconectando, estado de reproductor o `null` si aún no llegó, volumen si se puede cambiar) y la interfaz
+    `RemotePlayback` (sesión, posición, saltar a una fila, volumen); `RemotePlayback.None` nunca tiene sesión.
+    `displayedPlayer(local, remote)` elige qué se ve: sin sesión devuelve **el mismo objeto** local (el teléfono sin TV
+    es idéntico); con sesión, el de la TV (vacío mientras no llega, para no enseñar la canción del teléfono en pausa)
+    conservando el temporizador local. `PlayerController.state` no cambia. La implementación (`ConnectRemotePlayback`)
+    vive en `:connect` y se enlaza con `@Binds` en `:feature:connect` (solo el teléfono); `:feature:*` solo ve
+    `:core:*`. `:playback` la recibe con `@BindsOptionalOf` (la TV no la tiene).
+170. **Conversión del estado de la TV** (`RemoteDisplay`, puro) — *Claude*. Cola mostrada = actual + `upcoming` (la TV
+    no manda lo que ya sonó), actual en la fila 0; `skipToShown` la traduce al índice absoluto de la TV. `Track.toSong`
+    sin álbum (no hay id de álbum que abrir). Las pistas sin id público llevan `local:ondara-connect/<fila>`: la
+    interfaz ya oculta Me gusta, compartir, radio y vídeo para lo no público, así nada se inventa. Al reconectar se
+    sigue viendo lo último, quieto y «cargando». Lo que la TV no cuenta (aleatorio, repetir, calidad, contexto) queda
+    en su valor neutro.
+171. **Indicador tipo Spotify dentro de la interfaz normal** — *Claude*. `LocalPlaybackDevice` (core:ui) lo provee
+    `PlayerHost`. En el completo, una franja «Sonando en …»/«Reconectando con …» en acento abajo (abre el selector);
+    en las tres minis el subtítulo pasa a ser ese texto con el icono de emisión; el botón de dispositivos se resalta en
+    acento y anuncia «Sonando en …. Cambiar de dispositivo». La cola enseña «N canciones · Sonando en …».
+172. **Notificación, pantalla de bloqueo y sesión del sistema** — *Claude*. `DacVolumePlayer` (el `Player` de la
+    `MediaSession`) devuelve `RemoteSessionState` durante la sesión: una sola fila con título, «artista · Sonando en …»,
+    portada y duración de la TV; posición extrapolada; play/pausa, anterior/siguiente y buscar siguen yendo al
+    controlador (que los redirige a la TV). `PlayerControllerImpl` crea la sesión al empezar una sesión de TV aunque el
+    teléfono no haya sonado. Al terminar vuelve sola la del teléfono. Sin TV, `getState()` es el de siempre.
+173. **«Este teléfono» recupera la música** — *Claude*. `PhoneConnect.takeBack()`: plan puro `TakeBack` (actual +
+    siguientes de la TV, solo ids públicos, en la posición extrapolada y sonando o en pausa como allí), `pause` a la TV
+    y cierre de la sesión **antes** de tocar el reproductor (si no, la cola volvería a la TV). Si la actual no es
+    pública se empieza la siguiente desde 0; si nada es público, se avisa. La fila dice «Escuchar en este teléfono»;
+    «Desconectar» (la TV sigue sonando) pasa al menú de tres puntos de la TV.
+174. **Teclas de volumen → volumen de la TV** — *Claude*. Con la app delante, `MainActivity.dispatchKeyEvent` las
+    consume y llama `RemotePlayback.setVolume`, con un aviso breve «Volumen de …» (barra). En segundo plano y con la
+    pantalla bloqueada, la sesión de Media3 pasa a remota (`DeviceInfo.PLAYBACK_TYPE_REMOTE` + órdenes de volumen del
+    aparato; Media3 crea el `VolumeProviderCompat`) y el sistema lleva las teclas a `handleSetDeviceVolume`/`Increase`/
+    `Decrease`. TV con volumen fijo: no se intercepta nada y la sesión no es remota (el teléfono sigue con su volumen).
+    El nivel se ajusta a 0…máximo (`RemoteDisplay.volumeTarget`) y se refleja al momento. «Silenciar» baja a 0 (el
+    protocolo no tiene silencio propio).
+175. **Lo que es solo del teléfono durante la sesión** — *Claude*. Aleatorio y repetir se ven atenuados y explican que
+    se eligen en la TV (el protocolo no los tiene y añadirlos exigía tocar el reproductor de la TV, fuera de esta
+    fase). Ecualizador/efectos (velocidad incluida), información de audio/DAC y el modo video del teléfono se ocultan,
+    con una línea que lo explica en el menú. La cola es de solo lectura (tocar salta en la TV; sin quitar ni mover). El
+    temporizador sigue y al acabar pausa la TV (el trabajo del temporizador pasa por el gancho de redirección).
+176. **Selector de dispositivos como Spotify** — *Claude*. Arriba «Dispositivo actual» (nombre en acento, barras
+    animadas si suena, volumen de la TV si no es fijo); debajo «Elegir dispositivo» con «Este teléfono» primero y los
+    demás televisores («Emparejado», «Nuevo · pide código»). Menú de tres puntos por fila: «Buscar en el televisor»
+    (solo la conectada; abre una hoja con el campo, ya no está en la vista principal), «Desconectar» y «Olvidar». Dos
+    televisores con el mismo nombre se distinguen por el final de su IP («IP …23»). Con la TV conectada pero sin nada
+    sonando queda una barra mínima «Nada sonando en …» en lugar del mini-reproductor.
+177. **Botones optimistas** — *Claude*. Play/pausa y buscar se reflejan al enviarse (la posición se fija en la de ese
+    momento para que no salte); el siguiente `state` de la TV manda.
+178. **Recuperar el control al abrir la app** — *Claude*. `LastActiveTv` guarda el id público y el nombre de la última
+    TV con sesión (nada secreto; se borra al elegir «Este teléfono», desconectar a propósito u olvidarla).
+    `ConnectAutoResume`, solo con la app a la vista: busca esa TV con NSD unos segundos y `PhoneConnect.resume` se
+    conecta **sin transferir y sin emparejar**, invisible hasta el primer `state`: si allí suena algo y el teléfono
+    calla, se adopta; si no, se suelta sin que la interfaz cambie. Tras un corte (falla el reintento de 2 s) reintenta
+    con esperas crecientes 15 s → 30 s → 1 min → 2 min mientras la app siga delante; en segundo plano no busca ni abre
+    sockets. La búsqueda NSD se comparte con el selector (contador). Pendiente: aviso en la TV «{Teléfono} se conectó»
+    y «Controlado desde …» (recomendable 7, no hecho para no tocar la pantalla de la TV en esta fase); pruebas en
+    aparatos reales.

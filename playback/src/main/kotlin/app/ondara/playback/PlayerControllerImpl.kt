@@ -92,6 +92,11 @@ class PlayerControllerImpl @Inject constructor(
     private val taste: app.ondara.core.domain.taste.TasteRepository,
     /** Ondara Connect: con un televisor conectado, lo que haría sonar música aquí va allí (decisión 163). */
     private val redirects: PlaybackRedirectSlot,
+    /**
+     * Ondara Connect en el teléfono (ausente en la TV): con un televisor conectado la sesión del sistema lo muestra.
+     * `Provider` porque Connect depende de este controlador: se pide después de construirlo.
+     */
+    remote: java.util.Optional<javax.inject.Provider<app.ondara.core.domain.RemotePlayback>>,
 ) : PlayerController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
@@ -544,6 +549,8 @@ class PlayerControllerImpl @Inject constructor(
         _state.update { it.copy(sleepTimerEndsAtMs = end) }
         sleepJob = scope.launch {
             delay(minutes * 60_000L)
+            // Con un televisor conectado el temporizador lo pausa a él (decisión 171); el teléfono ya estaba callado.
+            redirects.redirect(PlaybackAction.SetPlaying(false))
             player.pause()
             _state.update { it.copy(sleepTimerEndsAtMs = null) }
         }
@@ -1015,6 +1022,14 @@ class PlayerControllerImpl @Inject constructor(
     init {
         scope.launch {
             if (primary == null && runCatching { storage.queue.hasSaved() }.getOrDefault(false)) player
+        }
+        // Con un televisor conectado la notificación, la pantalla de bloqueo y las teclas de volumen son de la TV
+        // (decisión 172) aunque el teléfono no haya sonado: la sesión del sistema tiene que existir.
+        remote.ifPresent { provider ->
+            // Despachado (no inmediato): para entonces este singleton ya existe y Connect puede recibirlo.
+            scope.launch(Dispatchers.Main) {
+                provider.get().session.map { it != null }.distinctUntilChanged().collect { if (it) ensureService() }
+            }
         }
     }
 }

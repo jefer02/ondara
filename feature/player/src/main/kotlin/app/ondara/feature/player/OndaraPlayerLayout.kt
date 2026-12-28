@@ -61,10 +61,16 @@ internal fun OndaraPlayerLayout(
             onPullDown = onCollapse.takeIf { panel.isEmpty() && !fullscreen }, actions = {
             PlayerBottomActions(song, { panel = it }, Color.White) { onNavigate(Nav.AudioEffects) }
             Row {
-                OndaraIconButton(OndaraIcons.Shuffle, "Aleatorio", { onEvent(PlayerEvent.ToggleShuffle) },
-                    tint = if (state.player.shuffle) OndaraTheme.colors.accent else Color.White)
-                OndaraIconButton(OndaraIcons.Repeat, "Repetir", { onEvent(PlayerEvent.CycleRepeat) },
-                    tint = if (state.player.repeatMode == app.ondara.core.model.RepeatMode.OFF) Color.White else OndaraTheme.colors.accent)
+                // Con un televisor conectado se ven atenuados y explican por qué (decisión 171).
+                val remote = state.remote != null
+                val notice = rememberRemoteNotice()
+                val alpha = if (remote) REMOTE_DISABLED_ALPHA else 1f
+                OndaraIconButton(OndaraIcons.Shuffle, "Aleatorio",
+                    { if (remote) notice(RemoteOnly.SHUFFLE_REPEAT) else onEvent(PlayerEvent.ToggleShuffle) },
+                    tint = (if (state.player.shuffle) OndaraTheme.colors.accent else Color.White).copy(alpha = alpha))
+                OndaraIconButton(OndaraIcons.Repeat, "Repetir",
+                    { if (remote) notice(RemoteOnly.SHUFFLE_REPEAT) else onEvent(PlayerEvent.CycleRepeat) },
+                    tint = (if (state.player.repeatMode == app.ondara.core.model.RepeatMode.OFF) Color.White else OndaraTheme.colors.accent).copy(alpha = alpha))
                 OndaraIconButton(OndaraIcons.Add, "Agregar a playlist", { panel = "Playlist" }, tint = Color.White)
             }
         }) {

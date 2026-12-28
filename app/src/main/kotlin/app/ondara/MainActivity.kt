@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -136,6 +137,8 @@ import app.ondara.core.ui.MiniPlayerHeight
 import app.ondara.core.ui.NameDialog
 import app.ondara.core.ui.Nav
 import app.ondara.core.ui.NowPlaying
+import app.ondara.core.domain.RemotePlayback
+import app.ondara.core.domain.displayed
 import app.ondara.core.ui.SpotifyMiniHeight
 import app.ondara.core.ui.ProfileBadge
 import app.ondara.core.ui.SoftBlurArtwork
@@ -144,9 +147,9 @@ import app.ondara.feature.lyrics.CurrentLyricLine
 import app.ondara.feature.lyrics.LyricsPreview
 import app.ondara.feature.lyrics.LyricsView
 import app.ondara.feature.player.LyricsSlots
-import app.ondara.feature.connect.ConnectMiniBar
+import app.ondara.feature.connect.ConnectIdleBar
 import app.ondara.feature.connect.ConnectOverlays
-import app.ondara.feature.connect.isConnected
+import app.ondara.feature.connect.idleOnTv
 import app.ondara.feature.connect.rememberConnectController
 import app.ondara.core.ui.LocalOpenDevices
 import app.ondara.feature.player.PlayerHost
@@ -194,11 +197,13 @@ class AppViewModel @Inject constructor(
     private val accounts: AccountRepository,
     private val sync: SyncRepository,
     private val library: LibraryRepository,
+    remote: RemotePlayback,
 ) : ViewModel() {
     val state: StateFlow<AppUiState> = combine(
         settings.settings,
         themes.themes,
-        player.state.map { Triple(it.current?.id, it.isPlaying, it.current?.thumbnailUrl) }.distinctUntilChanged(),
+        // Con un televisor conectado, la portada de fondo y «sonando» son los de la TV (decisión 169).
+        remote.displayed(player.state).map { Triple(it.current?.id, it.isPlaying, it.current?.thumbnailUrl) }.distinctUntilChanged(),
         accounts.accounts,
     ) { prefs, all, (songId, playing, artwork), linked ->
         AppUiState(
@@ -291,6 +296,12 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var player: PlayerController
 
     @Inject lateinit var video: VideoModeController
+
+    /** Ondara Connect: con un televisor conectado las teclas de volumen mueven el suyo (decisión 174). */
+    @Inject lateinit var remote: RemotePlayback
+
+    /** Última tecla de volumen que movió el de la TV: la interfaz enseña «Volumen de …» un momento. */
+    private var tvVolumeKeyAt by mutableLongStateOf(0L)
 
     private var tracker: JankStats? = null
     private var inPip by mutableStateOf(false)
@@ -403,7 +414,7 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (savedInstanceState == null) handleDeepLink(intent)
-        setContent { OndaraRoot(appViewModel, governor, routes, inPip) { videoVisible.value = it } }
+        setContent { OndaraRoot(appViewModel, governor, routes, inPip, { tvVolumeKeyAt }) { videoVisible.value = it } }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -459,6 +470,16 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_VOLUME_UP -> 1
             KeyEvent.KEYCODE_VOLUME_DOWN -> -1
             else -> 0
+        }
+        // Con un televisor conectado que deja cambiar su volumen, las teclas son suyas (con volumen fijo, el teléfono
+        // sigue con el suyo). En segundo plano lo hace la sesión de Media3, que pasa a ser remota con el de la TV.
+        val tvVolume = remote.session.value?.volume
+        if (tvVolume != null && steps != 0) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                remote.setVolume(tvVolume.level + steps)
+                tvVolumeKeyAt = android.os.SystemClock.uptimeMillis()
+            }
+            return true
         }
         val direct = routes.usbDirect.value
         // Con volumen por hardware, la sesión de Media3 es remota y el sistema lleva las teclas al DAC (con su barra
@@ -520,7 +541,7 @@ private val FULLSCREEN_ROUTES = listOf(
 @Composable
 private fun OndaraRoot(
     viewModel: AppViewModel, governor: AppPerformanceGovernor, routes: AudioRouteMonitor,
-    inPip: Boolean, onVideoVisible: (Boolean) -> Unit,
+    inPip: Boolean, tvVolumeKeyAt: () -> Long, onVideoVisible: (Boolean) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recommended by governor.tier.collectAsStateWithLifecycle()
@@ -575,7 +596,7 @@ private fun OndaraRoot(
                         .windowInsetsPadding(WindowInsets.captionBar)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .imePadding()) {
-                        AppScaffold(theme, state, viewModel, governor, routes, layout, onVideoVisible)
+                        AppScaffold(theme, state, viewModel, governor, routes, layout, tvVolumeKeyAt, onVideoVisible)
                         if (!inPip) AppUpdatePrompt(updateRequest)
                         if (!inPip) WhatsNewPrompt()
                     }
@@ -589,7 +610,7 @@ private fun OndaraRoot(
 @Composable
 private fun AppScaffold(
     theme: ThemeSpec, state: AppUiState, viewModel: AppViewModel, governor: AppPerformanceGovernor,
-    routes: AudioRouteMonitor, layout: WindowLayout, onVideoVisible: (Boolean) -> Unit,
+    routes: AudioRouteMonitor, layout: WindowLayout, tvVolumeKeyAt: () -> Long, onVideoVisible: (Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
     val cupertino = OndaraTheme.cupertinoChrome
@@ -675,17 +696,12 @@ private fun AppScaffold(
         navStyle == NavStyle.BOTTOM_BAR -> 58.dp
         else -> 0.dp
     }
-    // Ondara Connect: mientras la música suena en un televisor, la mini barra y el reproductor son los del televisor.
-    // Si se eligió la TV desde el reproductor completo se sigue viendo el reproductor (el de la TV), como en Spotify.
+    // Ondara Connect: mientras la música suena en un televisor, el reproductor de siempre (mini y completo) muestra lo
+    // que suena allí con «Sonando en …» (decisión 169). Solo si en la TV no suena nada hay una barra propia.
     val connect = rememberConnectController()
-    val tvConnected = connect.isConnected()
-    LaunchedEffect(tvConnected) {
-        if (tvConnected) {
-            if (playerExpanded) connect.openRemote()
-            playerExpanded = false
-        }
-    }
-    val hasPlayer = (state.nowPlaying.songId != null || tvConnected) && !fullscreen
+    val tvIdle = connect.idleOnTv()
+    LaunchedEffect(tvIdle) { if (tvIdle) playerExpanded = false }
+    val hasPlayer = (state.nowPlaying.songId != null || tvIdle) && !fullscreen
     // Lo que las listas deben dejar libre abajo: barra + mini-reproductor + márgenes.
     val miniHeight = when {
         spotify -> SpotifyMiniHeight
@@ -825,7 +841,7 @@ private fun AppScaffold(
                     motion.spring(),
                     label = "miniBottom",
                 )
-                if (tvConnected) ConnectMiniBar(
+                if (tvIdle) ConnectIdleBar(
                     connect,
                     Modifier.align(Alignment.BottomCenter).padding(start = side + if (rail) RailWidth + 1.dp else 0.dp, end = side, bottom = bottom)
                         .then(if (ondara) Modifier.widthIn(max = 600.dp) else Modifier),
@@ -846,7 +862,7 @@ private fun AppScaffold(
                 )
             }
 
-            ConnectOverlays(connect)
+            ConnectOverlays(connect, tvVolumeKeyAt())
 
             if (!fullscreen && spotify && creating) OndaraSheet({ creating = false }, title = "Crear") {
                 MenuAction(OndaraIcons.Add, "Nueva playlist", { creating = false; namingPlaylist = true })

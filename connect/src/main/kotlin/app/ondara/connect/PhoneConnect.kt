@@ -8,13 +8,18 @@ import app.ondara.core.connect.protocol.Event
 import app.ondara.core.connect.protocol.Limits
 import app.ondara.core.connect.protocol.Track
 import app.ondara.core.data.ApplicationScope
+import app.ondara.connect.RemoteDisplay.frozen
+import app.ondara.connect.RemoteDisplay.withPlaying
 import app.ondara.core.domain.PlaybackRedirectSlot
+import app.ondara.core.domain.RemoteSession
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.model.Song
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +35,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Televisor que el teléfono puede elegir. [paired]: ya hay secreto guardado (no hace falta código). */
 data class TvDevice(val id: String, val name: String, val host: String, val port: Int, val paired: Boolean)
@@ -46,7 +53,7 @@ sealed interface PhoneConnectState {
     data class Connected(val tv: TvDevice) : PhoneConnectState
 
     /** Algo salió mal. [message] ya está en español para mostrarlo; [canPair] ofrece volver a emparejar. */
-    data class Failed(val tv: TvDevice, val message: String, val canPair: Boolean = false) : PhoneConnectState
+    data class Failed(val tv: TvDevice, val message: String, val canPair: Boolean = false, val lost: Boolean = false) : PhoneConnectState
 }
 
 /** Lo último que contó la TV. La posición se extrapola con [positionAtMs] (reloj `elapsedRealtime`). */
@@ -73,10 +80,14 @@ class PhoneConnect @Inject constructor(
     private val pairedTvs: PairedTvs,
     private val player: PlayerController,
     redirects: PlaybackRedirectSlot,
+    private val last: LastActiveTv,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow<PhoneConnectState>(PhoneConnectState.Idle)
     private val _remote = MutableStateFlow<RemoteTv?>(null)
+
+    /** Lo que ve la interfaz: lo último de la TV, que se conserva quieto durante una reconexión. */
+    private val _shown = MutableStateFlow<RemoteTv?>(null)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val refs = AtomicInteger(0)
     private val pendingTransfers = mutableSetOf<Int>()
@@ -86,6 +97,10 @@ class PhoneConnect @Inject constructor(
     @Volatile private var job: Job? = null
 
     @Volatile private var reconnecting = false
+
+    /** Reconexión al abrir la app ([resume]): conectado pero invisible hasta saber si la TV está sonando. */
+    @Volatile private var probe: CompletableDeferred<Resume>? = null
+    private val discoveryHolds = AtomicInteger(0)
     private val transferOnConnect = TransferOnConnect()
 
     val state: StateFlow<PhoneConnectState> = _state.asStateFlow()
@@ -93,6 +108,10 @@ class PhoneConnect @Inject constructor(
 
     /** Lo que suena en el televisor mientras la música va allí; `null` si suena en el teléfono. */
     val nowPlaying: StateFlow<TvNowPlaying?> = combine(_state, _remote, TvNowPlaying::of)
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Lo que suena en la TV para el reproductor de siempre del teléfono ([ConnectRemotePlayback]). */
+    val remoteSession: StateFlow<RemoteSession?> = combine(_state, _shown, RemoteDisplay::sessionOf)
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
@@ -114,12 +133,20 @@ class PhoneConnect @Inject constructor(
     /** Televisores encontrados, marcando los emparejados. */
     val found get() = nsd.found
 
-    fun startDiscovery() {
+    fun startDiscovery() = acquireDiscovery()
+
+    fun stopDiscovery() = releaseDiscovery()
+
+    /** La búsqueda la comparten el selector y [ConnectAutoResume]: sigue mientras alguno la use. */
+    fun acquireDiscovery() {
         scope.launch { pairedTvs.load() }
+        discoveryHolds.incrementAndGet()
         nsd.startDiscovery()
     }
 
-    fun stopDiscovery() = nsd.stopDiscovery()
+    fun releaseDiscovery() {
+        if (discoveryHolds.updateAndGet { (it - 1).coerceAtLeast(0) } == 0) nsd.stopDiscovery()
+    }
 
     fun device(tv: FoundTv): TvDevice = TvDevice(tv.id, tv.name, tv.host, tv.port, pairedTvs.devices.value.any { it.id == tv.id })
 
@@ -150,6 +177,10 @@ class PhoneConnect @Inject constructor(
      * local en pausa: desde aquí todo vuelve a sonar en el teléfono.
      */
     fun disconnect(silent: Boolean = false) {
+        // Soltar la TV a propósito: al volver a la app no se recupera sola (decisión 178).
+        if (!silent) last.clear()
+        probe?.complete(Resume.CANCELLED)
+        probe = null
         reconnecting = false
         transferOnConnect.disarm()
         val previous = client
@@ -158,6 +189,7 @@ class PhoneConnect @Inject constructor(
         job?.cancel()
         job = null
         _remote.value = null
+        _shown.value = null
         synchronized(pendingTransfers) { pendingTransfers.clear() }
         if (!silent) _state.value = PhoneConnectState.Idle
     }
@@ -168,6 +200,7 @@ class PhoneConnect @Inject constructor(
 
     /** Olvida un televisor en este teléfono (la TV lo olvida desde sus Ajustes). */
     fun forget(tvId: String) {
+        if (last.id == tvId) last.clear()
         scope.launch {
             val connectedTo = (_state.value as? PhoneConnectState.Connected)?.tv?.id
             if (connectedTo == tvId) disconnect()
@@ -187,17 +220,100 @@ class PhoneConnect @Inject constructor(
     fun skipTo(index: Int) = send { Command.SkipTo(it, index.coerceIn(0, Limits.MAX_INDEX)) }
     fun volume(level: Int) = send { Command.SetVolume(it, level.coerceIn(0, Limits.MAX_VOLUME)) }
 
+    /**
+     * Volumen de la TV desde las teclas del teléfono, la barra del sistema o el deslizador: se ajusta a su máximo y se
+     * refleja al momento (la TV lo confirma con su siguiente `state`). Con volumen fijo no hace nada.
+     */
+    fun setTvVolume(level: Int) {
+        val current = _remote.value?.state?.volume ?: return
+        val target = RemoteDisplay.volumeTarget(current, level) ?: return
+        if (!volume(target)) return
+        _remote.update { it?.copy(state = it.state.copy(volume = current.copy(level = target))) }
+        _shown.value = _remote.value
+    }
+
     fun seek(positionMs: Long) {
         if (send { Command.Seek(it, positionMs.coerceIn(0, Limits.MAX_POSITION_MS)) }) {
             _remote.update { it?.copy(positionMs = positionMs, positionAtMs = now()) }
+            _shown.value = _remote.value
+        }
+    }
+
+    /** Posición de lo que ve la interfaz (extrapolada mientras la TV suena; quieta al reconectar). */
+    fun shownPositionMs(): Long = _shown.value?.positionNow(now()) ?: 0
+
+    /** Fila [queueIndex] de la cola que ve la interfaz (0 = la actual) → índice absoluto en la cola de la TV. */
+    fun skipToShown(queueIndex: Int) {
+        val index = _remote.value?.state?.index?.takeIf { it >= 0 } ?: return
+        if (queueIndex >= 0) skipTo(index + queueIndex)
+    }
+
+    /**
+     * «Escuchar en este teléfono» (decisión 173): la cola de la TV (la actual y lo que viene, solo ids públicos) pasa
+     * al teléfono en la misma posición, sonando o en pausa como allí; la TV se pausa y la sesión se cierra.
+     * Hilo principal (toca el reproductor).
+     */
+    fun takeBack() {
+        val shown = _remote.value ?: _shown.value
+        val plan = TakeBack.of(shown?.state, shown?.positionNow(now()) ?: 0)
+        val tvName = _state.value.targetTv?.name
+        pause()
+        // Primero se cierra la sesión: si no, el reproductor mandaría la cola de vuelta a la TV.
+        disconnect()
+        when {
+            plan != null -> {
+                player.play(plan.songs, plan.startIndex)
+                if (plan.positionMs > 0) player.seekTo(plan.positionMs)
+                if (!plan.playing) player.pauseHere()
+            }
+            shown?.state?.track != null && tvName != null ->
+                _notices.tryEmit("Lo que suena en $tvName es de un servidor propio: no se puede seguir en el teléfono.")
+        }
+    }
+
+    /**
+     * Vuelve a conectar con [tv] al abrir la app **sin transferir** (decisión 178): si allí suena algo y el teléfono
+     * está callado, se adopta; si no, se suelta sin que la interfaz cambie. Nunca empareja: sin secreto no lo intenta.
+     */
+    suspend fun resume(tv: TvDevice): Resume {
+        val start = _state.value
+        if (start !is PhoneConnectState.Idle && start !is PhoneConnectState.Failed) return Resume.CANCELLED
+        val key = pairedTvs.key(tv.id) ?: return Resume.UNREACHABLE
+        val outcome = CompletableDeferred<Resume>()
+        withContext(Dispatchers.Main) {
+            disconnect(silent = true)
+            probe = outcome
+            job = scope.launch(Dispatchers.IO) { run(tv.copy(paired = true), key, pair = false) }
+        }
+        val result = try {
+            withTimeoutOrNull(PROBE_TIMEOUT_MS) { outcome.await() }
+        } catch (cancelled: CancellationException) {
+            // La app pasó a segundo plano a mitad: no se deja una conexión invisible abierta.
+            scope.launch(Dispatchers.Main) { if (probe === outcome) disconnect(silent = true) }
+            throw cancelled
+        }
+        return result ?: run {
+            if (probe === outcome) withContext(Dispatchers.Main) { disconnect(silent = true) }
+            Resume.UNREACHABLE
         }
     }
 
     /** Órdenes del reproductor del teléfono desviadas al televisor ([ConnectRedirector]). */
     private fun sendRedirected(command: Command): Boolean {
         val sent = send { command.withRef(it) }
-        if (sent && command is Command.Seek) _remote.update { it?.copy(positionMs = command.positionMs, positionAtMs = now()) }
-        return sent
+        if (!sent) return false
+        // Botones optimistas (decisión 177): se ve al momento; el siguiente `state` de la TV manda.
+        val optimistic: ((RemoteTv) -> RemoteTv)? = when (command) {
+            is Command.Seek -> { tv -> tv.copy(positionMs = command.positionMs, positionAtMs = now()) }
+            is Command.Play -> { tv -> tv.withPlaying(true, now()) }
+            is Command.Pause -> { tv -> tv.withPlaying(false, now()) }
+            else -> null
+        }
+        optimistic?.let { change ->
+            _remote.update { it?.let(change) }
+            _shown.value = _remote.value
+        }
+        return true
     }
 
     /** Escribe en Buscar del televisor. `false` si el texto no es válido o no hay conexión. */
@@ -249,12 +365,12 @@ class PhoneConnect @Inject constructor(
         }
     }
 
-    private suspend fun run(tv: TvDevice, key: ByteArray?) {
+    private suspend fun run(tv: TvDevice, key: ByteArray?, pair: Boolean = true) {
         val listener = Listener(tv)
         val created = ConnectClient(identity.id, identity.name("Teléfono"), listener)
         listener.owner = created
         client = created
-        created.connect(tv.host, tv.port, key, tv.id, pair = true)
+        created.connect(tv.host, tv.port, key, tv.id, pair = pair)
     }
 
     private inner class Listener(private val tv: TvDevice) : ConnectClient.Listener {
@@ -263,7 +379,7 @@ class PhoneConnect @Inject constructor(
         private val current get() = owner != null && client === owner
 
         override fun onPairingShown(tvId: String, tvName: String, expiresInMs: Long) {
-            if (!current) return
+            if (!current || probe != null) return
             _state.value = PhoneConnectState.AwaitingCode(tv.copy(name = tvName), now() + expiresInMs)
         }
 
@@ -275,15 +391,17 @@ class PhoneConnect @Inject constructor(
         }
 
         override fun onAuthenticated(tvId: String, tvName: String) {
-            if (!current) return
+            if (!current || probe != null) return
             reconnecting = false
             val connected = tv.copy(name = tvName, paired = true)
+            last.save(connected)
             _state.value = PhoneConnectState.Connected(connected)
             if (transferOnConnect.consume()) scope.launch(Dispatchers.Main) { startSession(connected) }
         }
 
         override fun onEvent(event: Event) {
             if (!current) return
+            probe?.let { pending -> return decideProbe(pending, event) }
             when (event) {
                 is Event.State -> _remote.value = RemoteTv(event, event.positionMs, now())
                 is Event.Position -> _remote.update {
@@ -291,6 +409,27 @@ class PhoneConnect @Inject constructor(
                 }
                 is Event.Ack -> onAck(event)
                 is Event.Error -> Unit
+            }
+            if (event is Event.State || event is Event.Position) _shown.value = _remote.value
+        }
+
+        /** Primer `state` tras [resume]: adoptar lo que suena en la TV o soltarla sin que se note. */
+        private fun decideProbe(pending: CompletableDeferred<Resume>, event: Event) {
+            if (event !is Event.State) return
+            probe = null
+            if (ResumePolicy.adopt(event, player.state.value.isPlayingOrBuffering)) {
+                _remote.value = RemoteTv(event, event.positionMs, now())
+                _shown.value = _remote.value
+                last.save(tv)
+                _state.value = PhoneConnectState.Connected(tv)
+                pending.complete(Resume.ADOPTED)
+            } else {
+                pending.complete(Resume.NOT_PLAYING)
+                scope.launch(Dispatchers.Main) {
+                    if (client === owner) disconnect(silent = true)
+                    // La TV responde pero no suena nada: el aviso del corte ya no vale, la música sigue aquí.
+                    if ((_state.value as? PhoneConnectState.Failed)?.lost == true) _state.value = PhoneConnectState.Idle
+                }
             }
         }
 
@@ -308,18 +447,27 @@ class PhoneConnect @Inject constructor(
             if (!current) return
             val wasConnected = _state.value is PhoneConnectState.Connected
             client = null
+            val lastSeen = _remote.value
             _remote.value = null
             if (reason.code == ErrorCode.UNPAIRED || reason.code == ErrorCode.BAD_AUTH) {
                 scope.launch { runCatching { pairedTvs.forget(tv.id) } }
             }
+            // Una reconexión al abrir la app que no llegó a nada no cambia la interfaz.
+            probe?.let { pending ->
+                probe = null
+                pending.complete(Resume.UNREACHABLE)
+                return
+            }
             // Un corte de red con la sesión abierta se reintenta una vez (cambio de Wi-Fi, TV que despierta).
             if (wasConnected && reason.code == ClientClose.NETWORK && !reconnecting) {
                 reconnecting = true
+                _shown.value = lastSeen?.frozen(now())
                 _state.value = PhoneConnectState.Connecting(tv, reconnecting = true)
                 job = scope.launch(Dispatchers.IO) {
                     delay(RECONNECT_DELAY_MS)
                     val key = pairedTvs.key(tv.id)
                     if (key == null) {
+                        _shown.value = null
                         _state.value = PhoneConnectState.Failed(tv, closeMessage(reason, tv), canPair = true)
                     } else {
                         run(tv, key)
@@ -327,11 +475,14 @@ class PhoneConnect @Inject constructor(
                 }
                 return
             }
+            // Falló el reintento tras un corte: [ConnectAutoResume] seguirá probando mientras la app esté a la vista.
+            val lost = reconnecting && reason.code == ClientClose.NETWORK
             reconnecting = false
+            _shown.value = null
             _state.value = if (reason.code == ClientClose.CLOSED) {
                 PhoneConnectState.Idle
             } else {
-                PhoneConnectState.Failed(tv, closeMessage(reason, tv), canPair = reason.code in REPAIRABLE)
+                PhoneConnectState.Failed(tv, closeMessage(reason, tv), canPair = reason.code in REPAIRABLE, lost = lost)
             }
         }
     }
@@ -348,6 +499,7 @@ class PhoneConnect @Inject constructor(
 
     companion object {
         private const val RECONNECT_DELAY_MS = 2_000L
+        private const val PROBE_TIMEOUT_MS = 10_000L
         private val REPAIRABLE = setOf(ErrorCode.UNPAIRED, ErrorCode.BAD_AUTH, ErrorCode.BAD_CODE, ErrorCode.EXPIRED, ErrorCode.CANCELLED)
 
         /** Cola transferible: solo canciones con id público, centrada en la actual. `null` si no queda nada. */

@@ -75,7 +75,7 @@ internal fun OndaraMiniPlayer(
                 SongLines(song, offset)
             }
             Spacer(Modifier.width(4.dp))
-            LocalOpenDevices.current?.let { OndaraIconButton(OndaraIcons.Cast, DEVICES_LABEL, it, size = 19.dp) }
+            DevicesButton(size = 19.dp)
             MiniPlayButton(player.isPlayingOrBuffering, onToggle, playModifier)
             OndaraIconButton(OndaraIcons.Next, "Siguiente", onNext, size = 19.dp, enabled = player.canSkipNext, haptic = true)
         }
@@ -116,8 +116,13 @@ private fun SongLines(song: Song, offset: () -> Float) {
         alpha = (1f - abs(position) * 1.5f).coerceIn(0f, 1f)
     }) {
         Text(song.title, style = OndaraTheme.type.miniTitle, maxLines = 1)
+        val device = LocalPlaybackDevice.current
         val subtitle = miniSubtitle(song.artistLine, song.album?.title)
-        if (subtitle.isNotBlank()) Text(subtitle, style = OndaraTheme.type.miniSubtitle,
-            color = OndaraTheme.colors.onMuted, maxLines = 1)
+        // Con la música en otro aparato, la segunda línea dice dónde suena (como Spotify).
+        if (device != null) {
+            PlaybackDeviceLabel(device)
+        } else if (subtitle.isNotBlank()) {
+            Text(subtitle, style = OndaraTheme.type.miniSubtitle, color = OndaraTheme.colors.onMuted, maxLines = 1)
+        }
     }
 }

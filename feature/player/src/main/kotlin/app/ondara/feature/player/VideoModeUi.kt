@@ -62,8 +62,9 @@ import kotlinx.coroutines.delay
 private const val VIDEO_FADE_MS = 300
 private const val NOTICE_MS = 2_500L
 
+// Con un televisor conectado el vídeo del teléfono no se ofrece: la música (y su vídeo) es de la TV.
 private val PlayerUiState.offersMusicVideo: Boolean
-    get() = videoAvailable && player.current?.isMusicVideo() == true
+    get() = remote == null && videoAvailable && player.current?.isMusicVideo() == true
 
 internal val PlayerUiState.showMusicVideo: Boolean
     get() = offersMusicVideo && when (val mode = videoMode) {
