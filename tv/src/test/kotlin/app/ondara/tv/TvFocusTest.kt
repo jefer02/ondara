@@ -183,13 +183,15 @@ class TvFocusTest {
         compose.onNode(isFocused()).assertExists()
     }
 
-    @Test fun pantallasSinContenidoDejanElFocoEnLaBarra() {
+    @Test fun okEnLaBarraEntraEnLaPantallaYAtrasVuelveALaBarra() {
         compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
         compose.waitForIdle()
         back()
         press(Key.DirectionDown, 2)
         assertFocused("Videos")
         press(Key.DirectionCenter)
+        assertFocused("Ver video")
+        back()
         assertFocused("Videos")
         press(Key.DirectionRight)
         compose.onNode(isFocused()).assertExists()

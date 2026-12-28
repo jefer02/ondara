@@ -59,7 +59,6 @@ import androidx.compose.runtime.mutableStateOf
 import app.ondara.core.model.AlbumPage
 import app.ondara.core.model.ArtistPage
 import app.ondara.core.model.HomeShelf
-import app.ondara.core.model.MusicVideoType
 import app.ondara.core.model.PlaylistPage
 import app.ondara.core.model.PlaylistSource
 import app.ondara.core.model.SavedItem
@@ -391,7 +390,7 @@ private fun TestDetail(ref: TvDetailRef, stack: TvBrowseStack, back: () -> Unit,
     TvDetailContent(sampleDetail(ref), actions)
 }
 
-private fun sampleVideo(i: Int) = sampleSong(i).copy(id = "video-$i", videoType = MusicVideoType.OFFICIAL_VIDEO, durationSec = 241)
+private fun sampleSearchVideo(i: Int) = sampleSong(i).copy(id = "video-$i", videoType = MusicVideoType.OFFICIAL_VIDEO, durationSec = 241)
 
 internal fun sampleAlbum(i: Int) = Album("album-$i", titles[(i + 5) % titles.size], listOf(ArtistRef("artista-${i % artists.size}", artists[i % artists.size])), year = 2020 + i % 5, thumbnailUrl = TestCovers.url(i + 40))
 internal fun sampleArtist(i: Int) = Artist("artista-$i", artists[i % artists.size], TestCovers.url(i + 60), subscribers = "${i + 1},2 M suscriptores")
@@ -429,7 +428,7 @@ internal fun sampleResults(query: String) = TvSearchPanel(
     results = TvSearchResults.build(
         mapOf(
             TvResultKind.SONGS to TvRowLoad.Done(List(10) { MusicItem.SongItem(sampleSong(it)) }),
-            TvResultKind.VIDEOS to TvRowLoad.Done(List(6) { MusicItem.SongItem(sampleVideo(it + 100)) }),
+            TvResultKind.VIDEOS to TvRowLoad.Done(List(6) { MusicItem.SongItem(sampleSearchVideo(it + 100)) }),
             TvResultKind.ALBUMS to TvRowLoad.Done(List(8) { MusicItem.AlbumItem(sampleAlbum(it)) }),
             TvResultKind.ARTISTS to TvRowLoad.Done(List(6) { MusicItem.ArtistItem(sampleArtist(it)) }),
             TvResultKind.PLAYLISTS to TvRowLoad.Done(List(6) { MusicItem.PlaylistItem(samplePlaylist(it)) }),
