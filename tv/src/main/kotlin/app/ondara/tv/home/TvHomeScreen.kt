@@ -1,5 +1,6 @@
 package app.ondara.tv.home
 
+import app.ondara.tv.rememberRevealTopOnFocus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import app.ondara.tv.LocalTvNavigate
+import app.ondara.tv.TvRoutes
 
 @Composable
 fun TvHomeScreen(onContentReady: () -> Unit, onMessage: (String) -> Unit, viewModel: TvHomeViewModel = hiltViewModel()) {
@@ -76,6 +79,7 @@ fun TvHomeContent(state: TvHomeState, onPlay: (MusicItem) -> Unit, onRetry: () -
     val memory = rememberTvFocusMemory()
     val list = rememberLazyListState()
     val featured = state.featured
+    val revealTop = rememberRevealTopOnFocus(list)
     val tint = rememberArtworkPalette(featured?.artworkUrl)?.dominant
     val ready = state.shelves.isNotEmpty() || state.error != null || !state.loading
     LaunchedEffect(ready) { if (ready) onContentReady() }
@@ -101,7 +105,14 @@ fun TvHomeContent(state: TvHomeState, onPlay: (MusicItem) -> Unit, onRetry: () -
                 ) {
                     if (featured != null) {
                         item(key = "hero") {
-                            Hero(featured, onPlay = { onPlay(featured) }, modifier = Modifier.rememberFocus(memory, HERO_KEY))
+                            val navigate = LocalTvNavigate.current
+                            Hero(
+                                featured,
+                                playing = state.featuredPlaying,
+                                onPlay = { if (state.featuredPlaying) navigate(TvRoutes.NOW) else onPlay(featured) },
+                                modifier = Modifier.rememberFocus(memory, HERO_KEY),
+                                containerModifier = revealTop,
+                            )
                         }
                     }
                     items(state.shelves, key = { it.key }) { shelf ->
@@ -129,12 +140,12 @@ const val HERO_KEY = "hero/play"
  * Va en una capa fuera de pantalla: se pinta una vez y al desplazar la lista solo se mueve la textura.
  */
 @Composable
-private fun Hero(item: MusicItem, onPlay: () -> Unit, modifier: Modifier = Modifier) {
+private fun Hero(item: MusicItem, playing: Boolean, onPlay: () -> Unit, modifier: Modifier = Modifier, containerModifier: Modifier = Modifier) {
     // El destacado y la primera fila caben juntos en 540 dp: al bajar a la primera fila nada se desplaza.
     val size = 180.dp
     val px = with(LocalDensity.current) { size.roundToPx() }
     val colors = OndaraTheme.colors
-    Box(Modifier.fillMaxWidth()) {
+    Box(containerModifier.fillMaxWidth()) {
         HeroBackdrop(item.artworkUrl, Modifier.matchParentSize())
         Row(
             Modifier
@@ -148,7 +159,7 @@ private fun Hero(item: MusicItem, onPlay: () -> Unit, modifier: Modifier = Modif
             Spacer(Modifier.width(36.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "PARA ESCUCHAR AHORA",
+                    if (playing) "SONANDO AHORA" else "PARA ESCUCHAR AHORA",
                     style = TvTheme.type.label.copy(letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.onBackground.copy(alpha = 0.78f),
                 )
@@ -159,7 +170,11 @@ private fun Hero(item: MusicItem, onPlay: () -> Unit, modifier: Modifier = Modif
                     Text(it, style = TvTheme.type.headline, color = colors.onBackground.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(24.dp))
-                TvButton("Reproducir", onPlay, modifier, icon = OndaraIcons.Play)
+                if (playing) {
+                    TvButton("Ver reproductor", onPlay, modifier, icon = OndaraIcons.Headphones)
+                } else {
+                    TvButton("Reproducir", onPlay, modifier, icon = OndaraIcons.Play)
+                }
             }
         }
     }

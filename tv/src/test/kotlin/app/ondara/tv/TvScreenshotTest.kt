@@ -77,6 +77,11 @@ class TvScreenshotTest(private val tier: PerformanceTier) {
         shot("inicio_destacado")
     }
 
+    @Test fun inicioConLoQueSuena() {
+        compose.setContent { TestTvApp(tier, sampleHome().copy(featuredPlaying = true), reduceMotion = false) }
+        shot("inicio_sonando")
+    }
+
     @Test fun barraLateralAbierta() {
         compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
         compose.waitForIdle()

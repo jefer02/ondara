@@ -7,11 +7,13 @@ import app.ondara.core.domain.AccountRepository
 import app.ondara.core.domain.CatalogRepository
 import app.ondara.core.domain.LibraryRepository
 import app.ondara.core.domain.PersonalRepository
+import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
 import app.ondara.core.model.HomeFeed
 import app.ondara.core.model.MusicItem
 import app.ondara.core.model.PersonalHome
 import app.ondara.core.model.Playlist
+import app.ondara.core.model.Song
 import app.ondara.core.model.PlaylistSource
 import app.ondara.tv.TvPlayActions
 import app.ondara.tv.accounts.TvAccountSession
@@ -43,6 +45,8 @@ data class TvHomeState(
     /** Sin datos y sin red: estado "sin internet" con reintento. */
     val error: String? = null,
     val featured: MusicItem? = null,
+    /** El destacado es lo que suena ahora: el cartel dice «Sonando ahora» y su botón abre «Reproduciendo». */
+    val featuredPlaying: Boolean = false,
     val shelves: List<TvShelf> = emptyList(),
 )
 
@@ -64,6 +68,7 @@ class TvHomeViewModel @Inject constructor(
     personal: PersonalRepository,
     accounts: AccountRepository,
     session: TvAccountSession,
+    player: PlayerController,
     private val actions: TvPlayActions,
 ) : ViewModel() {
     private val refresh = MutableStateFlow(0)
@@ -96,7 +101,8 @@ class TvHomeViewModel @Inject constructor(
         library.history(HISTORY).map { songs -> songs.distinctBy { it.id }.take(ROW_MAX).map(MusicItem::SongItem) },
         personalHome,
         accountPlaylists,
-    ) { feed, recent, personal, playlists -> build(feed, recent, personal, playlists) }
+        player.state.map { it.current }.distinctUntilChanged(),
+    ) { feed, recent, personal, playlists, current -> build(feed, recent, personal, playlists, current) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TvHomeState())
 
     fun retry() {
@@ -127,6 +133,7 @@ class TvHomeViewModel @Inject constructor(
             recent: List<MusicItem>,
             personal: PersonalHome? = null,
             playlists: List<Playlist> = emptyList(),
+            current: Song? = null,
         ): TvHomeState {
             val home = when (feed) {
                 is Resource.Success -> feed.data
@@ -147,12 +154,15 @@ class TvHomeViewModel @Inject constructor(
                     shelf("feed-$index-${row.title}", row.title, row.items)
                 }
             }.take(MAX_ROWS)
-            val featured = recent.firstOrNull() ?: forYou.firstOrNull() ?: home?.shelves?.firstNotNullOfOrNull { shelf ->
+            // Lo que suena (puesto aquí, desde el teléfono o desde otra pantalla) manda sobre el historial: el
+            // historial solo se apunta tras un rato de escucha y el cartel enseñaría la canción anterior.
+            val playing = current?.let(MusicItem::SongItem)
+            val featured = playing ?: recent.firstOrNull() ?: forYou.firstOrNull() ?: home?.shelves?.firstNotNullOfOrNull { shelf ->
                 shelf.items.firstOrNull { it is MusicItem.SongItem }
             }
             val loading = feed is Resource.Loading && shelves.isEmpty()
             val error = (feed as? Resource.Error)?.message?.takeIf { shelves.isEmpty() }
-            return TvHomeState(loading = loading, error = error, featured = featured, shelves = shelves)
+            return TvHomeState(loading = loading, error = error, featured = featured, featuredPlaying = playing != null, shelves = shelves)
         }
     }
 }

@@ -388,6 +388,35 @@ class TvFocusTest {
         assertEquals(0f, list.config[SemanticsProperties.VerticalScrollAxisRange].value(), 0.5f)
     }
 
+    private fun assertListAtTop(screen: String) {
+        val list = compose.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode()
+        assertEquals("$screen sigue cortado por arriba", 0f, list.config[SemanticsProperties.VerticalScrollAxisRange].value(), 0.5f)
+    }
+
+    @Test fun alSubirAlCartelDeInicioSeVeEntero() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
+        compose.waitForIdle()
+        assertFocused("Reproducir")
+        press(Key.DirectionDown, 2)
+        press(Key.DirectionUp, 2)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertFocused("Reproducir")
+        assertListAtTop("Inicio")
+    }
+
+    @Test fun alSubirAlCartelDeVideosSeVeEntero() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), initial = TvRoutes.VIDEOS) }
+        compose.waitForIdle()
+        assertFocused("Ver video")
+        press(Key.DirectionDown, 2)
+        press(Key.DirectionUp, 2)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertFocused("Ver video")
+        assertListAtTop("Videos")
+    }
+
     @Test fun siLaColaSeVaciaVuelveAInicioSinPerderElFoco() {
         var player by mutableStateOf<PlayerState?>(samplePlayer())
         val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)

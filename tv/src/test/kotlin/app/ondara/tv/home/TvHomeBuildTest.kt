@@ -55,4 +55,12 @@ class TvHomeBuildTest {
         assertEquals("Tus playlists", row.title)
         assertEquals(playlists.map(MusicItem::PlaylistItem), row.items)
     }
+
+    @Test fun loQueSuenaMandaSobreElHistorialEnElDestacado() {
+        val quiet = TvHomeViewModel.build(Resource.Success(feed, fromCache = false), listOf(item(1)), personal)
+        assertTrue(!quiet.featuredPlaying)
+        val playing = TvHomeViewModel.build(Resource.Success(feed, fromCache = false), listOf(item(1)), personal, current = song(42))
+        assertEquals(item(42), playing.featured)
+        assertTrue(playing.featuredPlaying)
+    }
 }

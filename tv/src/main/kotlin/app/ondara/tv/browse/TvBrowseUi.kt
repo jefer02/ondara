@@ -1,5 +1,6 @@
 package app.ondara.tv.browse
 
+import app.ondara.tv.rememberRevealTopOnFocus
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -273,6 +274,7 @@ fun TvDetailContent(state: TvDetailState, actions: TvDetailActions, modifier: Mo
     val memory = rememberTvFocusMemory()
     val list = rememberLazyListState()
     val firstShelf = state.shelves.firstOrNull()
+    val revealTop = rememberRevealTopOnFocus(list)
     // Fondo teñido por la portada, como Inicio (el nivel visual decide si deriva, queda fijo o es negro).
     val tint = rememberArtworkPalette(state.artworkUrl)?.dominant
     TvBackdrop(tint) {
@@ -292,7 +294,7 @@ fun TvDetailContent(state: TvDetailState, actions: TvDetailActions, modifier: Mo
                 contentPadding = PaddingValues(bottom = TvSpacing.safeVertical + 40.dp),
             ) {
                 item(key = "header", contentType = "header") {
-                    DetailHeader(state, actions, memory)
+                    Box(revealTop) { DetailHeader(state, actions, memory) }
                 }
                 when {
                     state.loading -> items(SKELETON_ROWS) { SongSkeleton() }

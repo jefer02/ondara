@@ -1,5 +1,6 @@
 package app.ondara.tv.videos
 
+import app.ondara.tv.rememberRevealTopOnFocus
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +75,7 @@ fun TvVideosScreen(onContentReady: () -> Unit, viewModel: TvVideosViewModel = hi
 fun TvVideosContent(state: TvVideosState, onPlay: (TvVideoRow, Int) -> Unit, onRetry: () -> Unit, onContentReady: () -> Unit) {
     val memory = rememberTvFocusMemory()
     val list = rememberLazyListState()
+    val revealTop = rememberRevealTopOnFocus(list)
     val featured = state.featured
     val featuredRow = state.featuredRow
     val tint = rememberArtworkPalette(featured?.thumbnailUrl)?.dominant
@@ -104,6 +106,7 @@ fun TvVideosContent(state: TvVideosState, onPlay: (TvVideoRow, Int) -> Unit, onR
                                 featured,
                                 onPlay = { onPlay(featuredRow, featuredRow.videos.indexOf(featured).coerceAtLeast(0)) },
                                 modifier = Modifier.rememberFocus(memory, VIDEO_HERO_KEY),
+                                containerModifier = revealTop,
                             )
                         }
                     }
@@ -134,9 +137,9 @@ const val VIDEO_HERO_KEY = "videos/hero"
  * máscaras en una capa fuera de pantalla (como el cartel de Inicio): al desplazar la lista solo se mueve una textura.
  */
 @Composable
-private fun VideoHero(video: Song, onPlay: () -> Unit, modifier: Modifier = Modifier) {
+private fun VideoHero(video: Song, onPlay: () -> Unit, modifier: Modifier = Modifier, containerModifier: Modifier = Modifier) {
     val colors = OndaraTheme.colors
-    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT)) {
+    Box(containerModifier.fillMaxWidth().height(HERO_HEIGHT)) {
         HeroImage(video.thumbnailUrl, Modifier.align(Alignment.TopEnd))
         Column(
             Modifier
