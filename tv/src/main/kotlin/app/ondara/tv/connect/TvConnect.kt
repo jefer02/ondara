@@ -217,6 +217,8 @@ class TvConnect @Inject constructor(
             is Command.SetVolume -> setVolume(command.level)
             is Command.PlayMedia -> playMedia(command)
             is Command.Transfer -> transfer(command)
+            is Command.QueueAdd -> null.also { player.addToQueue(command.items.map { it.toSong() }) }
+            is Command.QueueNext -> queueNext(command.items.map { it.toSong() })
             is Command.SearchText -> null.also {
                 // Buscar se abre sola al llegar texto (TvSearchEntryViewModel) y no lo pierde si aún no estaba abierta.
                 inbox.post(command.text.trim())
@@ -262,9 +264,26 @@ class TvConnect @Inject constructor(
         return if (playActions.play(item)) null else ErrorCode.NOT_FOUND
     }
 
+    /** «Reproducir a continuación» desde el teléfono: las pistas, en su orden, justo después de la actual. */
+    private fun queueNext(songs: List<app.ondara.core.model.Song>): String? {
+        if (player.state.value.current == null) {
+            player.play(songs)
+        } else {
+            // Cada una se inserta tras la actual: al revés quedan en su orden.
+            songs.asReversed().forEach(player::playNext)
+        }
+        return null
+    }
+
     private suspend fun transfer(command: Command.Transfer): String? {
         val requestedAt = SystemClock.uptimeMillis()
         val songs = command.items.map { it.toSong() }
+        if (command.radio) {
+            // Una radio pedida en el teléfono: la TV arma la suya con su propio reproductor, igual que allí.
+            player.startRadio(songs.first())
+            _openPlayer.tryEmit(requestedAt)
+            return null
+        }
         player.play(songs, command.index)
         if (command.positionMs > 0) player.seekTo(command.positionMs)
         _openPlayer.tryEmit(requestedAt)

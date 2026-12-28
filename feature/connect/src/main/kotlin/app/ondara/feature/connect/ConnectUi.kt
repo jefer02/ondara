@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -84,50 +86,74 @@ class ConnectController internal constructor(internal val viewModel: ConnectView
 @Composable
 fun rememberConnectController(viewModel: ConnectViewModel = hiltViewModel()): ConnectController = remember(viewModel) { ConnectController(viewModel) }
 
-/** `true` mientras el teléfono controla un televisor: la app cambia su mini-reproductor por [ConnectMiniBar]. */
+/**
+ * `true` mientras la música va al televisor (conectado, o reconectando tras un corte): la app cambia su
+ * mini-reproductor por [ConnectMiniBar] y su reproductor completo por el del televisor ([ConnectRemoteScreen]).
+ */
 @Composable
 fun ConnectController.isConnected(): Boolean {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    return state is PhoneConnectState.Connected
+    val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
+    return nowPlaying != null
 }
 
 /**
- * Mini barra mientras se controla la TV: lo que suena allí, play/pausa y el botón de dispositivos resaltado. Tocarla
- * abre el mando. Misma altura que el mini-reproductor normal para no mover las listas.
+ * Mini barra mientras la música suena en la TV: portada y título de lo que suena allí, «Sonando en …» con el icono
+ * de dispositivo resaltado, play/pausa del televisor y el progreso en vivo. Tocarla abre el reproductor del
+ * televisor. Misma altura que el mini-reproductor normal para no mover las listas.
  */
 @Composable
 fun ConnectMiniBar(controller: ConnectController, modifier: Modifier = Modifier) {
-    val state by controller.viewModel.state.collectAsStateWithLifecycle()
-    val remote by controller.viewModel.remote.collectAsStateWithLifecycle()
-    val tv = (state as? PhoneConnectState.Connected)?.tv ?: return
-    val track = remote?.state?.track
+    val nowPlaying by controller.viewModel.nowPlaying.collectAsStateWithLifecycle()
+    val current = nowPlaying ?: return
+    val tv = current.tv
+    val track = current.track
     val colors = OndaraTheme.colors
     GlassSurface(
         modifier.fillMaxWidth().height(MINI_HEIGHT)
-            .pressable(onClickLabel = "Abrir el mando del televisor", onClick = controller::openRemote),
+            .pressable(onClickLabel = "Abrir el reproductor del televisor", onClick = controller::openRemote),
         shape = RoundedCornerShape(18.dp),
     ) {
-        Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Artwork(track?.artworkUrl, Modifier.size(42.dp), shape = RoundedCornerShape(6.dp), sizePx = 240)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(track?.title?.ifBlank { null } ?: "Nada sonando", style = OndaraTheme.type.bodyStrong, maxLines = 1)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(OndaraIcons.Cast, null, tint = colors.accent, size = 14.dp)
-                    Spacer(Modifier.width(4.dp))
-                    Text(tv.name, style = OndaraTheme.type.caption, color = colors.accent, maxLines = 1)
+        Box(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(track?.artworkUrl, Modifier.size(42.dp), shape = RoundedCornerShape(6.dp), sizePx = 240, contentDescription = null)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        track?.title?.ifBlank { null } ?: if (current.received) "Nada sonando" else "Conectando con ${tv.name}…",
+                        style = OndaraTheme.type.bodyStrong,
+                        maxLines = 1,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(OndaraIcons.Cast, null, tint = colors.accent, size = 14.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(current.label, style = OndaraTheme.type.caption, color = colors.accent, maxLines = 1)
+                    }
                 }
+                OndaraIconButton(OndaraIcons.Cast, "${current.label}. Cambiar de dispositivo", controller::openDevices, tint = colors.accent, size = 20.dp)
+                val playing = current.playing
+                OndaraIconButton(
+                    if (playing) OndaraIcons.Pause else OndaraIcons.Play,
+                    if (playing) "Pausar en ${tv.name}" else "Reproducir en ${tv.name}",
+                    { if (playing) controller.viewModel.pause() else controller.viewModel.play() },
+                    enabled = track != null && !current.reconnecting,
+                    haptic = true,
+                )
             }
-            OndaraIconButton(OndaraIcons.Cast, "Conectado a ${tv.name}. Cambiar de dispositivo", controller::openDevices, tint = colors.accent, size = 20.dp)
-            val playing = remote?.state?.playing == true
-            OndaraIconButton(
-                if (playing) OndaraIcons.Pause else OndaraIcons.Play,
-                if (playing) "Pausar en el televisor" else "Reproducir en el televisor",
-                { if (playing) controller.viewModel.pause() else controller.viewModel.play() },
-                enabled = track != null,
-                haptic = true,
-            )
+            if (track != null) RemoteProgress(current.remote, Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp))
         }
+    }
+}
+
+/** Progreso en vivo (extrapolado entre avisos de la TV). Solo se redibuja la línea, no la barra entera. */
+@Composable
+private fun RemoteProgress(remote: RemoteTv?, modifier: Modifier = Modifier) {
+    val position = rememberRemotePosition(remote)
+    val duration = remote?.state?.durationMs ?: 0
+    val played = OndaraTheme.colors.accent
+    val rest = OndaraTheme.colors.onMuted.copy(alpha = 0.25f)
+    Canvas(modifier.fillMaxWidth().height(2.dp)) {
+        drawRect(rest)
+        if (duration > 0) drawRect(played, size = Size(size.width * (position().toFloat() / duration).coerceIn(0f, 1f), size.height))
     }
 }
 
@@ -143,17 +169,19 @@ fun ConnectOverlays(controller: ConnectController) {
             if (snackbar != null) snackbar.show(text) else Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         }
     }
-    // Al conectarse abre el mando; al desconectarse lo cierra.
+    val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
+    // Al conectarse se cierra la hoja y se sigue donde se estaba (como Spotify): lo que se toque ya suena en la TV.
+    // La app abre el reproductor del televisor si se eligió desde el reproductor completo. Al soltarla se cierra.
     LaunchedEffect(state is PhoneConnectState.Connected) {
-        if (state is PhoneConnectState.Connected) {
-            controller.sheetOpen = false
-            controller.remoteOpen = true
-        } else if (state is PhoneConnectState.Idle) {
-            controller.remoteOpen = false
-        }
+        if (state is PhoneConnectState.Connected) controller.sheetOpen = false
     }
-    if (controller.remoteOpen && state is PhoneConnectState.Connected) {
-        ConnectRemoteScreen(viewModel, (state as PhoneConnectState.Connected).tv, onClose = { controller.remoteOpen = false }, onDevices = controller::openDevices)
+    LaunchedEffect(nowPlaying == null) {
+        if (nowPlaying == null) controller.remoteOpen = false
+    }
+    nowPlaying?.let { current ->
+        if (controller.remoteOpen) {
+            ConnectRemoteScreen(viewModel, current, onClose = { controller.remoteOpen = false }, onDevices = controller::openDevices)
+        }
     }
     val awaiting = state as? PhoneConnectState.AwaitingCode
     when {
@@ -179,7 +207,7 @@ private fun DevicesSheet(viewModel: ConnectViewModel, state: PhoneConnectState, 
     }
     val colors = OndaraTheme.colors
     val spacing = OndaraTheme.spacing
-    val connectedTv = (state as? PhoneConnectState.Connected)?.tv
+    val connectedTv = (state as? PhoneConnectState.Connected)?.tv ?: (state as? PhoneConnectState.Connecting)?.takeIf { it.reconnecting }?.tv
     OndaraSheet(onDismiss, title = "Conectar a un dispositivo") {
         DeviceRow(
             icon = OndaraIcons.Headphones,
@@ -207,7 +235,7 @@ private fun DevicesSheet(viewModel: ConnectViewModel, state: PhoneConnectState, 
                     row.connected -> "Conectado"
                     row.connecting -> "Conectando…"
                     row.device.paired && hasQueue -> "Toca para pasar lo que suena a este televisor"
-                    row.device.paired -> "Emparejado · toca para controlarlo"
+                    row.device.paired -> "Emparejado · toca para escuchar allí"
                     else -> "Nuevo · se pedirá un código que aparece en el televisor"
                 },
                 active = row.connected,

@@ -4,15 +4,19 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Mensajes de Ondara Connect, versión 1. JSON con el tipo en el campo `t`. Dos fases:
+ * Mensajes de Ondara Connect, versión 2 (la 1 sin `queue_add`/`queue_next` ni `transfer.radio`; se sigue aceptando). JSON con el tipo en el campo `t`. Dos fases:
  * - **[Handshake]**: en claro (tramas de texto ≤ 4 KiB), solo saludo, autenticación y emparejamiento;
  * - **[Command]** (teléfono → TV) y **[Event]** (TV → teléfono): cifrados con la sesión (tramas binarias).
  * Un tipo desconocido o un campo fuera de rango se rechaza (ver [Validation]). Nunca viajan cookies, contraseñas ni
  * tokens: solo ids públicos de YouTube Music, títulos, posiciones y órdenes.
  */
 object Protocol {
-    const val VERSION = 1
+    /** v2 añade `queue_add`, `queue_next` y `transfer.radio`. Un teléfono v2 no manda esas órdenes a una TV v1. */
+    const val VERSION = 2
     const val MIN_VERSION = 1
+
+    /** Primera versión con `queue_add` y `queue_next`. */
+    const val QUEUE_VERSION = 2
     const val SERVICE_TYPE = "_ondara._tcp"
     const val DEFAULT_PORT = 47_810
 }
@@ -139,9 +143,27 @@ sealed interface Command {
     @Serializable @SerialName("play_media")
     data class PlayMedia(override val ref: Int, val kind: MediaKind, val id: String, val track: Track? = null) : Command
 
-    /** Pasa la cola del teléfono a la TV y sigue en [index] y [positionMs]. */
+    /**
+     * Pasa la cola del teléfono a la TV y sigue en [index] y [positionMs]. [radio] (v2): una sola pista que arranca una
+     * radio como en el teléfono; una TV v1 lo ignora y la reproduce con su cola extensible de siempre.
+     */
     @Serializable @SerialName("transfer")
-    data class Transfer(override val ref: Int, val items: List<Track>, val index: Int, val positionMs: Long, val playing: Boolean = true) : Command
+    data class Transfer(
+        override val ref: Int,
+        val items: List<Track>,
+        val index: Int,
+        val positionMs: Long,
+        val playing: Boolean = true,
+        val radio: Boolean = false,
+    ) : Command
+
+    /** v2: añade [items] al final de la cola de la TV (si no tiene cola, empieza a sonar). */
+    @Serializable @SerialName("queue_add")
+    data class QueueAdd(override val ref: Int, val items: List<Track>) : Command
+
+    /** v2: «Reproducir a continuación»: [items], en su orden, justo después de la actual. */
+    @Serializable @SerialName("queue_next")
+    data class QueueNext(override val ref: Int, val items: List<Track>) : Command
 
     /** Escribe [text] en Buscar del televisor. */
     @Serializable @SerialName("search_text")

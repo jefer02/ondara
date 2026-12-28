@@ -112,10 +112,11 @@ object Validation {
                     (command.track?.id == null || command.track.id == command.id),
             )
             is Command.Transfer -> check(
-                command.items.size in 1..Limits.TRANSFER_ITEMS && command.index in command.items.indices &&
-                    command.positionMs in 0..Limits.MAX_POSITION_MS &&
-                    command.items.all { it.id != null && isTrack(it) },
+                isPlayableList(command.items) && command.index in command.items.indices &&
+                    command.positionMs in 0..Limits.MAX_POSITION_MS && (!command.radio || command.items.size == 1),
             )
+            is Command.QueueAdd -> check(isPlayableList(command.items))
+            is Command.QueueNext -> check(isPlayableList(command.items))
             is Command.SearchText -> check(command.text.isNotBlank() && command.text.isCleanText(Limits.SEARCH_CHARS))
         }
     }
@@ -140,6 +141,10 @@ object Validation {
             (track.album?.isCleanText(Limits.TITLE_CHARS) ?: true) &&
             (track.artworkUrl?.let(PublicIds::isArtworkUrl) ?: true) &&
             track.durationMs in 0..Limits.MAX_POSITION_MS
+
+    /** 1–100 pistas, todas con id público (lo que la TV puede reproducir). */
+    private fun isPlayableList(items: List<Track>) =
+        items.size in 1..Limits.TRANSFER_ITEMS && items.all { it.id != null && isTrack(it) }
 
     private fun isVolume(volume: Volume) = volume.max in 1..Limits.MAX_VOLUME && volume.level in 0..volume.max
 

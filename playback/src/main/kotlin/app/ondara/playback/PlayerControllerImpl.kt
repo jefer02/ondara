@@ -31,6 +31,8 @@ import app.ondara.core.domain.PerfLog
 import app.ondara.core.domain.isMusicVideo
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.PendingPlayback
+import app.ondara.core.domain.PlaybackAction
+import app.ondara.core.domain.PlaybackRedirectSlot
 import app.ondara.core.model.BitPerfectState
 import app.ondara.core.model.EqualizerBand
 import app.ondara.core.model.PlaybackContext
@@ -71,8 +73,9 @@ import kotlinx.coroutines.withContext
 // Supera el umbral de LargeClass por el pegamento de la cola guardada y del conteo de escuchas (la lógica vive en
 // QueueStore, MediaQueue y ListenTracker).
 // Partir el controlador queda pendiente: tocarlo a fondo arriesga la
-// reproducción, que es lo que más se rompía.
-@Suppress("LargeClass")
+// reproducción, que es lo que más se rompía. Por lo mismo recibe sus dependencias tal cual (LongParameterList): la
+// ranura de Ondara Connect (decisión 163) es la que pasa del umbral.
+@Suppress("LargeClass", "LongParameterList")
 @OptIn(UnstableApi::class)
 @Singleton
 class PlayerControllerImpl @Inject constructor(
@@ -87,6 +90,8 @@ class PlayerControllerImpl @Inject constructor(
     private val effects: AudioEffectsControllerImpl,
     private val routes: app.ondara.playback.audio.AudioRouteMonitorImpl,
     private val taste: app.ondara.core.domain.taste.TasteRepository,
+    /** Ondara Connect: con un televisor conectado, lo que haría sonar música aquí va allí (decisión 163). */
+    private val redirects: PlaybackRedirectSlot,
 ) : PlayerController, Player.Listener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
@@ -296,6 +301,7 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun play(songs: List<Song>, startIndex: Int, shuffle: Boolean, context: PlaybackContext?) {
         if (songs.isEmpty()) return
+        if (redirects.redirect(PlaybackAction.Play(songs, startIndex, shuffle))) return
         if (!shuffle) return startQueue(songs.map(Song::queueItem), startIndex, false, context)
         scope.launch {
             val items = pendingPlayback.load { songs.shuffleCandidates(settings.value.offlineMode, caches) }
@@ -308,7 +314,8 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun playShuffledFrom(songs: List<Song>, startIndex: Int, context: PlaybackContext) {
-        if (songs.isNotEmpty()) startQueue(songs.map(Song::queueItem), startIndex, true, context)
+        if (songs.isEmpty() || redirects.redirect(PlaybackAction.Play(songs, startIndex, shuffle = true, keepFirst = true))) return
+        startQueue(songs.map(Song::queueItem), startIndex, true, context)
     }
 
     private fun startQueue(items: List<MediaItem>, selectedIndex: Int?, shuffle: Boolean, context: PlaybackContext?) {
@@ -328,25 +335,42 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun playNext(song: Song) {
+        if (redirects.redirect(PlaybackAction.PlayNext(song))) return
         if (player.mediaItemCount == 0) return play(listOf(song))
         register(listOf(song))
         player.addMediaItem(player.currentMediaItemIndex + 1, song.queueItem())
     }
 
     override fun addToQueue(songs: List<Song>) {
+        if (songs.isEmpty() || redirects.redirect(PlaybackAction.AddToQueue(songs))) return
+        appendToQueue(songs)
+    }
+
+    /** Añade a la cola local (también lo usa Ondara Flow, que nunca se redirige: el televisor extiende su propia cola). */
+    private fun appendToQueue(songs: List<Song>) {
         if (player.mediaItemCount == 0) return play(songs)
         register(songs)
         player.addMediaItems(songs.map(Song::queueItem))
     }
 
     override fun togglePlayPause() {
-        setPlaying(!(player.isPlaying || player.playWhenReady && (player.playbackState == Player.STATE_BUFFERING || recovering())))
+        if (redirects.redirect(PlaybackAction.SetPlaying(null))) return pauseHere()
+        applyPlaying(!(player.isPlaying || player.playWhenReady && (player.playbackState == Player.STATE_BUFFERING || recovering())))
     }
 
     /** Se está renovando el enlace o esperando para reintentar: para el usuario la canción está cargando. */
     private fun recovering() = recoveryJob?.isActive == true
 
+    /** Notificación, pantalla de bloqueo, auriculares y coche (mismo gancho que las pantallas). */
     internal fun setPlaying(playing: Boolean) {
+        if (redirects.redirect(PlaybackAction.SetPlaying(playing))) return pauseHere()
+        applyPlaying(playing)
+    }
+
+    /** Pausa aquí sin pasar por la redirección: la música ya suena en el televisor. */
+    override fun pauseHere() = applyPlaying(false)
+
+    private fun applyPlaying(playing: Boolean) {
         pendingPlayback.cancel()
         if (!playing) {
             // Pausar durante un reintento lo anula; al volver a reproducir se intenta desde cero.
@@ -386,6 +410,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun next() {
+        if (redirects.redirect(PlaybackAction.Next)) return
         pendingPlayback.cancel()
         recordVoluntarySkip()
         advance()
@@ -416,6 +441,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun previous() {
+        if (redirects.redirect(PlaybackAction.Previous)) return
         pendingPlayback.cancel()
         pendingFlowSkip = null
         if (player.currentPosition > 4_000 || !player.hasPreviousMediaItem()) {
@@ -430,10 +456,14 @@ class PlayerControllerImpl @Inject constructor(
         }
     }
 
-    override fun seekTo(positionMs: Long) = player.seekTo(positionMs)
+    override fun seekTo(positionMs: Long) {
+        if (!redirects.redirect(PlaybackAction.Seek(positionMs))) player.seekTo(positionMs)
+    }
 
     internal fun seekTo(index: Int, positionMs: Long) {
         if (index !in 0 until player.mediaItemCount) return
+        val action = if (index == player.currentMediaItemIndex) PlaybackAction.Seek(positionMs) else PlaybackAction.Play(queueSongs(), index)
+        if (redirects.redirect(action)) return
         pendingPlayback.cancel()
         val same = index == player.currentMediaItemIndex
         if (!same) touch(player.getMediaItemAt(index).mediaId, "salto")
@@ -443,6 +473,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun seekBy(deltaMs: Long) {
+        if (redirects.redirect(PlaybackAction.SeekBy(deltaMs))) return
         val position = positionMs()
         val duration = state.value.durationMs.coerceAtLeast(0)
         val target = if (deltaMs > 0 && position > Long.MAX_VALUE - deltaMs) Long.MAX_VALUE else position + deltaMs
@@ -450,6 +481,8 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun skipToIndex(index: Int) {
+        // Saltar en la cola del teléfono con el televisor conectado: esa cola, desde esa canción, pasa a sonar allí.
+        if (index in 0 until player.mediaItemCount && redirects.redirect(PlaybackAction.Play(queueSongs(), index))) return
         if (index in 0 until player.mediaItemCount) {
             pendingPlayback.cancel()
             val same = index == player.currentMediaItemIndex
@@ -496,7 +529,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun startRadio(seed: Song) {
-        if (seed.isLocal) return
+        if (seed.isLocal || redirects.redirect(PlaybackAction.Play(listOf(seed), radio = true))) return
         play(listOf(seed), context = PlaybackContext("Radio", "Radio de ${seed.title}"))
         extendWithFlow()
     }
@@ -567,6 +600,9 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        // Con el televisor conectado nada suena aquí, aunque llegue por un camino que no pasa por el controlador
+        // (p. ej. reanudar desde el sistema con la app cerrada): se pausa y la orden va al televisor.
+        if (isPlaying && redirects.redirect(PlaybackAction.LocalStarted)) player.pause()
         effects.onAudioSession(player.audioSessionId, isPlaying)
         queueSaver.playingChanged(isPlaying)
         listens.playing(isPlaying)
@@ -729,7 +765,7 @@ class PlayerControllerImpl @Inject constructor(
         flowJob = scope.launch {
             val additions = player.flowAdditions(seed, buildFlow, ::canExtendQueue) ?: return@launch
             if (additions.isEmpty()) exhaustedFlowSeed = seed.id
-            else addToQueue(additions)
+            else appendToQueue(additions)
             flowJob = null
             if (pendingFlowSkip != null && pendingFlowSkip == player.currentMediaItem?.mediaId) {
                 pendingFlowSkip = null

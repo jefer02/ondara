@@ -9,6 +9,7 @@ import app.ondara.core.connect.protocol.Handshake
 import app.ondara.core.connect.protocol.Limits
 import app.ondara.core.connect.protocol.MediaKind
 import app.ondara.core.connect.protocol.PairingGuard
+import app.ondara.core.connect.protocol.Protocol
 import app.ondara.core.connect.protocol.PublicIds
 import app.ondara.core.connect.protocol.Track
 import app.ondara.core.connect.protocol.Volume
@@ -28,6 +29,7 @@ class ProtocolTest {
             Command.Play(1), Command.Pause(2), Command.Next(3), Command.Previous(4), Command.SkipTo(5, 7), Command.Seek(6, 90_000),
             Command.SetVolume(7, 30), Command.PlayMedia(8, MediaKind.ALBUM, "MPREb_abc123"), Command.PlayMedia(9, MediaKind.SONG, song.id!!, song),
             Command.Transfer(10, listOf(song, song.copy(id = "abcdefghijk")), 1, 5_000), Command.SearchText(11, "rosalía"), Command.StateRequest(12),
+            Command.Transfer(13, listOf(song), 0, 0, radio = true), Command.QueueAdd(14, listOf(song)), Command.QueueNext(15, listOf(song, song)),
         )
         commands.forEach { command ->
             val text = ConnectJson.encode(command)
@@ -113,6 +115,41 @@ class ProtocolTest {
         // Una cola de 100 pistas con textos al máximo cabe en un mensaje de sesión.
         val worst = Track("dQw4w9WgXcQ", "ñ".repeat(Limits.TITLE_CHARS), "ñ".repeat(Limits.TITLE_CHARS), null, "https://i.ytimg.com/" + "a".repeat(Limits.URL_CHARS - 20), Limits.MAX_POSITION_MS)
         assertTrue(ConnectJson.encode(Command.Transfer(Int.MAX_VALUE, List(Limits.TRANSFER_ITEMS) { worst }, 99, 0)).toByteArray().size < Limits.SESSION_BYTES)
+    }
+
+    @Test fun ordenesDeColaV2() {
+        // Versión: la 2 añade órdenes de cola; las TV y teléfonos v1 siguen entendiéndose con los v2.
+        assertEquals(2, Protocol.VERSION)
+        assertEquals(1, Protocol.MIN_VERSION)
+        assertTrue(Protocol.QUEUE_VERSION in Protocol.MIN_VERSION + 1..Protocol.VERSION)
+        assertEquals(
+            """{"t":"queue_add","ref":3,"items":[{"id":"dQw4w9WgXcQ","title":"Canción","artist":"","durationMs":0,"video":false}]}""",
+            ConnectJson.encode(Command.QueueAdd(3, listOf(Track("dQw4w9WgXcQ", "Canción")))),
+        )
+        for (type in listOf("queue_add", "queue_next")) {
+            fun queue(items: List<Track>) = ConnectJson.decodeCommand(
+                ConnectJson.encode(if (type == "queue_add") Command.QueueAdd(1, items) else Command.QueueNext(1, items)),
+            )
+            assertTrue(queue(listOf(song)) is Decoded.Ok, type)
+            assertTrue(queue(List(Limits.TRANSFER_ITEMS) { song }) is Decoded.Ok, type)
+            assertTrue(queue(List(Limits.TRANSFER_ITEMS + 1) { song }) is Decoded.Rejected, type)
+            assertTrue(queue(emptyList()) is Decoded.Rejected, type)
+            // Sin id público no se puede reproducir en la TV (local o de un servidor propio).
+            assertTrue(queue(listOf(song.copy(id = null))) is Decoded.Rejected, type)
+            assertTrue(queue(listOf(song.copy(artworkUrl = "https://192.168.1.5/a.jpg?api_key=x"))) is Decoded.Rejected, type)
+            assertTrue(queue(listOf(song.copy(title = "a\u0000b"))) is Decoded.Rejected, type)
+            assertEquals(ErrorCode.INVALID, rejected("""{"t":"$type","ref":-1,"items":[{"id":"dQw4w9WgXcQ","title":"x"}]}"""))
+            assertEquals(ErrorCode.BAD_MESSAGE, rejected("""{"t":"$type","ref":1,"items":"dQw4w9WgXcQ"}"""))
+            assertEquals(ErrorCode.BAD_MESSAGE, rejected("""{"t":"$type","ref":1}"""))
+            assertEquals(ErrorCode.INVALID, rejected("""{"t":"$type","ref":1,"items":[{"id":"local:1","title":"x"}]}"""))
+        }
+        // La radio solo arranca desde una pista.
+        assertTrue(ConnectJson.decodeCommand(ConnectJson.encode(Command.Transfer(1, listOf(song, song), 0, 0, radio = true))) is Decoded.Rejected)
+        // Un teléfono v1 no manda `radio`: vale como falso.
+        assertEquals(
+            Decoded.Ok(Command.Transfer(1, listOf(Track("dQw4w9WgXcQ", "x")), 0, 0)),
+            ConnectJson.decodeCommand("""{"t":"transfer","ref":1,"items":[{"id":"dQw4w9WgXcQ","title":"x"}],"index":0,"positionMs":0}"""),
+        )
     }
 
     @Test fun estadoDeLaTv() {
