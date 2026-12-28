@@ -1,0 +1,38 @@
+{
+  "name": "ondara-tv-lg",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ondara TV para televisores LG (webOS).",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "fase0:build": "node scripts/fase0.mjs",
+    "fase0:package": "node scripts/package-fase0.mjs",
+    "fase0:install": "node scripts/package-fase0.mjs --install",
+    "fase0:recibir": "node scripts/recibir.mjs",
+    "fase0:conectar": "node scripts/conectar.mjs",
+    "fase0:memoria-tv": "node scripts/memoria-tv.mjs",
+    "fase0:pc": "NODE_PATH=scripts/fake node scripts/fase0-pc.cjs",
+    "test": "node scripts/test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.2",
+    "@noble/hashes": "2.5.1",
+    "multicast-dns": "7.2.5",
+    "node-fetch": "2.7.0",
+    "youtubei.js": "18.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@webos-tools/cli": "3.2.6",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

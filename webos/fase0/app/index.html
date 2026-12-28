@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<title>Ondara Pruebas LG</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="unsupported" hidden>
+  <h1>Este televisor no es compatible</h1>
+  <p>Ondara TV necesita webOS 22 (2022) o posterior. Los modelos con webOS 4 o anterior no tienen un motor web suficiente.</p>
+</div>
+<main id="app">
+  <header><h1>Ondara · pruebas de la fase 0</h1><p id="pc"></p></header>
+  <nav id="menu"></nav>
+  <section id="results"></section>
+  <aside>
+    <div id="stage"></div>
+    <pre id="life"></pre>
+  </aside>
+  <footer><span id="status">Listo. Elige «Ejecutar todo».</span><span id="keys">Teclas:</span><span id="pointer">Puntero: —</span></footer>
+</main>
+<script src="compat.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
