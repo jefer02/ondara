@@ -13,6 +13,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.focusGroup
@@ -40,6 +43,14 @@ import app.ondara.core.tvui.rememberFocus
 import app.ondara.core.tvui.rememberTvFocusMemory
 import app.ondara.tv.TvPerformanceGovernor
 import app.ondara.tv.TvPerformanceSnapshot
+import app.ondara.tv.accounts.TvAccountActions
+import app.ondara.tv.accounts.TvAccountDialog
+import app.ondara.tv.accounts.TvAccountDialogs
+import app.ondara.tv.accounts.TvAccountKeys
+import app.ondara.tv.accounts.TvAccountsState
+import app.ondara.tv.accounts.TvAccountsViewModel
+import app.ondara.tv.accounts.TvLoginDialog
+import app.ondara.tv.accounts.accountsSection
 import app.ondara.tv.update.TvUpdateState
 import app.ondara.tv.update.TvUpdates
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -59,16 +70,35 @@ class TvSettingsViewModel @Inject constructor(
 }
 
 @Composable
-fun TvSettingsScreen(version: String, onContentReady: () -> Unit, viewModel: TvSettingsViewModel = hiltViewModel()) {
+fun TvSettingsScreen(
+    version: String,
+    onContentReady: () -> Unit,
+    onMessage: (String) -> Unit = {},
+    viewModel: TvSettingsViewModel = hiltViewModel(),
+    accountsViewModel: TvAccountsViewModel = hiltViewModel(),
+) {
     val snapshot by viewModel.performance.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
+    val accounts by accountsViewModel.state.collectAsStateWithLifecycle()
+    val login by accountsViewModel.login.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { onContentReady() }
-    TvSettingsContent(snapshot, version, viewModel::setMode, update, viewModel::checkUpdates)
+    LaunchedEffect(accountsViewModel) { accountsViewModel.messages.collect(onMessage) }
+    TvSettingsContent(snapshot, version, viewModel::setMode, update, viewModel::checkUpdates, accounts, accountsViewModel.actions)
+    login?.let { current ->
+        TvLoginDialog(
+            current,
+            onSession = accountsViewModel::sessionFound,
+            onFailed = accountsViewModel::loginFailed,
+            onRetry = accountsViewModel::retryLogin,
+            onClose = accountsViewModel::closeLogin,
+        )
+    }
 }
 
 /**
- * Ajustes, fase 1: calidad visual (Automático, Alto, Medio, Bajo) con el nivel que se está usando y por qué, y lo que
- * se midió del televisor. Calidad de vídeo, dispositivos conectados, idioma y actualización llegan con sus fases.
+ * Ajustes: cuentas (primero: es lo que cambia la música que ves), calidad visual (Automático, Alto, Medio, Bajo) con el
+ * nivel que se está usando y por qué, lo que se midió del televisor, actualización y versión. Al entrar, el foco va a
+ * la primera acción de Cuentas.
  */
 @Composable
 fun TvSettingsContent(
@@ -77,15 +107,21 @@ fun TvSettingsContent(
     onMode: (TvVisualMode) -> Unit,
     update: TvUpdateState = TvUpdateState.Idle,
     onCheckUpdates: () -> Unit = {},
+    accounts: TvAccountsState = TvAccountsState(),
+    accountActions: TvAccountActions = TvAccountActions(),
 ) {
     val memory = rememberTvFocusMemory()
+    var dialog by remember { mutableStateOf<TvAccountDialog?>(null) }
+    val entryKey = TvAccountKeys.rows(accounts.accounts).first()
+    // «hace 5 min» se recalcula cuando cambia algo de la sincronización; no hace falta un reloj que recomponga.
+    val now = remember(accounts.lastSyncAt, accounts.sync, accounts.syncQueued) { System.currentTimeMillis() }
     TvBackdrop(null) {
         ProvideColumnPivot(0.25f) {
             LazyColumn(
                 state = rememberLazyListState(),
                 modifier = Modifier
                     .fillMaxSize()
-                    .focusProperties { onEnter = { if (!memory.restore()) memory.focus(snapshot.mode.name) } }
+                    .focusProperties { onEnter = { if (!memory.restore()) memory.focus(entryKey) } }
                     .focusGroup(),
                 contentPadding = PaddingValues(
                     start = TvSpacing.contentStart,
@@ -99,7 +135,11 @@ fun TvSettingsContent(
                     Text("Ajustes", style = TvTheme.type.display, color = OndaraTheme.colors.onBackground)
                     Spacer(Modifier.height(24.dp))
                 }
-                item(key = "visual-header") { Section("Calidad visual", "Si la calidad visual y la fluidez chocan, gana la fluidez. El audio nunca cambia.") }
+                accountsSection(accounts, accountActions, memory, now) { dialog = it }
+                item(key = "visual-header") {
+                    Spacer(Modifier.height(28.dp))
+                    Section("Calidad visual", "Si la calidad visual y la fluidez chocan, gana la fluidez. El audio nunca cambia.")
+                }
                 TvVisualMode.entries.forEach { mode ->
                     item(key = mode.name) {
                         TvOptionRow(
@@ -150,6 +190,7 @@ fun TvSettingsContent(
             }
         }
     }
+    TvAccountDialogs(dialog, accounts, accountActions) { dialog = null }
 }
 
 /** Lo que se ve bajo «Buscar actualizaciones»; los pasos con diálogo dicen que hay una versión en curso. */

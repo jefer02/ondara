@@ -2,10 +2,14 @@ package app.ondara.tv
 
 import android.os.SystemClock
 import app.ondara.core.domain.CatalogRepository
+import app.ondara.core.domain.LibraryRepository
+import app.ondara.core.domain.PersonalRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
 import app.ondara.core.domain.playSelectedSong
+import app.ondara.core.model.MixIds
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,6 +28,8 @@ import kotlinx.coroutines.flow.first
 class TvPlayActions @Inject constructor(
     private val catalog: CatalogRepository,
     private val player: PlayerController,
+    private val library: LibraryRepository,
+    private val personal: PersonalRepository,
 ) {
     private val _started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
 
@@ -50,8 +56,18 @@ class TvPlayActions @Inject constructor(
     private suspend fun songsOf(item: MusicItem): List<Song> = when (item) {
         is MusicItem.SongItem -> listOf(item.song)
         is MusicItem.AlbumItem -> settled(catalog.album(item.album.id))?.songs.orEmpty()
-        is MusicItem.PlaylistItem -> settled(catalog.playlist(item.playlist.id))?.songs.orEmpty()
+        is MusicItem.PlaylistItem -> playlistSongs(item.playlist)
         is MusicItem.ArtistItem -> settled(catalog.artist(item.artist.id))?.topSongs.orEmpty()
+    }
+
+    /**
+     * Las playlists de la biblioteca (propias y espejos de YouTube Music y Spotify) viven en Room y las virtuales
+     * (`mix_*`, «Tus me gusta», estaciones) las calcula [PersonalRepository]: ninguna existe en YouTube con ese id.
+     */
+    private suspend fun playlistSongs(playlist: Playlist): List<Song> = when {
+        playlist.isLocal -> library.playlistSongs(playlist.id).first()
+        MixIds.isVirtual(playlist.id) -> personal.virtualPlaylist(playlist.id)?.songs.orEmpty()
+        else -> settled(catalog.playlist(playlist.id))?.songs.orEmpty()
     }
 
     /** Primer resultado definitivo (lo guardado sirve si la red falla). */
