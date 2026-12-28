@@ -105,6 +105,8 @@ fun TvRoot(
     openPlayer: Flow<Long> = emptyFlow(),
     /** Un diálogo de fuera de la pantalla (actualización) tiene el foco. */
     dialogOpen: Boolean = false,
+    /** Texto del teléfono conectado: se abre Buscar y, ya en pantalla, se ejecuta la entrega (Ondara Connect). */
+    openSearch: Flow<() -> Unit> = emptyFlow(),
     /** Lo que se pinta encima (el diálogo de actualización recoge su propio estado: su progreso no recompone la raíz). */
     overlay: @Composable () -> Unit = {},
 ) {
@@ -112,7 +114,7 @@ fun TvRoot(
         TvIntro(onProbe)
         return
     }
-    TvShell(isPlaying, onExit, onNavigated, hasQueue = hasQueue, openPlayer = openPlayer, dialogOpen = dialogOpen) { route, contentReady, notices ->
+    TvShell(isPlaying, onExit, onNavigated, hasQueue = hasQueue, openPlayer = openPlayer, dialogOpen = dialogOpen, openSearch = openSearch) { route, contentReady, notices ->
         when (route) {
             TvRoutes.NOW -> TvNowPlayingScreen(onContentReady = contentReady)
             TvRoutes.HOME -> TvHomeScreen(onContentReady = contentReady, onMessage = notices::show)
@@ -136,6 +138,7 @@ fun TvShell(
     openPlayer: Flow<Long> = emptyFlow(),
     /** Hay un diálogo de fuera (actualización) con el foco: el guardián no debe quitárselo. */
     dialogOpen: Boolean = false,
+    openSearch: Flow<() -> Unit> = emptyFlow(),
     screen: @Composable (route: String, contentReady: () -> Unit, notices: TvNoticeState) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(initialRoute) }
@@ -173,6 +176,18 @@ fun TvShell(
                 onNavigated()
             }
             pendingContentFocus = true
+        }
+    }
+    // Texto desde el teléfono: se abre Buscar y se entrega cuando su pantalla ya está compuesta y escuchando.
+    LaunchedEffect(openSearch) {
+        openSearch.collect { deliver ->
+            if (selected != TvRoutes.SEARCH) {
+                selected = TvRoutes.SEARCH
+                pendingContentFocus = true
+                onNavigated()
+            }
+            repeat(SEARCH_DELIVERY_FRAMES) { withFrameNanos { } }
+            deliver()
         }
     }
     // Si la cola se vacía con «Reproduciendo» abierto, se vuelve a Inicio (el destino desaparece de la barra).
@@ -290,3 +305,6 @@ internal fun Upcoming(title: String, body: String) {
 val LocalTvImmersive = staticCompositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
 
 private const val SIDEBAR_FADE_MS = 500
+
+/** Fotogramas tras abrir Buscar antes de entregar el texto: el primero compone la pantalla, el resto la deja escuchando. */
+private const val SEARCH_DELIVERY_FRAMES = 4

@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Ondara Connect: servidor WebSocket en la red local y anuncio NSD; con targetSdk 36 basta INTERNET. Al subir a 37
+         hay que añadir ACCESS_LOCAL_NETWORK (docs/connect/PROTOCOLO.md, «Permisos»). -->
     <!-- Actualizaciones: instalar Ondara-TV-<versión>.apk descargado desde los releases oficiales. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
