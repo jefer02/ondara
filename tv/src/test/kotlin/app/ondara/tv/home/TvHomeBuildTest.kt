@@ -62,5 +62,8 @@ class TvHomeBuildTest {
         val playing = TvHomeViewModel.build(Resource.Success(feed, fromCache = false), listOf(item(1)), personal, current = song(42))
         assertEquals(item(42), playing.featured)
         assertTrue(playing.featuredPlaying)
+        assertTrue(!playing.featuredPaused)
+        val paused = TvHomeViewModel.build(Resource.Loading, emptyList(), null, current = song(42), currentPlaying = false)
+        assertTrue(paused.featuredPlaying && paused.featuredPaused)
     }
 }

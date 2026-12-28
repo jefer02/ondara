@@ -109,6 +109,7 @@ fun TvHomeContent(state: TvHomeState, onPlay: (MusicItem) -> Unit, onRetry: () -
                             Hero(
                                 featured,
                                 playing = state.featuredPlaying,
+                                paused = state.featuredPaused,
                                 onPlay = { if (state.featuredPlaying) navigate(TvRoutes.NOW) else onPlay(featured) },
                                 modifier = Modifier.rememberFocus(memory, HERO_KEY),
                                 containerModifier = revealTop,
@@ -140,7 +141,7 @@ const val HERO_KEY = "hero/play"
  * Va en una capa fuera de pantalla: se pinta una vez y al desplazar la lista solo se mueve la textura.
  */
 @Composable
-private fun Hero(item: MusicItem, playing: Boolean, onPlay: () -> Unit, modifier: Modifier = Modifier, containerModifier: Modifier = Modifier) {
+private fun Hero(item: MusicItem, playing: Boolean, paused: Boolean, onPlay: () -> Unit, modifier: Modifier = Modifier, containerModifier: Modifier = Modifier) {
     // El destacado y la primera fila caben juntos en 540 dp: al bajar a la primera fila nada se desplaza.
     val size = 180.dp
     val px = with(LocalDensity.current) { size.roundToPx() }
@@ -159,7 +160,11 @@ private fun Hero(item: MusicItem, playing: Boolean, onPlay: () -> Unit, modifier
             Spacer(Modifier.width(36.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (playing) "SONANDO AHORA" else "PARA ESCUCHAR AHORA",
+                    when {
+                        paused -> "EN PAUSA"
+                        playing -> "SONANDO AHORA"
+                        else -> "PARA ESCUCHAR AHORA"
+                    },
                     style = TvTheme.type.label.copy(letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.onBackground.copy(alpha = 0.78f),
                 )

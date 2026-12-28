@@ -47,6 +47,8 @@ data class TvHomeState(
     val featured: MusicItem? = null,
     /** El destacado es lo que suena ahora: el cartel dice «Sonando ahora» y su botón abre «Reproduciendo». */
     val featuredPlaying: Boolean = false,
+    /** Lo que suena está en pausa: el cartel dice «En pausa» en vez de «Sonando ahora». */
+    val featuredPaused: Boolean = false,
     val shelves: List<TvShelf> = emptyList(),
 )
 
@@ -101,8 +103,8 @@ class TvHomeViewModel @Inject constructor(
         library.history(HISTORY).map { songs -> songs.distinctBy { it.id }.take(ROW_MAX).map(MusicItem::SongItem) },
         personalHome,
         accountPlaylists,
-        player.state.map { it.current }.distinctUntilChanged(),
-    ) { feed, recent, personal, playlists, current -> build(feed, recent, personal, playlists, current) }
+        player.state.map { it.current to it.isPlayingOrBuffering }.distinctUntilChanged(),
+    ) { feed, recent, personal, playlists, (current, playing) -> build(feed, recent, personal, playlists, current, playing) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TvHomeState())
 
     fun retry() {
@@ -134,6 +136,7 @@ class TvHomeViewModel @Inject constructor(
             personal: PersonalHome? = null,
             playlists: List<Playlist> = emptyList(),
             current: Song? = null,
+            currentPlaying: Boolean = true,
         ): TvHomeState {
             val home = when (feed) {
                 is Resource.Success -> feed.data
@@ -162,7 +165,7 @@ class TvHomeViewModel @Inject constructor(
             }
             val loading = feed is Resource.Loading && shelves.isEmpty()
             val error = (feed as? Resource.Error)?.message?.takeIf { shelves.isEmpty() }
-            return TvHomeState(loading = loading, error = error, featured = featured, featuredPlaying = playing != null, shelves = shelves)
+            return TvHomeState(loading = loading, error = error, featured = featured, featuredPlaying = playing != null, featuredPaused = playing != null && !currentPlaying, shelves = shelves)
         }
     }
 }
