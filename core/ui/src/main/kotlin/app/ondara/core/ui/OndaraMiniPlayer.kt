@@ -120,7 +120,7 @@ private fun SongLines(song: Song, offset: () -> Float) {
         val subtitle = miniSubtitle(song.artistLine, song.album?.title)
         // Con la música en otro aparato, la segunda línea dice dónde suena (como Spotify).
         if (device != null) {
-            PlaybackDeviceLabel(device)
+            PlaybackDeviceLabel(device, compact = true)
         } else if (subtitle.isNotBlank()) {
             Text(subtitle, style = OndaraTheme.type.miniSubtitle, color = OndaraTheme.colors.onMuted, maxLines = 1)
         }

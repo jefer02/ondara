@@ -35,10 +35,16 @@ val LocalPlaybackDevice = compositionLocalOf<RemoteSession?> { null }
 
 /**
  * Indicador tipo Spotify: icono de dispositivo y «Sonando en TV del dormitorio» en el color de acento. Tocarlo abre el
- * selector de dispositivos (cambiar a «Este teléfono» o desconectar).
+ * selector de dispositivos (cambiar a «Este teléfono» o desconectar). [compact] deja solo el nombre del aparato, como
+ * el mini-reproductor de Spotify: en una línea estrecha «Sonando en …» se cortaba antes de decir dónde.
  */
 @Composable
-fun PlaybackDeviceLabel(device: RemoteSession, modifier: Modifier = Modifier, color: Color = OndaraTheme.colors.accent) {
+fun PlaybackDeviceLabel(
+    device: RemoteSession,
+    modifier: Modifier = Modifier,
+    color: Color = OndaraTheme.colors.accent,
+    compact: Boolean = false,
+) {
     val open = LocalOpenDevices.current
     Row(
         modifier.then(if (open != null) Modifier.pressable(onClickLabel = "Cambiar de dispositivo", onClick = open) else Modifier),
@@ -46,7 +52,8 @@ fun PlaybackDeviceLabel(device: RemoteSession, modifier: Modifier = Modifier, co
     ) {
         Icon(OndaraIcons.Cast, null, tint = color, size = 14.dp)
         Spacer(Modifier.width(4.dp))
-        Text(device.label, style = OndaraTheme.type.caption, color = color, maxLines = 1)
+        val text = if (compact && !device.reconnecting) device.deviceName else device.label
+        Text(text, style = OndaraTheme.type.caption, color = color, maxLines = 1)
     }
 }
 

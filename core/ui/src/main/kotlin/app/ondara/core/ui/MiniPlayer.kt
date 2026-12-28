@@ -179,12 +179,12 @@ private fun SpotifyMiniPlayer(
     }
 }
 
-/** Segunda línea: el artista o, si la música suena en otro aparato, «Sonando en …» (como Spotify). */
+/** Segunda línea: el artista o, si la música suena en otro aparato, su nombre en el color de acento (como Spotify). */
 @Composable
 private fun MiniSubtitle(artist: String, color: Color) {
     val device = LocalPlaybackDevice.current
     if (device != null) {
-        PlaybackDeviceLabel(device)
+        PlaybackDeviceLabel(device, compact = true)
     } else {
         Text(artist, style = OndaraTheme.type.caption, color = color, maxLines = 1)
     }
