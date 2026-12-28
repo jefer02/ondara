@@ -1,6 +1,10 @@
 package app.ondara.core.tvui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +33,9 @@ import app.ondara.core.ui.Artwork
 enum class TvCardSize(val width: Dp, val height: Dp) {
     Square(160.dp, 160.dp),
     Wide(304.dp, 171.dp),
+
+    /** Vídeo 16:9: tres por fila y un poco de la cuarta (la miniatura 4:3 de YouTube se recorta a su vídeo). */
+    Video(240.dp, 135.dp),
 }
 
 /**
@@ -47,6 +54,8 @@ fun TvCard(
     size: TvCardSize = TvCardSize.Square,
     round: Boolean = false,
     onFocused: () -> Unit = {},
+    /** Texto corto sobre la esquina inferior derecha de la portada (la duración de un vídeo). */
+    badge: String? = null,
 ) {
     var focused by rememberFocusedState()
     val progress = rememberFocusProgress(focused)
@@ -69,6 +78,7 @@ fun TvCard(
                 .tvFocusFrame(progress, shape, glow, border, origin = TransformOrigin(0.5f, 0.5f)),
         ) {
             Artwork(artworkUrl, Modifier.fillMaxSize().clip(shape), shape = shape, sizePx = px)
+            if (badge != null) CardBadge(badge, Modifier.align(Alignment.BottomEnd).padding(8.dp))
         }
         Spacer(Modifier.height(14.dp))
         val colors = OndaraTheme.colors
@@ -84,3 +94,13 @@ fun TvCard(
         }
     }
 }
+
+/** Píldora oscura sobre la portada: blanco sobre negro al 78 %, contraste holgado sobre cualquier imagen. */
+@Composable
+private fun CardBadge(text: String, modifier: Modifier) {
+    Box(modifier.background(BADGE, OndaraTheme.shapes.small).padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Text(text, style = TvTheme.type.label, maxLines = 1, color = Color.White)
+    }
+}
+
+private val BADGE = Color.Black.copy(alpha = 0.78f)

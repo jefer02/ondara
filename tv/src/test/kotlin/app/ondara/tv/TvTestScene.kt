@@ -45,7 +45,13 @@ import app.ondara.core.model.PerformanceTier
 import app.ondara.core.model.Playlist
 import app.ondara.core.model.Song
 import app.ondara.core.tvui.TvTheme
+import app.ondara.core.domain.VideoModeState
+import app.ondara.core.model.MusicVideoType
 import app.ondara.tv.home.TvHomeContent
+import app.ondara.tv.player.TV_WATCH_CONTEXT
+import app.ondara.tv.videos.TvVideoRow
+import app.ondara.tv.videos.TvVideosContent
+import app.ondara.tv.videos.TvVideosState
 import app.ondara.tv.home.TvHomeState
 import app.ondara.tv.home.TvShelf
 import app.ondara.tv.settings.TvSettingsContent
@@ -175,6 +181,8 @@ internal fun TestTvApp(
     openPlayer: Flow<Long> = emptyFlow(),
     update: TvUpdateState = TvUpdateState.Idle,
     initial: String = TvRoutes.HOME,
+    videos: TvVideosState = sampleVideos(),
+    onPlayVideo: (TvVideoRow, Int) -> Unit = { _, _ -> },
 ) {
     TvTheme(ondaraSpec, tier = tier, reduceMotion = reduceMotion) {
         TvShell(
@@ -197,13 +205,46 @@ internal fun TestTvApp(
                     LaunchedEffect(Unit) { ready() }
                 }
                 TvRoutes.SEARCH -> Upcoming("Buscar", "Teclado para el control, voz si el televisor la ofrece y texto desde tu teléfono.")
-                TvRoutes.VIDEOS -> Upcoming("Videos", "Estrenos, recomendados y videos de tus artistas a pantalla completa.")
+                TvRoutes.VIDEOS -> TvVideosContent(videos, onPlay = onPlayVideo, onRetry = {}, onContentReady = ready)
                 else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
             }
         }
         TvUpdateDialog(update, TvUpdateActions())
     }
 }
+
+private val videoTitles = listOf(
+    "Otra frecuencia (Video oficial)", "Luz de noviembre", "Mar abierto (En vivo)", "Ciudad dormida", "Horizonte",
+    "Marea alta (Sesión acústica)", "Calma", "Norte (Video oficial)",
+)
+
+/** Vídeo de prueba: 16:9, con duración y tipo; los pares son oficiales. */
+internal fun sampleVideo(i: Int) = Song(
+    id = "video-$i",
+    title = videoTitles[i % videoTitles.size],
+    artists = listOf(ArtistRef("artista-${i % artists.size}", artists[i % artists.size])),
+    durationSec = 150 + i * 17,
+    thumbnailUrl = TestCovers.url(i),
+    videoType = if (i % 2 == 0) MusicVideoType.OFFICIAL_VIDEO else MusicVideoType.USER_VIDEO,
+)
+
+internal fun sampleVideos(): TvVideosState {
+    val rows = listOf(
+        TvVideoRow("for-you", "Videos para ti", List(8) { sampleVideo(it) }),
+        TvVideoRow("home/nuevos videos musicales", "Nuevos videos musicales", List(8) { sampleVideo(it + 10) }),
+        TvVideoRow("artists", "Videos de tus artistas", List(6) { sampleVideo(it + 20) }, subtitle = "Aurora Vela, Marea"),
+        TvVideoRow("live", "En vivo y conciertos", List(6) { sampleVideo(it + 30) }),
+    )
+    return TvVideosState(loading = false, featured = rows[0].videos[0], featuredRow = rows[0], rows = rows)
+}
+
+/** Lo que suena se puso desde Videos: modo vídeo, con el vídeo ya en pantalla y la letra apagada. */
+internal fun sampleWatching() = samplePlayer().copy(
+    queue = List(8) { sampleVideo(it) },
+    context = PlaybackContext(TV_WATCH_CONTEXT, "Videos para ti"),
+)
+
+internal fun sampleWatchStage() = TvStage(video = VideoModeState.Playing("video-0"), videoSize = 1280 to 720, lyricsEnabled = false)
 
 /** Cola de prueba: suena la canción 3 de 12, con contexto. */
 internal fun samplePlayer(playing: Boolean = true) = PlayerState(

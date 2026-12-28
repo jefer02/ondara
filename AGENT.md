@@ -989,3 +989,33 @@ Todo lo de esta sección se comprobó en un aparato real salvo que se diga lo co
     17–20 ms), frente a ~12 % en Inicio. En reposo con vídeo casi no hay fotogramas (2 por s del progreso). No cumple
     < 5 %; queda perfilar el hilo de render (texto y recortes redondeados son los sospechosos; la caja no expone
     `atrace`).
+
+## Decisiones TV (fase 3: Videos, 2026-12-28)
+
+Nada de esta sección se ha probado aún en un televisor: solo pruebas JVM y Robolectric (capturas y recorridos de foco).
+
+151. **Pantalla Videos** (`tv/.../videos/`) — *Claude*. Cartel con un vídeo (su miniatura 16:9 nítida a la derecha,
+    fundida con el fondo hacia la izquierda y hacia abajo en una capa fuera de pantalla; «Ver video») y filas de
+    tarjetas 16:9 (`TvCardSize.Video`, 240 × 135 dp, tres por fila y algo de la cuarta) con la duración en una píldora
+    (`TvCard(badge = …)`). Filas, en orden (`TvVideoRows.build`, pura): «Videos para ti» (los vídeos musicales sueltos
+    del Inicio y de Novedades), las estanterías del catálogo que son vídeos en su mayoría (≥ 4 y ≥ la mitad; con el
+    título que da YouTube Music: nuevos vídeos, tendencias…; como mucho 4), «Videos de tus artistas» y «En vivo y
+    conciertos» (`livePerformances`). Un vídeo sale una sola vez (gana la primera fila), cada fila ≤ 20, ≤ 7 filas y una
+    fila con menos de 3 no se muestra. Esqueletos al cargar; sin datos y sin red, «Sin conexión» con Reintentar; sin
+    vídeos, un mensaje honesto con Actualizar. Los resultados de la búsqueda de vídeos sin tipo se marcan como
+    `USER_VIDEO` (vienen del filtro Vídeos) y las pistas de audio se descartan.
+152. **«Videos de tus artistas» con pocas peticiones** — *Claude*. Como mucho 4 artistas: los del historial de la TV
+    (por su primer artista) y los guardados, que suman 3 escuchas (`favoriteArtists`). De cada uno se abre su página
+    (`catalog.artist`, ya cacheada un día en Room) y se toman sus vídeos; si no tiene id de canal o no trae vídeos,
+    `CatalogRepository.videos(nombre)` (nuevo, búsqueda con el filtro Vídeos cacheada un día; por defecto vacío, el
+    teléfono no lo usa) filtrado a los que lo nombran. 4 por artista, intercalados. Solo se vuelve a pedir si cambia la
+    lista de artistas; reabrir la pantalla lee de Room.
+153. **Modo vídeo de «Reproduciendo»** — *Claude*. No hay reproductor nuevo: OK en un vídeo llama a
+    `TvPlayActions.playVideos`, que pone la fila entera en la cola con `PlaybackContext("TvVideos", título de la fila)`
+    y abre «Reproduciendo». Ese tipo de contexto (`PlayerState.watching`) es el modo vídeo: el vídeo se pide aunque el
+    ajuste de vídeo de fondo esté apagado, la letra empieza oculta (y no se busca), los controles se apartan a los 2 s
+    (no 4) y, sin letra, el modo ambiente quita también velos y título: queda solo el vídeo. Cualquier tecla los
+    devuelve (y se consume, como antes). Letra y Video en este modo cambian solo la sesión, no los ajustes guardados
+    (`stageSwitch`); poner otra cosa (Inicio, teléfono) cambia el contexto y el modo se apaga solo. Un vídeo musical se
+    reproduce tal cual (`VideoModeControllerImpl` solo busca el oficial para canciones de audio) con el techo de calidad
+    del gobernador (`videoMaxHeight`); la píldora dice «VIDEO» y no «VIDEO OFICIAL» si lo subió un usuario.

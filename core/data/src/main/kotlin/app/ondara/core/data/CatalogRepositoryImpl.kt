@@ -188,6 +188,12 @@ class CatalogRepositoryImpl @Inject constructor(
                 .filterIsInstance<MusicItem.SongItem>().map { it.song }.take(12)
         }
 
+    override fun videos(query: String): Flow<Resource<List<Song>>> =
+        cached("videos:${query.trim().lowercase()}", ListSerializer(Song.serializer()), PAGE_TTL_MS, false) {
+            innerTube.search(query, SearchFilter.VIDEOS).items
+                .filterIsInstance<MusicItem.SongItem>().map { it.song }.distinctBy { it.id }.take(VIDEO_SEARCH_LIMIT)
+        }
+
     override suspend fun moodArtwork(mood: MoodCategory): String? = withContext(Dispatchers.IO) {
         val key = "moodart:${mood.browseId}:${mood.params}"
         cache.page(key)?.let { return@withContext it.json.ifEmpty { null } }
@@ -238,6 +244,7 @@ class CatalogRepositoryImpl @Inject constructor(
         const val HOME_TTL_MS = 30 * 60_000L
         const val PAGE_TTL_MS = 24 * 3_600_000L
         const val SEARCH_SONG_LIMIT = 40
+        const val VIDEO_SEARCH_LIMIT = 20
     }
 }
 

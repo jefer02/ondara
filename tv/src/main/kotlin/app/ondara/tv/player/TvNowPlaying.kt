@@ -75,6 +75,7 @@ import app.ondara.core.designsystem.theme.OndaraTheme
 import app.ondara.core.domain.LyricsRepository
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.VideoModeState
+import app.ondara.core.model.MusicVideoType
 import app.ondara.core.model.PlayerState
 import app.ondara.core.model.Song
 import app.ondara.core.tvui.ProvideColumnPivot
@@ -220,14 +221,18 @@ fun TvNowPlayingContent(state: PlayerState, position: State<Long>, actions: TvPl
     val videoOn = stage.videoEnabled && stage.video.requested
     val videoVisible = videoOn && stage.video is VideoModeState.Playing
     val lyricsShown = stage.lyricsEnabled && song.canShowLyrics
-    val ambient = rememberAmbient(enabled = videoVisible, list = list)
+    // Modo vídeo (puesto desde Videos): el ambiente llega antes y, sin letra, deja el vídeo limpio, sin velos ni título.
+    val watching = state.watching
+    val clean = watching && !lyricsShown
+    val ambient = rememberAmbient(enabled = videoVisible, list = list, delayMs = if (watching) WATCH_AMBIENT_DELAY_MS else AMBIENT_DELAY_MS)
     val chrome = animateFloatAsState(if (ambient.hidden) 0f else 1f, tween(if (TvTheme.effects.screenMs == 0) 0 else CHROME_FADE_MS), label = "controles")
-    val scrim = remember { derivedStateOf { AMBIENT_SCRIM + (1f - AMBIENT_SCRIM) * chrome.value } }
+    val floor = if (clean) 0f else AMBIENT_SCRIM
+    val scrim = remember(floor) { derivedStateOf { floor + (1f - floor) * chrome.value } }
 
     Box(Modifier.fillMaxSize().then(ambient.modifier)) {
         if (videoOn) TvVideoSurface(stage.videoSize, actions.setSurface, actions.clearSurface)
         StageBackdrop(song.thumbnailUrl, ambientVisible = !videoVisible, lyrics = lyricsShown, scrim = scrim)
-        StageList(song, state, position, actions, stage, memory, list, lyricsShown, videoVisible, chrome)
+        StageList(song, state, position, actions, stage, memory, list, lyricsShown, videoVisible, chrome, clean)
     }
 }
 
@@ -244,6 +249,7 @@ private fun StageList(
     lyricsShown: Boolean,
     videoVisible: Boolean,
     chrome: State<Float>,
+    clean: Boolean,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -275,7 +281,7 @@ private fun StageList(
             ) {
                 item(key = "stage") {
                     Stage(
-                        song, state, position, actions, stage, memory, lyricsShown, videoVisible, chrome,
+                        song, state, position, actions, stage, memory, lyricsShown, videoVisible, chrome, clean,
                         Modifier.height(stageHeight).onFocusChanged { if (it.hasFocus) scope.launch { showWholeStage(list, animate) } },
                     )
                 }
@@ -322,6 +328,7 @@ private fun Stage(
     lyricsShown: Boolean,
     videoVisible: Boolean,
     chrome: State<Float>,
+    clean: Boolean,
     modifier: Modifier,
 ) {
     Row(
@@ -335,7 +342,7 @@ private fun Stage(
         ) {
             StageArtwork(song, hidden = videoVisible)
             StageGap(22.dp)
-            Box(Modifier.graphicsLayer { alpha = chrome.value }) { StatusLine(state, stage) }
+            Box(Modifier.graphicsLayer { alpha = chrome.value }) { StatusLine(state, stage, song) }
             StageGap(10.dp)
             // Modo ambiente: el título se encoge y baja a la esquina, al sitio de los controles, para dejar ver el vídeo.
             // Solo escala y traslación de capa: no se vuelve a medir nada.
@@ -349,6 +356,8 @@ private fun Stage(
                     scaleY = scale
                     transformOrigin = TransformOrigin(0f, 1f)
                     translationY = (controlsHeight + gapPx) * hidden
+                    // Modo vídeo sin letra: el título también se va y queda solo el vídeo.
+                    if (clean) alpha = chrome.value
                 },
             ) { SongTitle(song) }
             StageGap(18.dp)
@@ -396,7 +405,7 @@ private fun StageArtwork(song: Song, hidden: Boolean) {
 
 /** «● REPRODUCIENDO · MIX …» y, si toca, la píldora del vídeo. */
 @Composable
-private fun StatusLine(state: PlayerState, stage: TvStage) {
+private fun StatusLine(state: PlayerState, stage: TvStage, song: Song) {
     val colors = OndaraTheme.colors
     val error = state.error != null
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -410,16 +419,20 @@ private fun StatusLine(state: PlayerState, stage: TvStage) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        videoBadge(stage)?.let {
+        videoBadge(stage, song)?.let {
             Spacer(Modifier.width(12.dp))
             StageBadge(it)
         }
     }
 }
 
-/** Píldora del vídeo: solo con el interruptor encendido y algo que contar. */
-internal fun videoBadge(stage: TvStage): String? = when {
+/**
+ * Píldora del vídeo: solo con el interruptor encendido y algo que contar. Un vídeo subido por un usuario se reproduce tal
+ * cual y no se presenta como oficial.
+ */
+internal fun videoBadge(stage: TvStage, song: Song? = null): String? = when {
     !stage.videoEnabled -> null
+    stage.video is VideoModeState.Playing && song?.videoType == MusicVideoType.USER_VIDEO -> "VIDEO"
     stage.video is VideoModeState.Playing -> "VIDEO OFICIAL"
     stage.video is VideoModeState.Loading -> "BUSCANDO VIDEO"
     else -> null
@@ -503,24 +516,24 @@ private class Ambient(val hidden: Boolean, val modifier: Modifier)
 
 /**
  * Modo ambiente: solo con el vídeo visible, el foco dentro de la pantalla y la lista arriba (no mientras se mira la
- * cola). Tras [AMBIENT_DELAY_MS] sin teclas se ocultan los controles; la primera tecla los devuelve y se consume
+ * cola). Tras [delayMs] (4 s; 2 s en modo vídeo) sin teclas se ocultan los controles; la primera tecla los devuelve y se consume
  * (también su tecla soltada, para que Atrás no salga de la pantalla). La hora de la última tecla no es estado de
  * Compose: pulsar teclas con los controles a la vista no recompone nada.
  */
 @Composable
-private fun rememberAmbient(enabled: Boolean, list: LazyListState): Ambient {
+private fun rememberAmbient(enabled: Boolean, list: LazyListState, delayMs: Long): Ambient {
     var hidden by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val lastKey = remember { LongArray(1) }
     val swallowed = remember { arrayOfNulls<Key>(1) }
     val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
     val active = enabled && focused && atTop
-    LaunchedEffect(active) {
+    LaunchedEffect(active, delayMs) {
         hidden = false
         if (!active) return@LaunchedEffect
         lastKey[0] = SystemClock.uptimeMillis()
         while (true) {
-            val wait = lastKey[0] + AMBIENT_DELAY_MS - SystemClock.uptimeMillis()
+            val wait = lastKey[0] + delayMs - SystemClock.uptimeMillis()
             if (wait > 0) {
                 delay(wait)
             } else {
@@ -560,6 +573,9 @@ private const val FOCUS_RETRY_FRAMES = 6
 private const val SHORT_TITLE = 18
 private const val CHROME_FADE_MS = 500
 private const val AMBIENT_DELAY_MS = 4_000L
+
+/** En modo vídeo (desde Videos) los controles se apartan antes: se vino a ver el vídeo. */
+private const val WATCH_AMBIENT_DELAY_MS = 2_000L
 
 /** En modo ambiente los velos bajan al 60 %: se ve más vídeo y el título (ya pequeño, abajo) y la letra se leen. */
 private const val AMBIENT_SCRIM = 0.6f

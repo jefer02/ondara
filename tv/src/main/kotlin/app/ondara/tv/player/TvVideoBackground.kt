@@ -5,6 +5,7 @@ import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.SettingsRepository
 import app.ondara.core.domain.VideoModeController
 import app.ondara.core.domain.VideoModeState
+import app.ondara.core.model.PlayerState
 import app.ondara.tv.TvPerformanceGovernor
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,10 +39,18 @@ class TvVideoBackground @Inject constructor(
     private val governor: TvPerformanceGovernor,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
-    val videoEnabled: StateFlow<Boolean> =
-        settings.settings.map { it.tvBackgroundVideo }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, true)
-    val lyricsEnabled: StateFlow<Boolean> =
-        settings.settings.map { it.tvLyrics }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, true)
+    /** Lo que suena se puso desde Videos (modo vídeo): ver [watching]. */
+    val watching: StateFlow<Boolean> =
+        player.state.map { it.watching }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, false)
+
+    // Interruptores del modo vídeo: valen solo para esa sesión y no tocan los ajustes guardados.
+    private val watchVideo = MutableStateFlow(true)
+    private val watchLyrics = MutableStateFlow(false)
+
+    val videoEnabled: StateFlow<Boolean> = combine(settings.settings.map { it.tvBackgroundVideo }, watching, watchVideo, ::stageSwitch)
+        .distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, true)
+    val lyricsEnabled: StateFlow<Boolean> = combine(settings.settings.map { it.tvLyrics }, watching, watchLyrics, ::stageSwitch)
+        .distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, true)
 
     val state: StateFlow<VideoModeState> get() = video.state
     val videoSize: StateFlow<Pair<Int, Int>> get() = video.videoSize
@@ -79,12 +88,29 @@ class TvVideoBackground @Inject constructor(
     fun setSurface(surface: Any?) = video.setSurface(surface)
     fun clearSurface(surface: Any) = video.clearSurface(surface)
 
+    /**
+     * Empieza una sesión del modo vídeo (desde la pantalla Videos): vídeo encendido y letra apagada aunque los ajustes
+     * digan otra cosa. Se llama antes de poner la cola.
+     */
+    fun startWatching() {
+        watchVideo.value = true
+        watchLyrics.value = false
+    }
+
     fun toggleVideo() {
-        scope.launch { settings.update { it.copy(tvBackgroundVideo = !it.tvBackgroundVideo) } }
+        if (watching.value) {
+            watchVideo.value = !watchVideo.value
+        } else {
+            scope.launch { settings.update { it.copy(tvBackgroundVideo = !it.tvBackgroundVideo) } }
+        }
     }
 
     fun toggleLyrics() {
-        scope.launch { settings.update { it.copy(tvLyrics = !it.tvLyrics) } }
+        if (watching.value) {
+            watchLyrics.value = !watchLyrics.value
+        } else {
+            scope.launch { settings.update { it.copy(tvLyrics = !it.tvLyrics) } }
+        }
     }
 
     private data class Snapshot(val want: Boolean, val state: VideoModeState, val available: Boolean, val songId: String?)
@@ -99,6 +125,19 @@ class TvVideoBackground @Inject constructor(
         }
     }
 }
+
+/**
+ * Tipo del `PlaybackContext` de lo que se pone desde la pantalla Videos. Es la marca del **modo vídeo** de
+ * «Reproduciendo»: vídeo a pantalla completa, letra oculta y modo ambiente antes. Va en el estado del reproductor, así
+ * que poner otra cosa (desde Inicio, desde el teléfono) lo apaga sola y una cola restaurada lo conserva.
+ */
+const val TV_WATCH_CONTEXT = "TvVideos"
+
+/** Lo que suena se puso desde Videos. */
+val PlayerState.watching: Boolean get() = context?.type == TV_WATCH_CONTEXT
+
+/** Interruptor efectivo de Video o Letra: en modo vídeo manda el de la sesión; si no, el ajuste guardado. O(1). */
+internal fun stageSwitch(setting: Boolean, watching: Boolean, session: Boolean): Boolean = if (watching) session else setting
 
 internal enum class VideoAction { NONE, TOGGLE }
 

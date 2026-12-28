@@ -51,6 +51,7 @@ import app.ondara.tv.player.TvNowPlayingScreen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import app.ondara.tv.settings.TvSettingsScreen
+import app.ondara.tv.videos.TvVideosScreen
 
 /** Destinos de la barra lateral, en el orden del encargo. */
 object TvRoutes {
@@ -118,7 +119,7 @@ fun TvRoot(
             TvRoutes.HOME -> TvHomeScreen(onContentReady = contentReady, onMessage = notices::show)
             TvRoutes.SETTINGS -> TvSettingsScreen(version, onContentReady = contentReady)
             TvRoutes.SEARCH -> Upcoming("Buscar", "Teclado para el control, voz si el televisor la ofrece y texto desde tu teléfono.")
-            TvRoutes.VIDEOS -> Upcoming("Videos", "Estrenos, recomendados y videos de tus artistas a pantalla completa.")
+            TvRoutes.VIDEOS -> TvVideosScreen(onContentReady = contentReady)
             else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
         }
     }

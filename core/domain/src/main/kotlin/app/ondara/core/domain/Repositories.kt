@@ -69,6 +69,12 @@ interface CatalogRepository {
 
     fun livePerformances(): Flow<Resource<List<Song>>> = kotlinx.coroutines.flow.emptyFlow()
 
+    /**
+     * Vídeos musicales que encuentra la búsqueda con el filtro Vídeos para [query] (primera página, cacheada un día).
+     * Ondara TV lo usa para «Videos de tus artistas» sin repetir peticiones. Por defecto, nada.
+     */
+    fun videos(query: String): Flow<Resource<List<Song>>> = kotlinx.coroutines.flow.emptyFlow()
+
     /** Géneros y estados de ánimo (categorías de Buscar y chips del Inicio). */
     fun moods(): Flow<Resource<List<MoodCategory>>>
 

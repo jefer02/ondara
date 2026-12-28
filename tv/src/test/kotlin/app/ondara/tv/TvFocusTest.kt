@@ -303,6 +303,102 @@ class TvFocusTest {
         assertFocused("Más tarde")
     }
 
+    private fun card(video: app.ondara.core.model.Song) = "${video.title}, ${video.artistLine}"
+
+    /** Pasa [ms] sin teclas: el reloj de Compose (las esperas) y el del sistema (la hora de la última tecla). */
+    private fun idle(ms: Long) {
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms))
+        compose.mainClock.advanceTimeBy(ms)
+        compose.waitForIdle()
+    }
+
+    @Test fun videosDelCartelALasFilasYAtras() {
+        var played: Pair<String, Int>? = null
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), onPlayVideo = { row, index -> played = row.key to index }) }
+        compose.waitForIdle()
+        back()
+        press(Key.DirectionDown, 2)
+        assertFocused("Videos")
+        press(Key.DirectionCenter)
+        // Al entrar, el foco va al botón del cartel.
+        assertFocused("Ver video")
+        press(Key.DirectionDown)
+        assertFocused(card(sampleVideo(0)))
+        press(Key.DirectionRight)
+        assertFocused(card(sampleVideo(1)))
+        // La tarjeta con foco queda alineada al inicio: abajo va a la primera de la fila siguiente, justo debajo.
+        press(Key.DirectionDown)
+        assertFocused(card(sampleVideo(10)))
+        press(Key.DirectionUp)
+        // La fila de arriba recuerda su tarjeta.
+        assertFocused(card(sampleVideo(1)))
+        press(Key.DirectionUp)
+        assertFocused("Ver video")
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals("for-you" to 1, played)
+        // Atrás: a la barra (en Videos) y luego a Inicio.
+        back()
+        assertFocused("Videos")
+        back()
+        assertFocused("Inicio")
+    }
+
+    @Test fun elCartelReproduceSuVideoConSuFila() {
+        var played: Pair<String, Int>? = null
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), initial = TvRoutes.VIDEOS, onPlayVideo = { row, index -> played = row.key to index }) }
+        compose.waitForIdle()
+        assertFocused("Ver video")
+        press(Key.DirectionCenter)
+        assertEquals("for-you" to 0, played)
+    }
+
+    @Test fun okEnUnVideoAbreReproduciendoEnModoVideoYElAmbienteLlegaAntes() {
+        val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        var player by mutableStateOf<PlayerState?>(null)
+        compose.setContent {
+            TestTvApp(
+                PerformanceTier.LIGHT,
+                sampleHome(),
+                initial = TvRoutes.VIDEOS,
+                onPlayVideo = { _, _ ->
+                    player = sampleWatching()
+                    started.tryEmit(SystemClock.uptimeMillis())
+                },
+                player = player,
+                stage = sampleWatchStage(),
+                openPlayer = started,
+            )
+        }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused("Pausar")
+        // La letra no se muestra en modo vídeo (su interruptor sigue ahí, apagado).
+        assertEquals(0, compose.onAllNodesWithText("Sin letra", substring = true).fetchSemanticsNodes().size)
+        // A los 2 s sin teclas se apartan los controles: la primera tecla solo los devuelve.
+        idle(2_500)
+        press(Key.DirectionRight)
+        assertFocused("Pausar")
+        press(Key.DirectionRight)
+        assertFocused("Siguiente")
+    }
+
+    @Test fun fueraDelModoVideoElAmbienteEsperaMas() {
+        val stage = sampleWatchStage().copy(video = app.ondara.core.domain.VideoModeState.Playing(samplePlayer().current!!.id))
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), player = samplePlayer(), stage = stage, initial = TvRoutes.NOW) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFocused("Pausar")
+        // Con música (no desde Videos) los controles siguen a los 2,5 s: la tecla actúa.
+        idle(2_500)
+        press(Key.DirectionRight)
+        assertFocused("Siguiente")
+    }
+
     @Test fun unaCargaLentaNoQuitaLaPantallaSiElUsuarioSiguioNavegando() {
         val started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
         compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), player = samplePlayer(), openPlayer = started) }

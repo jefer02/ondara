@@ -167,6 +167,48 @@ class TvScreenshotTest(private val tier: PerformanceTier) {
         shot("reproduciendo_cola")
     }
 
+    @Test fun videosConFocoEnUnaTarjeta() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.VIDEOS) }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        shot("videos")
+    }
+
+    @Test fun videosConElCartel() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.VIDEOS) }
+        shot("videos_destacado")
+    }
+
+    @Test fun videosCargando() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.VIDEOS, videos = app.ondara.tv.videos.TvVideosState(loading = true)) }
+        shot("videos_cargando")
+    }
+
+    @Test fun videosSinInternet() {
+        val state = app.ondara.tv.videos.TvVideosState(loading = false, error = "sin red")
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.VIDEOS, videos = state) }
+        shot("videos_sin_internet")
+    }
+
+    @Test fun reproduciendoEnModoVideo() {
+        compose.setContent {
+            TestTvApp(tier, sampleHome(), reduceMotion = false, player = sampleWatching(), stage = sampleWatchStage(), initial = TvRoutes.NOW)
+        }
+        compose.waitForIdle()
+        shot("reproduciendo_modo_video")
+    }
+
+    @Test fun reproduciendoEnModoVideoSinTocarElControl() {
+        compose.setContent {
+            TestTvApp(tier, sampleHome(), reduceMotion = false, player = sampleWatching(), stage = sampleWatchStage(), initial = TvRoutes.NOW)
+        }
+        compose.waitForIdle()
+        // La espera del modo ambiente compara con la hora del sistema: se adelantan los dos relojes.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(3_000))
+        compose.mainClock.advanceTimeBy(3_000)
+        shot("reproduciendo_modo_video_ambiente")
+    }
+
     @Test fun actualizacionDisponible() {
         compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, update = app.ondara.tv.update.TvUpdateState.Available(sampleUpdate())) }
         compose.mainClock.advanceTimeBy(800)

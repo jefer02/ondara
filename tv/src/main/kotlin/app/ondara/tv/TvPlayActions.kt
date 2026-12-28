@@ -6,7 +6,10 @@ import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
 import app.ondara.core.domain.playSelectedSong
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PlaybackContext
 import app.ondara.core.model.Song
+import app.ondara.tv.player.TV_WATCH_CONTEXT
+import app.ondara.tv.player.TvVideoBackground
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.first
 class TvPlayActions @Inject constructor(
     private val catalog: CatalogRepository,
     private val player: PlayerController,
+    private val background: TvVideoBackground,
 ) {
     private val _started = MutableSharedFlow<Long>(extraBufferCapacity = 1)
 
@@ -45,6 +49,18 @@ class TvPlayActions @Inject constructor(
         }
         _started.tryEmit(requestedAt)
         return true
+    }
+
+    /**
+     * Reproduce [songs] desde [index] en **modo vídeo** (pantalla Videos): la cola es la fila entera y el contexto
+     * ([TV_WATCH_CONTEXT], con el título de la fila) hace que «Reproduciendo» se abra a pantalla completa.
+     */
+    fun playVideos(songs: List<Song>, index: Int, title: String) {
+        if (songs.isEmpty()) return
+        val requestedAt = SystemClock.uptimeMillis()
+        background.startWatching()
+        player.play(songs, index.coerceIn(0, songs.lastIndex), context = PlaybackContext(TV_WATCH_CONTEXT, title))
+        _started.tryEmit(requestedAt)
     }
 
     private suspend fun songsOf(item: MusicItem): List<Song> = when (item) {

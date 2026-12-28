@@ -195,7 +195,12 @@ private fun RowTitle(title: String, subtitle: String?) {
 
 /** Fila en carga: siluetas del tamaño exacto de las tarjetas (nunca un círculo giratorio). No es enfocable. */
 @Composable
-fun TvSkeletonRow(modifier: Modifier = Modifier, cardWidth: Dp = TvCardSize.Square.width, count: Int = 6) {
+fun TvSkeletonRow(
+    modifier: Modifier = Modifier,
+    cardWidth: Dp = TvCardSize.Square.width,
+    count: Int = 6,
+    cardHeight: Dp = cardWidth,
+) {
     Column(modifier.fillMaxWidth()) {
         Skeleton(
             Modifier.padding(start = TvSpacing.contentStart).size(width = 220.dp, height = 24.dp),
@@ -207,7 +212,7 @@ fun TvSkeletonRow(modifier: Modifier = Modifier, cardWidth: Dp = TvCardSize.Squa
         ) {
             repeat(count) {
                 Column {
-                    Skeleton(Modifier.size(cardWidth, cardWidth), shape = OndaraTheme.shapes.medium)
+                    Skeleton(Modifier.size(cardWidth, cardHeight), shape = OndaraTheme.shapes.medium)
                     Spacer(Modifier.height(12.dp))
                     Skeleton(Modifier.size(width = cardWidth * 0.8f, height = 18.dp))
                     Spacer(Modifier.height(8.dp))
