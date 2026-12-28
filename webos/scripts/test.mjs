@@ -9,7 +9,7 @@ const root = new URL('..', import.meta.url).pathname;
 const out = join(root, 'dist/tests');
 rmSync(out, { recursive: true, force: true });
 const tests = readdirSync(join(root, 'tests')).filter((f) => f.endsWith('.test.ts')).map((f) => join(root, 'tests', f));
-await build({ entryPoints: tests, bundle: true, platform: 'node', format: 'cjs', target: 'node20', outdir: out, outExtension: { '.js': '.cjs' }, logLevel: 'warning' });
+await build({ entryPoints: tests, bundle: true, platform: 'node', format: 'cjs', target: 'node20', outdir: out, outExtension: { '.js': '.cjs' }, logLevel: 'warning', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.css': 'empty' }, define: { __DEV__: 'false', __APP_VERSION__: '"test"', __BUILD_ID__: '"test"' } });
 let code = spawnSync(process.execPath, ['--test', ...readdirSync(out).map((f) => join(out, f))], { stdio: 'inherit' }).status ?? 1;
 
 const compat = readdirSync(join(root, 'tests/compat')).filter((f) => f.endsWith('.ts')).map((f) => join(root, 'tests/compat', f));

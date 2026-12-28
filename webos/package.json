@@ -14,7 +14,11 @@
     "fase0:memoria-tv": "node scripts/memoria-tv.mjs",
     "fase0:pc": "NODE_PATH=scripts/fake node scripts/fase0-pc.cjs",
     "test": "node scripts/test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "package": "node scripts/build.mjs --package",
+    "sim:fase1": "node scripts/build.mjs --dev && node scripts/sim/fase1.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -22,8 +26,10 @@
   "dependencies": {
     "@noble/curves": "2.5.2",
     "@noble/hashes": "2.5.1",
+    "@preact/signals": "1.3.4",
     "multicast-dns": "7.2.5",
     "node-fetch": "2.7.0",
+    "preact": "10.29.8",
     "youtubei.js": "18.3.0"
   },
   "devDependencies": {

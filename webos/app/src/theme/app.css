@@ -1,0 +1,145 @@
+/* Ondara TV para LG. Medidas de core/tvui (1 dp = 2 px a 1080p) vía tokens.css (generado).
+   Solo se animan transform y opacity. Niveles: html[data-tier="alto|medio|bajo"]; html[data-video="1"] apaga efectos. */
+@font-face { font-family: 'Inter'; src: url('fonts/inter.ttf') format('truetype'); font-weight: 100 900; font-display: block; }
+@font-face { font-family: 'Space Grotesk'; src: url('fonts/space_grotesk.ttf') format('truetype'); font-weight: 300 700; font-display: block; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--on-bg);
+  font-family: var(--font-body), sans-serif; font-weight: var(--w-body); font-size: var(--t-body); line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased; cursor: none; }
+html.pointer, html.pointer body { cursor: default; }
+h1, h2, h3, p { margin: 0; }
+img { display: block; }
+#root, .shell { position: absolute; inset: 0; }
+.focusable { position: relative; outline: none; cursor: pointer; }
+
+/* ---------- Barra lateral ---------- */
+.sidebar { position: absolute; top: 0; left: 0; bottom: 0; width: var(--sidebar-open); z-index: 10; pointer-events: none; }
+.sidebar::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: calc(var(--sidebar) + 32px);
+  background: linear-gradient(90deg, var(--bg) 0, var(--bg) var(--sidebar), rgba(0,0,0,0) 100%); }
+.sidebar-veil { position: absolute; top: 0; bottom: 0; left: 0; width: calc(var(--sidebar-open) + 144px); opacity: 0;
+  background: linear-gradient(90deg, var(--bg) 0, var(--bg) var(--sidebar-open), rgba(0,0,0,0) 100%); transition: opacity var(--screen-ms) ease; }
+.sidebar.open .sidebar-veil { opacity: 1; }
+.sidebar-col { position: relative; height: 100%; padding: var(--safe-v) 0 var(--safe-v) var(--safe-h); pointer-events: auto; }
+.brand { width: 64px; height: 64px; margin: 16px 0 72px 16px; }
+.sidebar-items { display: flex; flex-direction: column; gap: 20px; }
+.nav-item { display: flex; align-items: center; height: 112px; width: 112px; color: var(--muted); }
+.sidebar.open .nav-item { width: var(--pill-open); }
+.nav-pill { position: absolute; left: 0; top: 0; height: 112px; width: var(--pill-open); border-radius: 56px; background: var(--accent);
+  transform-origin: left center; transform: scaleX(0.2545); opacity: 0; transition: opacity var(--focus-ms) ease, transform var(--screen-ms) ease; }
+.sidebar.open .nav-pill { transform: scaleX(1); }
+.nav-item[data-f] .nav-pill { opacity: 1; }
+.nav-icon { position: relative; width: 112px; height: 112px; display: flex; align-items: center; justify-content: center; flex: none; }
+.nav-item.selected { color: var(--accent); }
+.nav-item.selected::before { content: ''; position: absolute; left: -20px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 6px; background: var(--accent); transition: opacity var(--focus-ms); }
+.nav-item[data-f].selected::before { opacity: 0; }
+.nav-label { position: relative; margin-left: 28px; font-weight: var(--w-title); white-space: nowrap; opacity: 0; transform: translateX(-32px);
+  transition: opacity var(--screen-ms) ease, transform var(--screen-ms) ease; color: var(--muted); }
+.sidebar.open .nav-label { opacity: 1; transform: translateX(0); }
+.nav-item.selected .nav-label { color: var(--on-bg); }
+.nav-item[data-f], .nav-item[data-f] .nav-label { color: var(--on-accent); }
+
+/* ---------- Pantalla ---------- */
+.screen { position: absolute; inset: 0; animation: screen-in var(--screen-ms) ease both; }
+@keyframes screen-in { from { opacity: 0; } to { opacity: 1; } }
+.page { position: absolute; inset: 0 0 0 var(--content-start); overflow: hidden; }
+.page.center { display: flex; align-items: center; justify-content: center; padding-right: var(--safe-h); }
+.column { padding: var(--safe-v) var(--safe-h) var(--safe-v) 0; transition: transform var(--screen-ms) ease; will-change: transform; }
+.page-title { font-family: var(--font-display), sans-serif; font-weight: var(--w-display); font-size: var(--t-display); line-height: var(--lh-display);
+  letter-spacing: var(--tracking-display); margin: 0 0 48px; }
+
+/* ---------- Mensajes ---------- */
+.message { max-width: 1200px; text-align: center; display: flex; flex-direction: column; align-items: center; }
+.message-icon { color: var(--muted); margin-bottom: 32px; }
+.message.error .message-icon { color: var(--error); }
+.message-title { font-family: var(--font-display), sans-serif; font-weight: var(--w-display); font-size: var(--t-title); line-height: var(--lh-title); letter-spacing: var(--tracking-display); }
+.message-body { color: var(--muted); margin-top: 20px; }
+.message-actions { display: flex; gap: 24px; margin-top: 48px; }
+
+/* ---------- Botones ---------- */
+.button { min-height: 96px; padding: 0 56px; border-radius: 48px; background: var(--surface-high); color: var(--on-bg); font-weight: var(--w-title);
+  display: inline-flex; align-items: center; justify-content: center; transition: transform var(--focus-ms) ease; }
+.button::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--accent); opacity: 0; transition: opacity var(--focus-ms) ease; }
+.button > * , .button { z-index: 0; }
+.button[data-f] { transform: scale(var(--focus-scale)); color: var(--on-accent); }
+.button[data-f]::after { opacity: 1; z-index: -1; }
+
+/* ---------- Ajustes ---------- */
+.settings-section { margin-bottom: 64px; max-width: 1400px; }
+.section-title { font-family: var(--font-display), sans-serif; font-weight: var(--w-title); font-size: var(--t-headline); line-height: var(--lh-headline); margin-bottom: 12px; }
+.section-help { color: var(--muted); font-size: var(--t-label); margin-bottom: 24px; }
+.option-list { display: flex; flex-direction: column; gap: 16px; }
+.option { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding: 28px 40px; border-radius: var(--r-medium);
+  background: var(--surface); transition: transform var(--focus-ms) ease; margin-bottom: 16px; }
+.option-list .option { margin-bottom: 0; }
+.option::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: var(--focus-border) solid var(--accent); opacity: 0; transition: opacity var(--focus-ms) ease; pointer-events: none; }
+.option[data-f] { transform: scale(1.02); }
+.option[data-f]::after { opacity: 1; }
+.option-text { display: flex; flex-direction: column; }
+.option-label { font-weight: var(--w-title); }
+.option-help { color: var(--muted); font-size: var(--t-label); line-height: var(--lh-label); margin-top: 4px; }
+.option.checked { background: var(--surface-high); }
+
+/* ---------- Tarjetas y filas ---------- */
+.row { margin-bottom: var(--row-gap); }
+.row-title { font-family: var(--font-display), sans-serif; font-weight: var(--w-title); font-size: var(--t-headline); line-height: var(--lh-headline); margin-bottom: 20px; }
+.row-viewport { position: relative; overflow: visible; }
+.row-track { position: absolute; top: var(--focus-bleed); left: 0; transition: transform var(--screen-ms) ease; will-change: transform; }
+.row-cell { position: absolute; top: 0; left: 0; }
+.card { display: block; }
+.card-art { position: relative; border-radius: var(--r-medium); background: var(--surface); transform-origin: center; transition: transform var(--focus-ms) ease; }
+.card.round .card-art { border-radius: 50%; }
+.card-square .card-art { width: var(--card-square-w); height: var(--card-square-h); }
+.card-wide .card-art { width: var(--card-wide-w); height: var(--card-wide-h); }
+.card-video .card-art { width: var(--card-video-w); height: var(--card-video-h); }
+.art { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.art-empty { background: var(--surface-high); }
+.card-art::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: var(--focus-border) solid var(--accent); opacity: 0; transition: opacity var(--focus-ms) ease; }
+.card[data-f] .card-art { transform: scale(var(--focus-scale)); }
+.card[data-f] .card-art::after { opacity: 1; }
+.card-title { margin-top: 28px; font-weight: var(--w-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.78; transition: opacity var(--focus-ms); }
+.card[data-f] .card-title { opacity: 1; }
+.card-subtitle { color: var(--muted); font-size: var(--t-label); line-height: var(--lh-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-badge { position: absolute; right: 16px; bottom: 16px; padding: 4px 16px; border-radius: var(--r-small); background: rgba(0,0,0,0.78); color: #fff; font-size: var(--t-label); }
+.skeleton { background: var(--surface); border-radius: var(--r-medium); animation: skeleton 1.4s ease-in-out infinite; }
+@keyframes skeleton { 50% { opacity: 0.55; } }
+
+/* ---------- Diálogo y avisos ---------- */
+.dialog-scrim { position: absolute; inset: 0; z-index: 50; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; animation: screen-in var(--screen-ms) ease both; }
+.dialog { width: 1120px; padding: 64px 72px; border-radius: var(--r-large); background: var(--surface); }
+.dialog-title { font-family: var(--font-display), sans-serif; font-weight: var(--w-display); font-size: var(--t-title); line-height: var(--lh-title); letter-spacing: var(--tracking-display); }
+.dialog-body { color: var(--muted); margin-top: 20px; }
+.dialog-actions { display: flex; gap: 24px; margin-top: 48px; }
+.notices { position: absolute; left: 50%; bottom: var(--safe-v); transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 16px; align-items: center; pointer-events: none; }
+.notice { padding: 24px 48px; border-radius: 48px; background: var(--surface-high); animation: screen-in var(--screen-ms) ease both; }
+.notice.error { color: var(--error); }
+
+/* ---------- Primer inicio ---------- */
+.intro { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.intro-glow { position: absolute; width: 1400px; height: 1400px; left: 260px; top: -160px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(232,232,236,0.35) 0, rgba(44,44,46,0) 60%); animation: glow 2s linear infinite alternate; opacity: 0.5; }
+@keyframes glow { to { transform: translate(400px, 120px); } }
+.intro-cards { position: absolute; bottom: 120px; display: flex; gap: 56px; }
+.intro-card { width: 300px; height: 300px; border-radius: var(--r-medium); background: var(--surface-high); animation: card 2s ease-in-out infinite alternate; }
+@keyframes card { from { transform: scale(0.9) translateY(0); } to { transform: scale(1.06) translateY(-80px); } }
+.intro-brand { position: relative; text-align: center; display: flex; flex-direction: column; align-items: center; }
+.intro-brand h1 { font-family: var(--font-display), sans-serif; font-weight: var(--w-display); font-size: var(--t-hero); line-height: var(--lh-hero); letter-spacing: var(--tracking-display); margin-top: 56px; }
+.intro-brand p { color: var(--muted); margin-top: 16px; }
+
+/* ---------- Niveles ---------- */
+/* Alto: brillo del foco (halos sin desenfoque) y un desenfoque pequeño y fijo bajo la barra abierta. */
+html[data-tier="alto"] .card[data-f] .card-art, html[data-tier="alto"] .button[data-f] { box-shadow: var(--focus-glow); }
+html[data-tier="alto"] .sidebar.open .sidebar-veil { backdrop-filter: blur(var(--blur)); }
+/* Medio: sin backdrop-filter ni brillo (valores por defecto de arriba). */
+/* Bajo: fondo sólido, foco con borde y transiciones mínimas. */
+html[data-tier="bajo"] *, html[data-tier="bajo"] *::before, html[data-tier="bajo"] *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+html[data-tier="bajo"] .card[data-f] .card-art, html[data-tier="bajo"] .button[data-f], html[data-tier="bajo"] .option[data-f] { transform: none; }
+html[data-tier="bajo"] .intro-glow { display: none; }
+/* Con vídeo en pantalla: nada de efectos ocultos detrás. */
+html[data-video="1"] .sidebar-veil { backdrop-filter: none !important; }
+
+/* ---------- Televisor no compatible (lo muestra compat.js) ---------- */
+#unsupported { position: absolute; inset: 0; display: none; flex-direction: column; justify-content: center; padding: 0 240px; }
+#unsupported h1 { font-family: var(--font-display), sans-serif; font-weight: var(--w-display); font-size: var(--t-display); line-height: var(--lh-display); margin: 56px 0 32px; }
+#unsupported p { color: var(--muted); max-width: 1400px; }
+#unsupported .hint { margin-top: 24px; font-size: var(--t-label); }

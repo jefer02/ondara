@@ -1,0 +1,547 @@
+{
+  "22": [
+    {
+      "name": "bienvenida del primer inicio con prueba de animación",
+      "ok": true
+    },
+    {
+      "name": "motor Chrome/87, webOS estimado 22, nivel inicial bajo",
+      "ok": true
+    },
+    {
+      "name": "tras la bienvenida hay un único foco visible en la pantalla",
+      "ok": true,
+      "detail": "1 foco(s) en goto-settings"
+    },
+    {
+      "name": "izquierda → barra lateral abierta en el destino actual",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "abajo ×4 en la barra → Ajustes",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "OK abre Ajustes y el foco entra en su contenido",
+      "ok": true,
+      "detail": "settings tier-auto"
+    },
+    {
+      "name": "abajo ×3 en Ajustes → «Bajo»",
+      "ok": true,
+      "detail": "tier-bajo"
+    },
+    {
+      "name": "OK en «Bajo» aplica el nivel Bajo",
+      "ok": true,
+      "detail": "bajo"
+    },
+    {
+      "name": "vuelve a Automático (nivel del gobernador) y el foco sigue en su sitio tras volver a pintar",
+      "ok": true,
+      "detail": "tier-auto, nivel bajo"
+    },
+    {
+      "name": "el puntero sobre «Automático» le da el foco",
+      "ok": true,
+      "detail": "tier-auto"
+    },
+    {
+      "name": "una flecha tras el puntero sigue desde ahí (abajo → «Alto»)",
+      "ok": true,
+      "detail": "tier-alto"
+    },
+    {
+      "name": "Atrás desde el contenido → barra lateral",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "Atrás desde la barra (fuera de Inicio) → Inicio con la barra enfocada",
+      "ok": true,
+      "detail": "home nav-home"
+    },
+    {
+      "name": "Atrás en Inicio sin música → platformBack() (webOS pregunta si salir)",
+      "ok": true,
+      "detail": "llamadas 1"
+    },
+    {
+      "name": "con música, Atrás en Inicio abre «¿Salir de Ondara?» con el foco dentro",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "el diálogo atrapa el foco (flechas no salen)",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "Atrás cierra el diálogo y el foco vuelve a la barra",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "al volver a Ajustes se recupera el mismo elemento",
+      "ok": true,
+      "detail": "tier-bajo (antes tier-bajo)"
+    },
+    {
+      "name": "virtualización: 8 filas × 200 elementos con pocas celdas en el DOM",
+      "ok": true,
+      "detail": "65 celdas, foco lab-6-20"
+    },
+    {
+      "name": "tras 66 pulsaciones sigue habiendo un único foco visible",
+      "ok": true,
+      "detail": "lab-6-20"
+    },
+    {
+      "name": "tirones con la flecha mantenida (simulador, no TV): 90.8 %",
+      "ok": true,
+      "detail": "216/238 fotogramas > 25 ms · montón JS 10 MB"
+    },
+    {
+      "name": "webOS 5 (Chromium 68) muestra el aviso de televisor no compatible",
+      "ok": true
+    }
+  ],
+  "23": [
+    {
+      "name": "bienvenida del primer inicio con prueba de animación",
+      "ok": true
+    },
+    {
+      "name": "motor Chrome/94, webOS estimado 23, nivel inicial bajo",
+      "ok": true
+    },
+    {
+      "name": "tras la bienvenida hay un único foco visible en la pantalla",
+      "ok": true,
+      "detail": "1 foco(s) en goto-settings"
+    },
+    {
+      "name": "izquierda → barra lateral abierta en el destino actual",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "abajo ×4 en la barra → Ajustes",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "OK abre Ajustes y el foco entra en su contenido",
+      "ok": true,
+      "detail": "settings tier-auto"
+    },
+    {
+      "name": "abajo ×3 en Ajustes → «Bajo»",
+      "ok": true,
+      "detail": "tier-bajo"
+    },
+    {
+      "name": "OK en «Bajo» aplica el nivel Bajo",
+      "ok": true,
+      "detail": "bajo"
+    },
+    {
+      "name": "vuelve a Automático (nivel del gobernador) y el foco sigue en su sitio tras volver a pintar",
+      "ok": true,
+      "detail": "tier-auto, nivel bajo"
+    },
+    {
+      "name": "el puntero sobre «Automático» le da el foco",
+      "ok": true,
+      "detail": "tier-auto"
+    },
+    {
+      "name": "una flecha tras el puntero sigue desde ahí (abajo → «Alto»)",
+      "ok": true,
+      "detail": "tier-alto"
+    },
+    {
+      "name": "Atrás desde el contenido → barra lateral",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "Atrás desde la barra (fuera de Inicio) → Inicio con la barra enfocada",
+      "ok": true,
+      "detail": "home nav-home"
+    },
+    {
+      "name": "Atrás en Inicio sin música → platformBack() (webOS pregunta si salir)",
+      "ok": true,
+      "detail": "llamadas 1"
+    },
+    {
+      "name": "con música, Atrás en Inicio abre «¿Salir de Ondara?» con el foco dentro",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "el diálogo atrapa el foco (flechas no salen)",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "Atrás cierra el diálogo y el foco vuelve a la barra",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "al volver a Ajustes se recupera el mismo elemento",
+      "ok": true,
+      "detail": "tier-bajo (antes tier-bajo)"
+    },
+    {
+      "name": "virtualización: 8 filas × 200 elementos con pocas celdas en el DOM",
+      "ok": true,
+      "detail": "65 celdas, foco lab-6-20"
+    },
+    {
+      "name": "tras 66 pulsaciones sigue habiendo un único foco visible",
+      "ok": true,
+      "detail": "lab-6-20"
+    },
+    {
+      "name": "tirones con la flecha mantenida (simulador, no TV): 81.7 %",
+      "ok": true,
+      "detail": "192/235 fotogramas > 25 ms · montón JS 10 MB"
+    },
+    {
+      "name": "webOS 5 (Chromium 68) muestra el aviso de televisor no compatible",
+      "ok": true
+    }
+  ],
+  "24": [
+    {
+      "name": "bienvenida del primer inicio con prueba de animación",
+      "ok": true
+    },
+    {
+      "name": "motor Chrome/108, webOS estimado 24, nivel inicial bajo",
+      "ok": true
+    },
+    {
+      "name": "tras la bienvenida hay un único foco visible en la pantalla",
+      "ok": true,
+      "detail": "1 foco(s) en goto-settings"
+    },
+    {
+      "name": "izquierda → barra lateral abierta en el destino actual",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "abajo ×4 en la barra → Ajustes",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "OK abre Ajustes y el foco entra en su contenido",
+      "ok": true,
+      "detail": "settings tier-auto"
+    },
+    {
+      "name": "abajo ×3 en Ajustes → «Bajo»",
+      "ok": true,
+      "detail": "tier-bajo"
+    },
+    {
+      "name": "OK en «Bajo» aplica el nivel Bajo",
+      "ok": true,
+      "detail": "bajo"
+    },
+    {
+      "name": "vuelve a Automático (nivel del gobernador) y el foco sigue en su sitio tras volver a pintar",
+      "ok": true,
+      "detail": "tier-auto, nivel bajo"
+    },
+    {
+      "name": "el puntero sobre «Automático» le da el foco",
+      "ok": true,
+      "detail": "tier-auto"
+    },
+    {
+      "name": "una flecha tras el puntero sigue desde ahí (abajo → «Alto»)",
+      "ok": true,
+      "detail": "tier-alto"
+    },
+    {
+      "name": "Atrás desde el contenido → barra lateral",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "Atrás desde la barra (fuera de Inicio) → Inicio con la barra enfocada",
+      "ok": true,
+      "detail": "home nav-home"
+    },
+    {
+      "name": "Atrás en Inicio sin música → platformBack() (webOS pregunta si salir)",
+      "ok": true,
+      "detail": "llamadas 1"
+    },
+    {
+      "name": "con música, Atrás en Inicio abre «¿Salir de Ondara?» con el foco dentro",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "el diálogo atrapa el foco (flechas no salen)",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "Atrás cierra el diálogo y el foco vuelve a la barra",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "al volver a Ajustes se recupera el mismo elemento",
+      "ok": true,
+      "detail": "tier-bajo (antes tier-bajo)"
+    },
+    {
+      "name": "virtualización: 8 filas × 200 elementos con pocas celdas en el DOM",
+      "ok": true,
+      "detail": "65 celdas, foco lab-6-20"
+    },
+    {
+      "name": "tras 66 pulsaciones sigue habiendo un único foco visible",
+      "ok": true,
+      "detail": "lab-6-20"
+    },
+    {
+      "name": "tirones con la flecha mantenida (simulador, no TV): 83.5 %",
+      "ok": true,
+      "detail": "202/242 fotogramas > 25 ms · montón JS 10 MB"
+    },
+    {
+      "name": "webOS 5 (Chromium 68) muestra el aviso de televisor no compatible",
+      "ok": true
+    }
+  ],
+  "25": [
+    {
+      "name": "bienvenida del primer inicio con prueba de animación",
+      "ok": true
+    },
+    {
+      "name": "motor Chrome/120, webOS estimado 25, nivel inicial bajo",
+      "ok": true
+    },
+    {
+      "name": "tras la bienvenida hay un único foco visible en la pantalla",
+      "ok": true,
+      "detail": "1 foco(s) en goto-settings"
+    },
+    {
+      "name": "izquierda → barra lateral abierta en el destino actual",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "abajo ×4 en la barra → Ajustes",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "OK abre Ajustes y el foco entra en su contenido",
+      "ok": true,
+      "detail": "settings tier-auto"
+    },
+    {
+      "name": "abajo ×3 en Ajustes → «Bajo»",
+      "ok": true,
+      "detail": "tier-bajo"
+    },
+    {
+      "name": "OK en «Bajo» aplica el nivel Bajo",
+      "ok": true,
+      "detail": "bajo"
+    },
+    {
+      "name": "vuelve a Automático (nivel del gobernador) y el foco sigue en su sitio tras volver a pintar",
+      "ok": true,
+      "detail": "tier-auto, nivel bajo"
+    },
+    {
+      "name": "el puntero sobre «Automático» le da el foco",
+      "ok": true,
+      "detail": "tier-auto"
+    },
+    {
+      "name": "una flecha tras el puntero sigue desde ahí (abajo → «Alto»)",
+      "ok": true,
+      "detail": "tier-alto"
+    },
+    {
+      "name": "Atrás desde el contenido → barra lateral",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "Atrás desde la barra (fuera de Inicio) → Inicio con la barra enfocada",
+      "ok": true,
+      "detail": "home nav-home"
+    },
+    {
+      "name": "Atrás en Inicio sin música → platformBack() (webOS pregunta si salir)",
+      "ok": true,
+      "detail": "llamadas 1"
+    },
+    {
+      "name": "con música, Atrás en Inicio abre «¿Salir de Ondara?» con el foco dentro",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "el diálogo atrapa el foco (flechas no salen)",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "Atrás cierra el diálogo y el foco vuelve a la barra",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "al volver a Ajustes se recupera el mismo elemento",
+      "ok": true,
+      "detail": "tier-bajo (antes tier-bajo)"
+    },
+    {
+      "name": "virtualización: 8 filas × 200 elementos con pocas celdas en el DOM",
+      "ok": true,
+      "detail": "64 celdas, foco lab-6-20"
+    },
+    {
+      "name": "tras 66 pulsaciones sigue habiendo un único foco visible",
+      "ok": true,
+      "detail": "lab-6-20"
+    },
+    {
+      "name": "tirones con la flecha mantenida (simulador, no TV): 0.0 %",
+      "ok": true,
+      "detail": "0/450 fotogramas > 25 ms · montón JS 10 MB"
+    },
+    {
+      "name": "webOS 5 (Chromium 68) muestra el aviso de televisor no compatible",
+      "ok": true
+    }
+  ],
+  "26": [
+    {
+      "name": "bienvenida del primer inicio con prueba de animación",
+      "ok": true
+    },
+    {
+      "name": "motor Chrome/132, webOS estimado 26, nivel inicial bajo",
+      "ok": true
+    },
+    {
+      "name": "tras la bienvenida hay un único foco visible en la pantalla",
+      "ok": true,
+      "detail": "1 foco(s) en goto-settings"
+    },
+    {
+      "name": "izquierda → barra lateral abierta en el destino actual",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "abajo ×4 en la barra → Ajustes",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "OK abre Ajustes y el foco entra en su contenido",
+      "ok": true,
+      "detail": "settings tier-auto"
+    },
+    {
+      "name": "abajo ×3 en Ajustes → «Bajo»",
+      "ok": true,
+      "detail": "tier-bajo"
+    },
+    {
+      "name": "OK en «Bajo» aplica el nivel Bajo",
+      "ok": true,
+      "detail": "bajo"
+    },
+    {
+      "name": "vuelve a Automático (nivel del gobernador) y el foco sigue en su sitio tras volver a pintar",
+      "ok": true,
+      "detail": "tier-auto, nivel bajo"
+    },
+    {
+      "name": "el puntero sobre «Automático» le da el foco",
+      "ok": true,
+      "detail": "tier-auto"
+    },
+    {
+      "name": "una flecha tras el puntero sigue desde ahí (abajo → «Alto»)",
+      "ok": true,
+      "detail": "tier-alto"
+    },
+    {
+      "name": "Atrás desde el contenido → barra lateral",
+      "ok": true,
+      "detail": "nav-settings"
+    },
+    {
+      "name": "Atrás desde la barra (fuera de Inicio) → Inicio con la barra enfocada",
+      "ok": true,
+      "detail": "home nav-home"
+    },
+    {
+      "name": "Atrás en Inicio sin música → platformBack() (webOS pregunta si salir)",
+      "ok": true,
+      "detail": "llamadas 1"
+    },
+    {
+      "name": "con música, Atrás en Inicio abre «¿Salir de Ondara?» con el foco dentro",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "el diálogo atrapa el foco (flechas no salen)",
+      "ok": true,
+      "detail": "dlg-exit"
+    },
+    {
+      "name": "Atrás cierra el diálogo y el foco vuelve a la barra",
+      "ok": true,
+      "detail": "nav-home"
+    },
+    {
+      "name": "al volver a Ajustes se recupera el mismo elemento",
+      "ok": true,
+      "detail": "tier-bajo (antes tier-bajo)"
+    },
+    {
+      "name": "virtualización: 8 filas × 200 elementos con pocas celdas en el DOM",
+      "ok": true,
+      "detail": "64 celdas, foco lab-6-20"
+    },
+    {
+      "name": "tras 66 pulsaciones sigue habiendo un único foco visible",
+      "ok": true,
+      "detail": "lab-6-20"
+    },
+    {
+      "name": "tirones con la flecha mantenida (simulador, no TV): 0.0 %",
+      "ok": true,
+      "detail": "0/449 fotogramas > 25 ms · montón JS 10 MB"
+    },
+    {
+      "name": "webOS 5 (Chromium 68) muestra el aviso de televisor no compatible",
+      "ok": true
+    }
+  ]
+}
