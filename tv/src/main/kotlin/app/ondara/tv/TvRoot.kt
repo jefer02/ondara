@@ -10,7 +10,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -144,6 +149,12 @@ fun TvShell(
     var lastKeyAt by remember { mutableLongStateOf(0L) }
     val notices = rememberTvNoticeState()
     val holder = rememberSaveableStateHolder()
+    val immersive = remember { mutableStateOf(false) }
+    val sidebarAlpha = animateFloatAsState(
+        if (immersive.value && !sidebarFocused) 0f else 1f,
+        tween(if (TvTheme.effects.screenMs == 0) 0 else SIDEBAR_FADE_MS),
+        label = "barra",
+    )
 
     fun focusSidebar() = tryFocus(sidebarRequesters.getValue(selected))
     val contentReady: () -> Unit = {
@@ -217,7 +228,9 @@ fun TvShell(
                 label = "pantalla",
             ) { route ->
                 Box(Modifier.fillMaxSize().focusRequester(screenEntries.getValue(route)).focusGroup()) {
-                    holder.SaveableStateProvider(route) { screen(route, contentReady, notices) }
+                    CompositionLocalProvider(LocalTvImmersive provides immersive) {
+                        holder.SaveableStateProvider(route) { screen(route, contentReady, notices) }
+                    }
                 }
             }
         }
@@ -234,6 +247,10 @@ fun TvShell(
             requester = sidebarRequesters::getValue,
             onFocusChange = { sidebarFocused = it },
             onMoveRight = { tryFocus(screenEntries.getValue(selected)) },
+            // Sobre el vídeo de «Reproduciendo» la barra no lleva velo opaco (sería una franja negra) y en el modo
+            // ambiente se desvanece con los controles.
+            solid = selected != TvRoutes.NOW,
+            modifier = Modifier.graphicsLayer { alpha = sidebarAlpha.value },
         )
         TvNoticeHost(notices)
     }
@@ -265,3 +282,11 @@ internal fun Upcoming(title: String, body: String) {
         TvMessage(OndaraIcons.Info, "$title llega en la próxima versión", body)
     }
 }
+
+/**
+ * Modo ambiente de «Reproduciendo»: la pantalla lo activa tras unos segundos sin teclas con el vídeo sonando y el
+ * marco (barra lateral) se desvanece con sus controles.
+ */
+val LocalTvImmersive = staticCompositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
+
+private const val SIDEBAR_FADE_MS = 500

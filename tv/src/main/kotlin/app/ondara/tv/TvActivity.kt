@@ -22,6 +22,7 @@ import app.ondara.tv.update.TvUpdateActions
 import app.ondara.tv.update.TvUpdateDialog
 import app.ondara.tv.update.isDialog
 import app.ondara.tv.update.TvUpdates
+import app.ondara.tv.player.TvVideoBackground
 import javax.inject.Inject
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -41,6 +42,8 @@ class TvActivity : ComponentActivity() {
     @Inject lateinit var playActions: TvPlayActions
 
     @Inject lateinit var updates: TvUpdates
+
+    @Inject lateinit var videoBackground: TvVideoBackground
 
     private var tracker: JankStats? = null
     private val throttle = KeyRepeatThrottle()
@@ -67,7 +70,14 @@ class TvActivity : ComponentActivity() {
             val dialogFlow = remember { updates.state.map { it.isDialog }.distinctUntilChanged() }
             val updateDialogOpen by dialogFlow.collectAsStateWithLifecycle(false)
             val hasQueue by hasQueueFlow.collectAsStateWithLifecycle(false)
-            TvTheme(spec, tier = tier, reduceMotion = rememberReduceMotion(), clipHardware = governor.clipHardware) {
+            val videoPlaying by videoBackground.playing.collectAsStateWithLifecycle()
+            TvTheme(
+                spec,
+                tier = tier,
+                reduceMotion = rememberReduceMotion(),
+                videoPlaying = videoPlaying,
+                clipHardware = governor.clipHardware,
+            ) {
                 TvRoot(
                     version = version,
                     isPlaying = { player.state.value.isPlayingOrBuffering },

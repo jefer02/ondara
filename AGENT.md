@@ -963,3 +963,29 @@ Todo lo de esta sección se comprobó en un aparato real salvo que se diga lo co
     inflan la «high input latency» de gfxinfo. No cumple < 5 % en esta caja: falta perfilar (desplazamiento de filas,
     composición de tarjetas, portadas).
 138. **Barra lateral** — *Claude*. Abierta mide 288 dp y la píldora de foco 220 dp, para que quepa «Reproduciendo».
+139. **«Reproduciendo» de cine** (`tv/.../player/`) — *Claude*. Rediseño completo: detrás, el vídeo oficial de la canción
+    a pantalla completa o, sin vídeo, la portada muy desenfocada (64 px, más saturada); a la izquierda, abajo, la
+    canción en grande, progreso fino y controles de cristal (Anterior · Pausar · Siguiente · Letra · Video); a la
+    derecha, la letra sincronizada (`TvLyrics.kt`: línea activa a 28 sp, el resto se encoge con `graphicsLayer` sin
+    volver a medir; sin sincronizar, se desplaza según posición/duración; esqueleto al buscar). La posición solo se lee
+    en la barra y en `derivedStateOf`, así que un tic no recompone la pantalla.
+140. **Vídeo de fondo** (`TvVideoBackground`) — *Claude*. Reutiliza el modo vídeo del teléfono (ExoPlayer silenciado
+    sincronizado con el audio); `VideoModeController.setOfficialVideoSearch(true)` (método por defecto, el teléfono no lo
+    llama) busca también el vídeo oficial de las canciones de audio con `findMusicVideo`; si no hay, queda la portada,
+    sin aviso. Solo se pide con «Reproduciendo» visible y el ajuste `tvBackgroundVideo`; al salir se libera el
+    reproductor (cajas de 2 GB). Altura máxima: la del hardware sin pasar de la pantalla (720p en la TX8). Un fallo
+    (p. ej. 403 de un enlace caducado) se reintenta una vez y luego solo con la canción siguiente. Va en `Dispatchers.Main`
+    y no `Main.immediate`: el controlador publica el estado antes de ejecutar sus efectos y reaccionar en línea dejaba la
+    carga cancelada («Buscando video» para siempre). Superficie: `SurfaceView` (la compone el hardware; cada fotograma
+    del vídeo no redibuja la interfaz), recorte «cover»; la portada desenfocada está encima y se desvanece con el primer
+    fotograma. La barra lateral no lleva velo opaco en esta pantalla (sería una franja negra sobre el vídeo).
+141. **Modo ambiente** — *Claude*. Con el vídeo visible, el foco en la pantalla y la lista arriba, a los 4 s sin teclas
+    se apagan controles, estado, cola y barra lateral; el título se encoge al 62 % y baja a la esquina (solo capa); los
+    velos bajan al 60 %. La primera tecla solo los devuelve y se consume (también su tecla soltada, para que Atrás no
+    salga). Pedido por el usuario: «que cuando no se use el control los botones desaparezcan o se hagan más pequeños».
+142. **Coste en la TX8** — *Claude*. Fondo y velos van en una capa fuera de pantalla (`StageBackdrop`, también el cartel
+    de Inicio): se pintan una vez y cada fotograma copia una textura. Con eso, mover el foco entre los botones (16
+    pulsaciones por adb, ya en caliente) pierde el plazo en ~33 % de los fotogramas sin vídeo y ~40 % con vídeo (mediana
+    17–20 ms), frente a ~12 % en Inicio. En reposo con vídeo casi no hay fotogramas (2 por s del progreso). No cumple
+    < 5 %; queda perfilar el hilo de render (texto y recortes redondeados son los sospechosos; la caja no expone
+    `atrace`).

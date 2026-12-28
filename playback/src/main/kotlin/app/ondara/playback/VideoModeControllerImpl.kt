@@ -83,6 +83,9 @@ class VideoModeControllerImpl @Inject constructor(
     private var visible = false
     private var currentSong: Song? = null
 
+    /** Ondara TV: también se busca el vídeo oficial de las canciones de audio (ver [setOfficialVideoSearch]). */
+    private var searchOfficial = false
+
     init {
         main.launch {
             audio.state.map { it.current }.distinctUntilChanged { a, b -> a?.id == b?.id && a?.videoType == b?.videoType }.collect(::onSong)
@@ -117,6 +120,12 @@ class VideoModeControllerImpl @Inject constructor(
         }
     }
 
+    override fun setOfficialVideoSearch(enabled: Boolean) {
+        if (searchOfficial == enabled) return
+        searchOfficial = enabled
+        onSong(currentSong)
+    }
+
     override fun consumeNotice() {
         _notice.value = null
     }
@@ -144,14 +153,15 @@ class VideoModeControllerImpl @Inject constructor(
     private fun onSong(song: Song?) {
         currentSong = song
         _notice.value = null
-        _available.value = song != null && song.isMusicVideo() && !song.isLocal && !song.id.startsWith(SERVER_PREFIX)
+        _available.value = song != null && !song.isLocal && !song.id.startsWith(SERVER_PREFIX) && (song.isMusicVideo() || searchOfficial)
         _qualities.value = emptyList()
         dispatch(VideoModeEvent.SongChanged(song?.id, hasVideo = _available.value))
     }
 
     private suspend fun findVideo(song: Song): ResolvedVideo? = try {
         withContext(Dispatchers.IO) {
-            resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack }
+            if (searchOfficial && !song.isMusicVideo()) findMusicVideo(resolver, song)
+            else resolver.resolveVideo(song.id)?.takeIf { it.hasVideo && !it.isArtTrack }
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -182,7 +192,13 @@ class VideoModeControllerImpl @Inject constructor(
             _qualities.value = video?.alternatives?.map { it.height }.orEmpty()
             val stream = video?.streamFor(maxHeight)
             if (stream == null) {
-                dispatch(VideoModeEvent.Failed(songId, "sin stream de vídeo"))
+                if (video == null && searchOfficial && !song.isMusicVideo()) {
+                    // Canción sin vídeo oficial: no es un fallo, simplemente no hay. Fondo de portada, sin aviso.
+                    _available.value = false
+                    dispatch(VideoModeEvent.SongChanged(songId, hasVideo = false))
+                } else {
+                    dispatch(VideoModeEvent.Failed(songId, "sin stream de vídeo"))
+                }
                 return@launch
             }
             val p = ensurePlayer()

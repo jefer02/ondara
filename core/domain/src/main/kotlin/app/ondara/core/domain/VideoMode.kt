@@ -165,4 +165,10 @@ interface VideoModeController {
 
     /** Tope de altura elegido (0 = automática). Si cambia con el vídeo sonando, recarga en la misma posición. */
     fun setQuality(maxHeight: Int)
+
+    /**
+     * Ondara TV: busca también el vídeo oficial de las canciones que no son vídeo (la misma búsqueda que el lienzo).
+     * Si no aparece, el estado pasa a [VideoModeState.Unavailable] sin aviso de error. El teléfono no lo activa.
+     */
+    fun setOfficialVideoSearch(enabled: Boolean) = Unit
 }

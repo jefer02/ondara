@@ -7,6 +7,10 @@ import app.ondara.core.model.PlayerState
 import app.ondara.core.update.AppUpdate
 import app.ondara.tv.player.TvNowPlayingContent
 import app.ondara.tv.player.TvPlayerActions
+import app.ondara.tv.player.TvLyricsState
+import app.ondara.tv.player.TvStage
+import app.ondara.core.model.LyricLine
+import app.ondara.core.model.Lyrics
 import app.ondara.tv.update.TvUpdateActions
 import app.ondara.tv.update.TvUpdateDialog
 import app.ondara.tv.update.TvUpdateState
@@ -167,6 +171,7 @@ internal fun TestTvApp(
     onPlay: (MusicItem) -> Unit = {},
     player: PlayerState? = null,
     playerActions: TvPlayerActions = TvPlayerActions(),
+    stage: TvStage = TvStage(),
     openPlayer: Flow<Long> = emptyFlow(),
     update: TvUpdateState = TvUpdateState.Idle,
     initial: String = TvRoutes.HOME,
@@ -183,7 +188,7 @@ internal fun TestTvApp(
         ) { route, ready, _ ->
             when (route) {
                 TvRoutes.NOW -> {
-                    TvNowPlayingContent(player ?: PlayerState(), remember { mutableLongStateOf(83_000L) }, playerActions)
+                    TvNowPlayingContent(player ?: PlayerState(), remember { mutableLongStateOf(83_000L) }, playerActions, stage)
                     LaunchedEffect(Unit) { ready() }
                 }
                 TvRoutes.HOME -> TvHomeContent(home, onPlay = onPlay, onRetry = {}, onContentReady = ready)
@@ -208,6 +213,26 @@ internal fun samplePlayer(playing: Boolean = true) = PlayerState(
     durationMs = 214_000L,
     context = PlaybackContext("playlist", "Mix Otra frecuencia"),
 )
+
+/** Letra sincronizada inventada para las capturas (no es la de ninguna canción real). La posición de prueba es 1:23. */
+internal fun sampleLyrics(): Lyrics {
+    val text = listOf(
+        "Se apaga la ciudad detrás del vidrio",
+        "y queda tu canción en la ventana",
+        "contamos los semáforos en rojo",
+        "como si fueran luces de mañana",
+        "No hace falta decir nada",
+        "la radio ya lo dice por los dos",
+        "otra vuelta a la avenida",
+        "otra frecuencia, otra voz",
+        "Si mañana nos perdemos",
+        "que nos encuentre este rumor",
+    )
+    return Lyrics(text.mapIndexed { i, line -> LyricLine(60_000L + i * 7_000L, 67_000L + i * 7_000L, line) }, synced = true, provider = "prueba")
+}
+
+internal fun sampleStage(lyrics: TvLyricsState = TvLyricsState.Ready(sampleLyrics()), lyricsEnabled: Boolean = true) =
+    TvStage(lyricsEnabled = lyricsEnabled, lyrics = lyrics)
 
 internal fun sampleUpdate() = AppUpdate(
     version = "0.4.0",

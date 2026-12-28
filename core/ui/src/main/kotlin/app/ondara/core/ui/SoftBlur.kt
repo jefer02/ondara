@@ -35,10 +35,12 @@ import kotlinx.coroutines.withContext
  * tamaño en la URL), se desenfoca **una vez** en CPU con Dual-Kawase y se cachea. Al
  * estirarla a pantalla completa con filtrado bilineal queda suave porque ya no tiene detalle fino. Coste:
  * O(p) con p = 64² píxeles por portada, cero por fotograma.
+ *
+ * [allowMinimal]: la TV la usa también en el nivel mínimo, porque es una sola imagen fija sin coste por fotograma.
  */
 @Composable
-fun SoftBlurArtwork(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
-    if (OndaraTheme.blurDisabled || OndaraTheme.tier == PerformanceTier.MINIMAL) {
+fun SoftBlurArtwork(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null, allowMinimal: Boolean = false) {
+    if (OndaraTheme.blurDisabled || (!allowMinimal && OndaraTheme.tier == PerformanceTier.MINIMAL)) {
         val palette = OndaraTheme.artwork
         Box(modifier.background(Brush.verticalGradient(listOf(palette.top, palette.dominant, palette.muted))))
         return

@@ -229,16 +229,16 @@ class TvFocusTest {
         press(Key.DirectionLeft, 2)
         assertFocused("Anterior")
         press(Key.DirectionCenter)
-        // Abajo, a la cola (la tarjeta que queda debajo de Anterior, la segunda): OK salta a esa canción y el foco vuelve
+        // Abajo, a la cola (la primera tarjeta, que queda debajo de Anterior): OK salta a esa canción y el foco vuelve
         // a Pausar, porque la tarjeta deja la fila.
         press(Key.DirectionDown)
-        assertFocused(sampleSong(5).title)
+        assertFocused(sampleSong(4).title)
         press(Key.DirectionCenter)
-        player = samplePlayer().copy(currentIndex = 2)
+        player = samplePlayer().copy(currentIndex = 1)
         compose.mainClock.advanceTimeBy(300)
         compose.waitForIdle()
         assertFocused("Pausar")
-        assertEquals(listOf("pausa", "siguiente", "anterior", "salto 2"), calls)
+        assertEquals(listOf("pausa", "siguiente", "anterior", "salto 1"), calls)
     }
 
     @Test fun siLaColaSeVaciaVuelveAInicioSinPerderElFoco() {

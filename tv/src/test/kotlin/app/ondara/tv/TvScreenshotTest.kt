@@ -131,9 +131,40 @@ class TvScreenshotTest(private val tier: PerformanceTier) {
     }
 
     @Test fun reproduciendo() {
-        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), initial = TvRoutes.NOW) }
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), stage = sampleStage(), initial = TvRoutes.NOW) }
         compose.waitForIdle()
         shot("reproduciendo")
+    }
+
+    @Test fun reproduciendoBuscandoLetra() {
+        val stage = sampleStage(lyrics = app.ondara.tv.player.TvLyricsState.Loading)
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), stage = stage, initial = TvRoutes.NOW) }
+        compose.waitForIdle()
+        shot("reproduciendo_cargando_letra")
+    }
+
+    @Test fun reproduciendoSinPanelDeLetra() {
+        compose.setContent {
+            TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), stage = sampleStage(lyricsEnabled = false), initial = TvRoutes.NOW)
+        }
+        compose.waitForIdle()
+        shot("reproduciendo_sin_letra")
+    }
+
+    @Test fun reproduciendoInterruptorDeLetraEnfocado() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), stage = sampleStage(), initial = TvRoutes.NOW) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(800)
+        press(Key.DirectionRight, 2)
+        shot("reproduciendo_interruptor")
+    }
+
+    @Test fun reproduciendoColaEnfocada() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, player = samplePlayer(), stage = sampleStage(), initial = TvRoutes.NOW) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(800)
+        press(Key.DirectionDown)
+        shot("reproduciendo_cola")
     }
 
     @Test fun actualizacionDisponible() {

@@ -130,6 +130,10 @@ data class UserSettings(
     // --- Ondara TV ---
     /** Calidad visual de la app de TV: "AUTO", "HIGH", "MEDIUM" o "LOW" (`TvVisualMode`). El teléfono no lo usa. */
     val tvVisualMode: String = "AUTO",
+    /** TV: el vídeo oficial de la canción de fondo en «Reproduciendo» (si no hay, la portada desenfocada). */
+    val tvBackgroundVideo: Boolean = true,
+    /** TV: panel de letra sincronizada en «Reproduciendo». */
+    val tvLyrics: Boolean = true,
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

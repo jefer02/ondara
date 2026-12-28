@@ -46,6 +46,18 @@ import app.ondara.core.tvui.rememberFocus
 import app.ondara.core.tvui.rememberTvFocusMemory
 import app.ondara.core.ui.Artwork
 import app.ondara.core.ui.rememberArtworkPalette
+import app.ondara.core.ui.SoftBlurArtwork
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import app.ondara.tv.player.vividDim
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun TvHomeScreen(onContentReady: () -> Unit, onMessage: (String) -> Unit, viewModel: TvHomeViewModel = hiltViewModel()) {
@@ -83,7 +95,8 @@ fun TvHomeContent(state: TvHomeState, onPlay: (MusicItem) -> Unit, onRetry: () -
                         .fillMaxSize()
                         .focusProperties { onEnter = { if (!memory.restore()) memory.focus(HERO_KEY) } }
                         .focusGroup(),
-                    contentPadding = PaddingValues(top = TvSpacing.safeVertical, bottom = TvSpacing.safeVertical + 40.dp),
+                    // Con destacado, su cartel llega hasta el borde superior; el margen seguro va dentro del cartel.
+                    contentPadding = PaddingValues(top = if (featured != null) 0.dp else TvSpacing.safeVertical, bottom = TvSpacing.safeVertical + 40.dp),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.rowGap),
                 ) {
                     if (featured != null) {
@@ -111,30 +124,68 @@ fun TvHomeContent(state: TvHomeState, onPlay: (MusicItem) -> Unit, onRetry: () -
 
 const val HERO_KEY = "hero/play"
 
+/**
+ * Cartel del destacado: la portada muy desenfocada a todo el ancho detrás del título, fundida con el fondo por abajo.
+ * Va en una capa fuera de pantalla: se pinta una vez y al desplazar la lista solo se mueve la textura.
+ */
 @Composable
 private fun Hero(item: MusicItem, onPlay: () -> Unit, modifier: Modifier = Modifier) {
     // El destacado y la primera fila caben juntos en 540 dp: al bajar a la primera fila nada se desplaza.
     val size = 180.dp
     val px = with(LocalDensity.current) { size.roundToPx() }
-    Row(
-        Modifier.fillMaxWidth().padding(start = TvSpacing.contentStart, end = TvSpacing.safeHorizontal, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Artwork(item.artworkUrl, Modifier.size(size).clip(OndaraTheme.shapes.large), shape = OndaraTheme.shapes.large, sizePx = px)
-        Spacer(Modifier.width(36.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Para escuchar ahora", style = TvTheme.type.label, color = OndaraTheme.colors.onMuted)
-            Spacer(Modifier.height(8.dp))
-            Text(item.title, style = TvTheme.type.hero, color = OndaraTheme.colors.onBackground, maxLines = 1)
-            item.subtitle?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, style = TvTheme.type.headline, color = OndaraTheme.colors.onMuted, maxLines = 1)
+    val colors = OndaraTheme.colors
+    Box(Modifier.fillMaxWidth()) {
+        HeroBackdrop(item.artworkUrl, Modifier.matchParentSize())
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = TvSpacing.contentStart, end = TvSpacing.safeHorizontal, top = TvSpacing.safeVertical, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(size).border(1.dp, Color.White.copy(alpha = 0.14f), OndaraTheme.shapes.large).clip(OndaraTheme.shapes.large)) {
+                Artwork(item.artworkUrl, Modifier.fillMaxSize(), shape = OndaraTheme.shapes.large, sizePx = px)
             }
-            Spacer(Modifier.height(24.dp))
-            TvButton("Reproducir", onPlay, modifier, icon = OndaraIcons.Play)
+            Spacer(Modifier.width(36.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "PARA ESCUCHAR AHORA",
+                    style = TvTheme.type.label.copy(letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.onBackground.copy(alpha = 0.78f),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(item.title, style = TvTheme.type.hero, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                item.subtitle?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, style = TvTheme.type.headline, color = colors.onBackground.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(24.dp))
+                TvButton("Reproducir", onPlay, modifier, icon = OndaraIcons.Play)
+            }
         }
     }
 }
+
+/** El cartel se desvanece hacia abajo con una máscara (`DstIn`): debajo sigue el fondo teñido sin costura. */
+@Composable
+private fun HeroBackdrop(url: String?, modifier: Modifier) {
+    val background = OndaraTheme.colors.background
+    Box(modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+        SoftBlurArtwork(url, Modifier.fillMaxSize(), colorFilter = HERO_DIM, allowMinimal = true)
+        Box(
+            Modifier.fillMaxSize().drawWithCache {
+                val side = Brush.horizontalGradient(0f to background.copy(alpha = 0.55f), 0.5f to Color.Transparent, endX = size.width)
+                val mask = Brush.verticalGradient(0.3f to Color.Black, 1f to Color.Transparent, endY = size.height)
+                onDrawBehind {
+                    drawRect(side)
+                    drawRect(mask, blendMode = BlendMode.DstIn)
+                }
+            },
+        )
+    }
+}
+
+/** La portada del cartel, más saturada y al 78 % de brillo: el título blanco encima se lee con holgura. */
+private val HERO_DIM = vividDim(0.78f)
 
 @Composable
 private fun HomeSkeleton() {

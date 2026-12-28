@@ -63,6 +63,8 @@ fun TvSidebar(
     modifier: Modifier = Modifier,
     onFocusChange: (Boolean) -> Unit = {},
     onMoveRight: () -> Boolean = { false },
+    /** Velo opaco bajo los iconos contraídos; `false` sobre un vídeo a pantalla completa (solo con la barra abierta). */
+    solid: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val progress = rememberFocusProgress(expanded)
@@ -74,14 +76,16 @@ fun TvSidebar(
             .drawBehind {
                 val p = progress.value
                 val collapsed = TvSpacing.sidebarCollapsed.toPx()
-                val solid = collapsed + (size.width - collapsed) * p
+                val veilWidth = collapsed + (size.width - collapsed) * p
                 // Velo opaco bajo los iconos (lo que se desliza por debajo no se transparenta) y un fundido corto que,
                 // contraída, termina antes del inicio del contenido para no oscurecer la primera letra de cada fila.
                 val fade = (FADE_COLLAPSED.dp + (FADE_OPEN - FADE_COLLAPSED).dp * p).toPx()
-                drawRect(background, size = Size(solid, size.height))
+                val veil = if (solid) background else background.copy(alpha = p)
+                if (veil.alpha == 0f) return@drawBehind
+                drawRect(veil, size = Size(veilWidth, size.height))
                 drawRect(
-                    Brush.horizontalGradient(listOf(background, Color.Transparent), startX = solid, endX = solid + fade),
-                    topLeft = Offset(solid, 0f),
+                    Brush.horizontalGradient(listOf(veil, Color.Transparent), startX = veilWidth, endX = veilWidth + fade),
+                    topLeft = Offset(veilWidth, 0f),
                     size = Size(fade, size.height),
                 )
             },

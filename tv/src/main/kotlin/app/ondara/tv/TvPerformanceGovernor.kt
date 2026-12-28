@@ -108,6 +108,16 @@ class TvPerformanceGovernor @Inject constructor(
     /** ¿Hay decodificador por hardware para los clips de fondo y los vídeos? (lo usa el nivel medio). */
     val clipHardware: Boolean get() = tvVideoCeiling(hardware.decoders).canPlayVideo || hardware.decoders.isEmpty()
 
+    /**
+     * Altura máxima del vídeo de fondo: lo que decodifica el hardware, sin pasar de la pantalla (una caja de 720p no
+     * gana nada bajando 1080p). Sin datos de decodificadores todavía, 720p.
+     */
+    val videoMaxHeight: Int get() {
+        val decodable = tvVideoCeiling(hardware.decoders).maxHeight.takeIf { it > 0 } ?: VIDEO_FALLBACK_HEIGHT
+        val screen = context.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) * 9 / 16 }
+        return minOf(decodable, if (screen >= FULL_HD) FULL_HD else VIDEO_FALLBACK_HEIGHT)
+    }
+
     @Synchronized private fun thermal(value: Boolean) {
         severe = value
         policy?.thermalSevere(value)
@@ -198,3 +208,6 @@ class TvPerformanceGovernor @Inject constructor(
         )
     }
 }
+
+private const val FULL_HD = 1080
+private const val VIDEO_FALLBACK_HEIGHT = 720
