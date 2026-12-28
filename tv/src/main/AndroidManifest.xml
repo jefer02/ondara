@@ -17,6 +17,13 @@
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" />
 
+    <!-- Buscar por voz: el botón solo aparece si el televisor tiene un reconocedor (visibilidad de paquetes, API 30+). -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
     <application
         android:name=".TvApp"
         android:allowBackup="false"

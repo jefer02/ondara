@@ -49,6 +49,35 @@ import app.ondara.tv.home.TvHomeContent
 import app.ondara.tv.home.TvHomeState
 import app.ondara.tv.home.TvShelf
 import app.ondara.tv.settings.TvSettingsContent
+import androidx.compose.runtime.mutableStateOf
+import app.ondara.core.model.AlbumPage
+import app.ondara.core.model.ArtistPage
+import app.ondara.core.model.HomeShelf
+import app.ondara.core.model.MusicVideoType
+import app.ondara.core.model.PlaylistPage
+import app.ondara.core.model.PlaylistSource
+import app.ondara.core.model.SavedItem
+import app.ondara.tv.browse.TvBrowseHost
+import app.ondara.tv.browse.TvBrowseStack
+import app.ondara.tv.browse.TvDetailActions
+import app.ondara.tv.browse.TvDetailContent
+import app.ondara.tv.browse.TvDetailKind
+import app.ondara.tv.browse.TvDetailRef
+import app.ondara.tv.browse.TvDetailState
+import app.ondara.tv.browse.detailRef
+import app.ondara.tv.browse.rememberTvBrowseStack
+import app.ondara.tv.browse.toTile
+import app.ondara.tv.library.TvLibraryActions
+import app.ondara.tv.library.TvLibraryContent
+import app.ondara.tv.library.TvLibraryState
+import app.ondara.tv.search.TvKey
+import app.ondara.tv.search.TvQueryEditor
+import app.ondara.tv.search.TvResultKind
+import app.ondara.tv.search.TvRowLoad
+import app.ondara.tv.search.TvSearchActions
+import app.ondara.tv.search.TvSearchContent
+import app.ondara.tv.search.TvSearchPanel
+import app.ondara.tv.search.TvSearchResults
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -175,6 +204,12 @@ internal fun TestTvApp(
     openPlayer: Flow<Long> = emptyFlow(),
     update: TvUpdateState = TvUpdateState.Idle,
     initial: String = TvRoutes.HOME,
+    search: TvSearchPanel = sampleSearchStart(),
+    searchQuery: String = "",
+    searchResults: (String) -> TvSearchPanel = ::sampleResults,
+    voice: Boolean = false,
+    library: TvLibraryState = sampleLibrary(),
+    openSearch: Flow<Unit> = emptyFlow(),
 ) {
     TvTheme(ondaraSpec, tier = tier, reduceMotion = reduceMotion) {
         TvShell(
@@ -183,6 +218,7 @@ internal fun TestTvApp(
             onNavigated = {},
             hasQueue = player?.current != null,
             openPlayer = openPlayer,
+            openSearch = openSearch,
             dialogOpen = update.isDialog,
             initialRoute = initial,
         ) { route, ready, _ ->
@@ -196,9 +232,9 @@ internal fun TestTvApp(
                     TvSettingsContent(sampleSnapshot(tier), "0.3.25", onMode = {})
                     LaunchedEffect(Unit) { ready() }
                 }
-                TvRoutes.SEARCH -> Upcoming("Buscar", "Teclado para el control, voz si el televisor la ofrece y texto desde tu teléfono.")
+                TvRoutes.SEARCH -> TestSearch(search, searchQuery, searchResults, voice, onPlay, ready)
                 TvRoutes.VIDEOS -> Upcoming("Videos", "Estrenos, recomendados y videos de tus artistas a pantalla completa.")
-                else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
+                else -> TestLibrary(library, onPlay, ready)
             }
         }
         TvUpdateDialog(update, TvUpdateActions())
@@ -248,4 +284,152 @@ internal fun SemanticsNodeInteractionsProvider.focusedLabel(): String {
     val text = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.orEmpty()
     val description = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ").orEmpty()
     return listOf(description, text).filter { it.isNotBlank() }.joinToString(" | ")
+}
+
+/** Buscar con datos de prueba: el teclado escribe de verdad y «Buscar» muestra [results] de esa consulta. */
+@Composable
+internal fun TestSearch(
+    initial: TvSearchPanel,
+    initialQuery: String,
+    results: (String) -> TvSearchPanel,
+    voice: Boolean,
+    onPlay: (MusicItem) -> Unit,
+    ready: () -> Unit,
+) {
+    val query = remember { mutableStateOf(initialQuery) }
+    val panel = remember { mutableStateOf(initial) }
+    val stack = rememberTvBrowseStack()
+    val actions = remember {
+        TvSearchActions(
+            key = { key ->
+                if (key == TvKey.Submit) {
+                    panel.value = results(query.value)
+                } else {
+                    query.value = TvQueryEditor.apply(query.value, key)
+                    panel.value = panel.value.copy(typed = query.value, submitted = null)
+                }
+            },
+            submit = { text ->
+                query.value = text
+                panel.value = results(text)
+            },
+            item = { item -> item.detailRef()?.let(stack::push) ?: onPlay(item) },
+            voice = if (voice) ({}) else null,
+        )
+    }
+    TvBrowseHost(
+        stack,
+        root = { TvSearchContent(query, panel.value, actions, ready) },
+        detail = { ref, back -> TestDetail(ref, stack, back, onPlay) },
+    )
+}
+
+@Composable
+internal fun TestLibrary(state: TvLibraryState, onPlay: (MusicItem) -> Unit, ready: () -> Unit) {
+    val stack = rememberTvBrowseStack()
+    val navigate = LocalTvNavigate.current
+    val actions = remember(navigate) {
+        TvLibraryActions(tile = { _, tile -> tile.item.detailRef()?.let(stack::push) ?: onPlay(tile.item) }, navigate = navigate)
+    }
+    TvBrowseHost(
+        stack,
+        root = { TvLibraryContent(state, actions, ready) },
+        detail = { ref, back -> TestDetail(ref, stack, back, onPlay) },
+    )
+}
+
+@Composable
+private fun TestDetail(ref: TvDetailRef, stack: TvBrowseStack, back: () -> Unit, onPlay: (MusicItem) -> Unit) {
+    val actions = remember(ref) {
+        TvDetailActions(
+            play = { index, _ -> onPlay(MusicItem.SongItem(sampleDetail(ref).songs[index])) },
+            item = { item -> item.detailRef()?.let(stack::push) ?: onPlay(item) },
+            back = back,
+        )
+    }
+    TvDetailContent(sampleDetail(ref), actions)
+}
+
+private fun sampleVideo(i: Int) = sampleSong(i).copy(id = "video-$i", videoType = MusicVideoType.OFFICIAL_VIDEO, durationSec = 241)
+
+internal fun sampleAlbum(i: Int) = Album("album-$i", titles[(i + 5) % titles.size], listOf(ArtistRef("artista-${i % artists.size}", artists[i % artists.size])), year = 2020 + i % 5, thumbnailUrl = TestCovers.url(i + 40))
+internal fun sampleArtist(i: Int) = Artist("artista-$i", artists[i % artists.size], TestCovers.url(i + 60), subscribers = "${i + 1},2 M suscriptores")
+internal fun samplePlaylist(i: Int, source: PlaylistSource = PlaylistSource.ONDARA, local: Boolean = false) =
+    Playlist("lista-$i", "Mix ${titles[i % titles.size]}", author = "Ondara", songCount = 12 + i, thumbnailUrl = TestCovers.url(i + 80), isLocal = local, source = source)
+
+/** Buscar al abrir: búsquedas recientes y lo abierto hace poco. */
+internal fun sampleSearchStart() = TvSearchPanel(
+    history = listOf("aurora vela", "mar abierto", "los satélites en vivo", "lluvia de verano"),
+    recent = listOf(
+        MusicItem.ArtistItem(sampleArtist(0)).toTile(),
+        MusicItem.AlbumItem(sampleAlbum(1)).toTile(),
+        MusicItem.SongItem(sampleSong(3)).toTile(),
+        MusicItem.PlaylistItem(samplePlaylist(2)).toTile(),
+        MusicItem.SongItem(sampleSong(6)).toTile(),
+    ),
+)
+
+/** Escribiendo «aur»: sugerencias a la derecha y coincidencias debajo. */
+internal fun sampleTyping() = TvSearchPanel(
+    typed = "aur",
+    suggestions = listOf("aurora vela", "aurora vela en vivo", "aurora vela marea alta", "aurora boreal"),
+    matches = listOf(
+        MusicItem.ArtistItem(sampleArtist(0)).toTile(),
+        MusicItem.SongItem(sampleSong(0)).toTile(),
+        MusicItem.SongItem(sampleSong(6)).toTile(),
+        MusicItem.AlbumItem(sampleAlbum(0)).toTile(),
+    ),
+)
+
+internal fun sampleResults(query: String) = TvSearchPanel(
+    typed = query,
+    suggestions = listOf("$query en vivo", "$query acústico"),
+    submitted = query,
+    results = TvSearchResults.build(
+        mapOf(
+            TvResultKind.SONGS to TvRowLoad.Done(List(10) { MusicItem.SongItem(sampleSong(it)) }),
+            TvResultKind.VIDEOS to TvRowLoad.Done(List(6) { MusicItem.SongItem(sampleVideo(it + 100)) }),
+            TvResultKind.ALBUMS to TvRowLoad.Done(List(8) { MusicItem.AlbumItem(sampleAlbum(it)) }),
+            TvResultKind.ARTISTS to TvRowLoad.Done(List(6) { MusicItem.ArtistItem(sampleArtist(it)) }),
+            TvResultKind.PLAYLISTS to TvRowLoad.Done(List(6) { MusicItem.PlaylistItem(samplePlaylist(it)) }),
+        ),
+    ),
+)
+
+internal fun sampleNoResults(query: String) = TvSearchPanel(
+    typed = query,
+    submitted = query,
+    results = TvSearchResults.build(TvResultKind.entries.associateWith { TvRowLoad.Done(emptyList()) }),
+)
+
+internal fun sampleLibrary() = TvLibraryState.build(
+    favorites = List(12) { sampleSong(it + 30) },
+    playlists = listOf(
+        samplePlaylist(0, local = true),
+        samplePlaylist(1, PlaylistSource.YOUTUBE, local = true),
+        samplePlaylist(2, PlaylistSource.SPOTIFY, local = true),
+        samplePlaylist(3, PlaylistSource.YOUTUBE, local = true),
+    ),
+    saved = List(5) { SavedItem(MusicItem.AlbumItem(sampleAlbum(it)), addedAtMs = it.toLong()) } +
+        List(4) { SavedItem(MusicItem.ArtistItem(sampleArtist(it)), addedAtMs = it.toLong()) },
+    history = List(10) { sampleSong(it) },
+    downloads = emptyList(),
+)
+
+/** Detalle de prueba: un álbum de 12 canciones, una playlist o un artista con populares, álbumes y vídeos. */
+internal fun sampleDetail(ref: TvDetailRef): TvDetailState = when (ref.kind) {
+    TvDetailKind.ALBUM -> TvDetailState.album(ref, AlbumPage(sampleAlbum(1), List(12) { sampleSong(it).copy(durationSec = 180 + it * 7) }))
+    TvDetailKind.PLAYLIST -> TvDetailState.playlist(ref, PlaylistPage(samplePlaylist(1, PlaylistSource.YOUTUBE, local = true), List(20) { sampleSong(it + 10).copy(durationSec = 200 + it) }))
+    TvDetailKind.ARTIST -> TvDetailState.artist(
+        ref,
+        ArtistPage(
+            sampleArtist(0),
+            topSongs = List(5) { sampleSong(it * 2).copy(durationSec = 210) },
+            shelves = listOf(
+                HomeShelf("Álbumes", items = List(6) { MusicItem.AlbumItem(sampleAlbum(it)) }),
+                HomeShelf("Sencillos", items = List(6) { MusicItem.AlbumItem(sampleAlbum(it + 6)) }),
+                HomeShelf("Videos", items = List(4) { MusicItem.SongItem(sampleVideo(it + 120)) }),
+            ),
+        ),
+    )
 }

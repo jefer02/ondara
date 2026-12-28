@@ -6,6 +6,7 @@ import app.ondara.core.domain.PlayerController
 import app.ondara.core.domain.Resource
 import app.ondara.core.domain.playSelectedSong
 import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PlaybackContext
 import app.ondara.core.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,6 +46,23 @@ class TvPlayActions @Inject constructor(
         }
         _started.tryEmit(requestedAt)
         return true
+    }
+
+    /**
+     * Reproduce una lista ya cargada (detalle, Biblioteca) desde [startIndex] y abre «Reproduciendo» igual que [play].
+     * [requestedAt] es cuándo se pulsó (una lista que tardó en cargar no quita la pantalla si el usuario siguió).
+     */
+    fun playList(
+        songs: List<Song>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        context: PlaybackContext? = null,
+        requestedAt: Long = SystemClock.uptimeMillis(),
+    ) {
+        if (songs.isEmpty()) return
+        player.pendingPlayback.cancel()
+        player.play(songs, startIndex.coerceIn(0, songs.lastIndex), shuffle, context)
+        _started.tryEmit(requestedAt)
     }
 
     private suspend fun songsOf(item: MusicItem): List<Song> = when (item) {
