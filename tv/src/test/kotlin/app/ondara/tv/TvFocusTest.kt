@@ -125,15 +125,15 @@ class TvFocusTest {
         press(Key.DirectionDown, 4)
         assertFocused("Ajustes")
         press(Key.DirectionCenter)
-        // OK abre Ajustes y el foco entra en la opción elegida.
-        assertFocused("Automático")
+        // OK abre Ajustes y el foco entra en la primera acción de Cuentas.
+        assertFocused("Iniciar sesión en YouTube Music")
         press(Key.DirectionDown)
-        assertFocused("Alto")
+        assertFocused("Iniciar sesión en Spotify")
         // Izquierda desde el contenido entra en la barra por el destino elegido, no por el icono más cercano.
         press(Key.DirectionLeft)
         assertFocused("Ajustes")
         press(Key.DirectionRight)
-        assertFocused("Alto")
+        assertFocused("Iniciar sesión en Spotify")
         back()
         assertFocused("Ajustes")
         back()

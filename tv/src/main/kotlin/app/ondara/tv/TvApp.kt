@@ -33,6 +33,8 @@ class TvApp : Application(), Configuration.Provider, SingletonImageLoader.Factor
 
     @Inject lateinit var governor: TvPerformanceGovernor
 
+    @Inject lateinit var accounts: app.ondara.tv.accounts.TvAccountSession
+
     @Inject @ApplicationScope
     lateinit var scope: CoroutineScope
 
@@ -43,6 +45,8 @@ class TvApp : Application(), Configuration.Provider, SingletonImageLoader.Factor
         super.onCreate()
         // Cero telemetría: ni ACRA ni informes. La extracción de NewPipe se calienta en segundo plano.
         scope.launch { newPipe.get().warmUp() }
+        // Sincronización periódica de las cuentas de este televisor y fecha de la última (ver TvAccountSession).
+        accounts.start()
     }
 
     /**

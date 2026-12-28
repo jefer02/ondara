@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import app.ondara.core.model.MoodCategory
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.KSerializer
@@ -50,11 +51,12 @@ class CatalogRepositoryImpl @Inject constructor(
     private val local: LocalMusicProvider,
     private val providers: app.ondara.core.domain.provider.ProviderRegistry,
     private val settings: SettingsCache,
+    private val accounts: AccountStore,
 ) : CatalogRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
-    override fun home(forceRefresh: Boolean): Flow<Resource<HomeFeed>> =
-        cached("home", HomeFeed.serializer(), HOME_TTL_MS, forceRefresh) {
+    override fun home(forceRefresh: Boolean): Flow<Resource<HomeFeed>> = accountScoped("home") { key ->
+        cached(key, HomeFeed.serializer(), HOME_TTL_MS, forceRefresh) {
             coroutineScope {
                 val home = async { innerTube.home(continuations = 1) }
                 val charts = async { runCatching { innerTube.charts() }.getOrDefault(emptyList()) }
@@ -62,6 +64,17 @@ class CatalogRepositoryImpl @Inject constructor(
                 HomeFeed(home.await() + charts.await(), moods.await())
             }
         }
+    }
+
+    /**
+     * Las páginas que YouTube Music personaliza con la sesión (Inicio, Novedades) se guardan por cuenta: al iniciar
+     * sesión o cambiar de cuenta no se sirve el Inicio de la anterior (ni el anónimo) durante 30 min. Espera a que las
+     * cuentas cifradas se hayan leído: antes, la petición saldría sin cookie y se guardaría como la de otra cuenta.
+     */
+    private fun <T> accountScoped(base: String, page: (key: String) -> Flow<T>): Flow<T> = flow {
+        accounts.awaitLoaded()
+        emitAll(page(accountCacheKey(base, accounts.state.value.activeYouTubeId)))
+    }
 
     override fun moodShelves(browseId: String, params: String?): Flow<Resource<List<HomeShelf>>> =
         cached("mood:$browseId:$params", ListSerializer(HomeShelf.serializer()), PAGE_TTL_MS, false) {
@@ -166,8 +179,8 @@ class CatalogRepositoryImpl @Inject constructor(
         if (settings.value.offlineMode) emptyList() else innerTube.next(videoId, playlistId)
 
     /** Explorar + listas de éxitos + lanzamientos; las estanterías repetidas (mismo título) se descartan. */
-    override fun news(forceRefresh: Boolean): Flow<Resource<List<HomeShelf>>> =
-        cached("news", ListSerializer(HomeShelf.serializer()), HOME_TTL_MS, forceRefresh) {
+    override fun news(forceRefresh: Boolean): Flow<Resource<List<HomeShelf>>> = accountScoped("news") { key ->
+        cached(key, ListSerializer(HomeShelf.serializer()), HOME_TTL_MS, forceRefresh) {
             coroutineScope {
                 val explore = async { runCatching { innerTube.explore() }.getOrDefault(emptyList()) }
                 val releases = async { runCatching { innerTube.newReleases() }.getOrDefault(emptyList()) }
@@ -178,6 +191,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 all.distinctBy { it.title.lowercase() }
             }
         }
+    }
 
     override fun moods(): Flow<Resource<List<MoodCategory>>> =
         cached("moods", ListSerializer(MoodCategory.serializer()), PAGE_TTL_MS, false) { innerTube.moods() }
@@ -247,6 +261,13 @@ class CatalogRepositoryImpl @Inject constructor(
         const val VIDEO_SEARCH_LIMIT = 20
     }
 }
+
+/**
+ * Clave de `page_cache` de una página personalizada: anónima → [base]; con cuenta → `base@<hash del id>`. El id (que
+ * suele ser el @usuario) no se guarda en claro en la base de datos, que no va cifrada. O(|id|).
+ */
+internal fun accountCacheKey(base: String, accountId: String?): String =
+    if (accountId.isNullOrEmpty()) base else base + "@" + Integer.toHexString(accountId.hashCode())
 
 /** Paging 3 sobre los tokens de continuación de InnerTube (clave = token; `null` = primera página). */
 internal class SearchPagingSource(

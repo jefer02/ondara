@@ -1019,3 +1019,52 @@ Nada de esta sección se ha probado aún en un televisor: solo pruebas JVM y Rob
     (`stageSwitch`); poner otra cosa (Inicio, teléfono) cambia el contexto y el modo se apaga solo. Un vídeo musical se
     reproduce tal cual (`VideoModeControllerImpl` solo busca el oficial para canciones de audio) con el techo de calidad
     del gobernador (`videoMaxHeight`); la píldora dice «VIDEO» y no «VIDEO OFICIAL» si lo subió un usuario.
+
+## Decisiones TV (fase 2: cuentas e Inicio personalizado, 2026-12-28)
+
+Nada de esta sección se probó aún en un televisor: está comprobado con pruebas JVM y Robolectric (lógica, capturas en
+los tres niveles y recorridos de foco), no con Google ni Spotify reales.
+
+143. **Iniciar sesión en el televisor** (`tv/.../accounts/`) — *Claude*. La TV es otra app con su propia bóveda cifrada
+    (Keystore): no se copia nada del teléfono (regla de seguridad) y el inicio de sesión se hace aquí, con la página
+    oficial en un WebView a pantalla completa (`TvLoginDialog`, un `Dialog` propio que tapa la barra lateral). El
+    WebView recibe el foco; la cruceta lo recorre con la navegación espacial que Chromium activa en aparatos sin
+    pantalla táctil; OK abre el teclado del sistema; Atrás retrocede en la página y, si no hay historial, cierra.
+    YouTube Music usa la misma URL y la misma detección que el teléfono (`SAPISID` al llegar a `music.youtube.com`) y
+    `AccountRepository.addYouTubeAccount`. Spotify usa la cookie `sp_dc` al llegar a `open.spotify.com`
+    (`connectSpotifyWithCookie`); **no** se ofrece PKCE: exige escribir con el control un Client ID propio de 32
+    caracteres, dar de alta la cuenta en el panel de desarrollador y un redirect `ondara://` que solo registra `:app`.
+    No se cambia el user-agent. Solo se navega por https (nada de `intent:`/`market:`), sin ventanas emergentes; el
+    WebView empieza y termina sin cookies, almacenamiento, caché ni historial, y `onRenderProcessGone` no tumba la app.
+    La cookie solo pasa por memoria y nunca se registra. Si no hay WebView (algunos Fire TV y Android TV lo traen
+    desactivado y `WebView(context)` lanza), la página no abre en 25 s o el servicio rechaza la sesión, se dice con
+    claridad (Reintentar · Volver). **Riesgo**: la TX8 trae WebView Chromium 74; Google o Spotify podrían rechazar un
+    navegador tan antiguo. Se muestra lo que muestre la página y, por debajo de Chromium 90, el encabezado sugiere
+    actualizar «Android System WebView». Tampoco se comprobó el tamaño del texto de la página a 720p / 160 dpi.
+144. **Ajustes › Cuentas** — *Claude*. Primera sección de Ajustes y entrada del foco (antes era «Automático»): estado de
+    YouTube Music y Spotify («Conectada como …», filas de solo lectura) y solo las acciones que hacen algo
+    (`TvAccountKeys.rows`): Iniciar sesión, Cambiar de cuenta (solo con 2+ cuentas; diálogo con la cuenta en uso
+    enfocada), Añadir otra cuenta, Cerrar sesión (confirmación con «Cancelar» primero) y Sincronizar ahora con lo que
+    está pasando («Importando playlist… (3 de 12)», «En cola…» sin red, el error) o «Última sincronización: hace 5 min».
+    Los avisos («Sesión iniciada como …») salen por los avisos de la raíz (`TvRoot` pasa `notices::show`, única línea
+    tocada ahí).
+145. **Sincronización en la TV** (`TvAccountSession`, arrancada desde `TvApp`) — *Claude*. Igual que el teléfono: al
+    iniciar sesión o cambiar de cuenta se sincroniza (`SyncRepository.syncNow`) y se programa la periódica de 12 h; al
+    cerrar la última sesión se cancela. A diferencia del teléfono, solo se programa al ver alguna cuenta: el primer
+    valor de `AccountRepository.accounts` es «sin cuentas» (el Keystore se lee un instante después) y `schedulePeriodic`
+    cancela en ese caso, así que cancelar y reprogramar reiniciaría el plazo de 12 h en cada arranque. **Hallazgo sin
+    arreglar**: `app/.../MainActivity.kt` hace justo eso; si la cuenta tarda en leerse, la sincronización periódica del
+    teléfono podría no llegar nunca a ejecutarse si se abre la app al menos cada 12 h. La fecha de la última
+    sincronización sin errores se guarda en preferencias normales (`tv_accounts`, no es un secreto), también cuando la
+    lanza WorkManager con la app cerrada.
+146. **Inicio personalizado y caché por cuenta** — *Claude*. `TvHomeViewModel.build` (puro) combina, sin filas vacías y
+    como mucho 8 (`MAX_ROWS`, por las cajas de 2 GB): Continuar escuchando · Para ti (`PersonalRepository.forYou`) ·
+    Tus playlists (espejos de YouTube Music y Spotify, solo con cuenta) · Hecho para ti (mixes) · hasta 5 filas del
+    Inicio de YouTube Music, que llega personalizado con la cookie. El destacado sigue siendo lo último escuchado (o lo
+    primero de Para ti). Al cambiar de cuenta se recarga a la fuerza y, mientras llega lo nuevo, se sigue viendo lo
+    anterior (sin saltos ni esqueleto); al terminar una sincronización se recalcula lo personal. `CatalogRepositoryImpl`
+    guarda Inicio y Novedades en `page_cache` por cuenta (`accountCacheKey`: `home` sin cuenta, `home@<hash del id>`
+    con ella; el @usuario no queda en claro en la base sin cifrar) y espera a que se lean las cuentas antes de elegir la
+    clave (antes, la primera petición podía salir sin cookie y guardarse como anónima). En el teléfono, la siguiente
+    carga del Inicio tras iniciar sesión ya es la de la cuenta (antes podía servirse la anónima hasta 30 min). `TvPlayActions` reproduce las playlists locales
+    (espejos) desde Room y las virtuales (`mix_*`) desde `PersonalRepository`: con su id, YouTube no las encuentra.
