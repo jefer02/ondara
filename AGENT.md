@@ -12,6 +12,9 @@ decisiones que se tomaron al construirlo.
 ./gradlew :feature:home:recordRoborazziDebug --max-workers=1   # idem por pantalla (home, search, library, artist, account, lyrics, player)
 ./gradlew detekt :app:lintDebug
 ONDARA_LIVE=1 ./gradlew :source:resolver:test --tests '*Live*'   # contra YouTube real
+./gradlew :tv:assembleDebug :tv:lintDebug                            # Ondara TV (app.ondara.tv)
+./gradlew :core:tvui:testDebugUnitTest :tv:recordRoborazziDebug --max-workers=1   # foco + capturas 1920×1080 por nivel
+bash tv/check-native.sh tv/build/outputs/apk/release/tv-release.apk  # ABIs 32/64 bits y alineación de 16 KB
 ```
 
 Requiere JDK 21 (`gradle/gradle-daemon-jvm.properties` lo fija) y Android SDK con `platforms;android-37.0`.
@@ -38,6 +41,8 @@ los tests de Robolectric deben ir con `--max-workers=1` (cada JVM de test reserv
 :playback            ExoPlayer, MediaLibraryService, crossfade, descargas, widget, canvas en bucle (Cine)
 :feature:*           home, news, radio, search, library, player, album, artist, playlist, lyrics, settings, themes, account
 :benchmark           Macrobenchmark + generador de Baseline Profile
+:tv                  Ondara TV (app.ondara.tv): Android TV, Google TV y Fire TV. No depende de :app
+:core:tvui           componentes de TV sobre :core:designsystem: foco, barra lateral, filas, tarjetas, diálogos
 build-logic/         convention plugins (ondara.jvm.library, ondara.android.library/compose/feature/application, ondara.hilt)
 ```
 
@@ -857,3 +862,52 @@ Referencia de Mochy Music en `fda4661`. Las filas «parte 2» se revisaron contr
     reproducir. El controlador ahora lo crea al arrancar si `QueueStore.hasSaved()` (O(1)); sin cola guardada sigue
     siendo perezoso. En el mismo teléfono: reproducción, siguiente, saltar casi al final y pasar a la siguiente,
     reanudar con el botón multimedia con la app cerrada, descarga tras cerrar desde Recientes e historial con umbral.
+
+## Decisiones TV (fase 1: base, 2026-12-27)
+
+Ondara TV es otra app (`app.ondara.tv`) con la misma versión y la misma clave de firma que el teléfono. Reutiliza
+reproductor, catálogo, resolvedor, tema y gobernador; no duplica nada de eso. Vega OS (Fire TV nuevo) no es Android y
+queda fuera.
+
+123. **`:tv` no depende de `:app`** — *Claude*. El grafo de Hilt de la TV se arma con los módulos `core`, `source` y
+    `playback`. Quita del manifiesto fusionado el widget, los metadatos de Android Auto y el inicializador de WorkManager
+    (usa `HiltWorkerFactory`). No incluye el driver USB (`libondara_usbdriver` no entra en el APK): en TV no hay DAC.
+    `PlaybackService` abre la actividad con `getLeanbackLaunchIntentForPackage` si no hay lanzador normal.
+124. **Perfil de rendimiento propio de TV** (`TvPerformance.kt`, puro) — *Claude*. No cambia el del teléfono:
+    `GovernorPolicy` recibe un `TierStart` inyectable (por defecto `initialTier`, igual que antes). Niveles de TV según
+    la RAM *nominal* (la que se anuncia; `totalMem` informa menos): FULL ≥ 2,7 GB y prueba sin tirones; LIGHT
+    1,4–2,7 GB o prueba con tirones leves (> 8 %) o sin medir; MINIMAL < 1,4 GB, `lowRam` o prueba > 20 %. Tras una
+    sesión estable (< 5 %) prueba un nivel más en la siguiente, nunca dentro de la misma. En Automático baja tras
+    ventanas de tirones repetidas (las mismas reglas del gobernador común). `UserSettings.tvVisualMode` guarda
+    Automático/Alto/Medio/Bajo; el resto de campos de rendimiento se reutilizan porque la TV tiene sus propios datos.
+125. **Prueba oculta del primer arranque** (`TvIntro.kt`) — *Claude*. 2,4 s con desenfoque (API 31+), degradado en
+    movimiento y tarjetas escalando mientras se lee «Preparando la app para este televisor». Mide fotogramas lentos y
+    guarda el porcentaje en `blurProbeJankPercent`. Sin medir, el nivel no pasa de LIGHT.
+126. **Efectos por nivel** (`tvEffects`) — *Claude*. FULL: fondo animado, desenfoque, brillo del foco y clips de fondo.
+    LIGHT: degradado fijo teñido por la portada, escala y opacidad. MINIMAL: fondo sólido, borde y escala, foco en
+    120 ms. Con vídeo a pantalla completa todo se apaga; con «reducir animaciones» no hay movimiento continuo y las
+    duraciones son 0. El audio nunca cambia. Caché de portadas en memoria: 20 / 12 / 7 % de la app.
+127. **Foco** (`TvFocus.kt`, `TvRow.kt`, `TvSidebar.kt`) — *Claude*. Escala 1,06 en `graphicsLayer`, borde de 3 dp y
+    brillo con anillos dibujados (sin desenfoque). `TvFocusMemory` recuerda el último elemento por pantalla y fila;
+    `focusRestorer` lo devuelve al volver. **Hallazgo**: redirigir con `requestFocus` dentro de
+    `focusProperties.onEnter` funciona al pedir foco pero no al moverlo con la cruceta (`moveFocus`), así que
+    barra → contenido (Derecha) e Izquierda/Derecha dentro de una fila se resuelven a mano, por índice; Izquierda en el
+    primer elemento llega a la barra. Si dos fotogramas seguidos no hay nada enfocado, el foco vuelve a la entrada de la
+    pantalla o a la barra. Mantener una flecha avanza como mucho un paso cada 70 ms (`KeyRepeatThrottle`) y las filas desplazan con
+    un pivote fijo (`TvPivotSpec`); las columnas solo desplazan si el elemento quedaría oculto.
+128. **Atrás** — *Claude*. Contenido → barra lateral; en la barra fuera de Inicio → Inicio; en Inicio → salir. Si suena
+    música, pregunta («Seguir escuchando», «Detener y salir», «Cancelar»): la música nunca se corta sin avisar.
+    Botones multimedia: solo cuenta la primera pulsación (mantener Siguiente no salta veinte canciones).
+129. **Medidas de TV** (`TvTheme.kt`) — *Claude*. Márgenes seguros 48 × 27 dp; texto ≥ 18 sp y secundario ≥ 14 sp
+    (comprobado en `TvLogicTest`); barra de 112 dp que se abre a 264 dp con etiquetas sobre el contenido (fondo opaco,
+    sin desplazar la pantalla). Las capturas se generan con Robolectric a 1920 × 1080 en los tres niveles.
+130. **APK** — *Claude*. 32 y 64 bits; todas las `.so` con segmentos LOAD alineados a 16 KB y `zipalign -P 16`
+    (`tv/check-native.sh`). Banner 320 × 180 generado desde `branding/tv/ondara-tv-banner.svg`
+    (`branding/scripts/build_tv.py`). Leanback obligatorio y táctil, micrófono, cámara, etc. opcionales. Sin servicios
+    de Google (Fire TV). El `dispatchKeyEvent` de `TvActivity` lleva `@SuppressLint("RestrictedApi")`: es un falso
+    positivo de androidx.core sobre un método público de `Activity`.
+131. **Pendiente tras la fase 1** — Buscar, Videos y Biblioteca muestran «llega en la próxima versión» (fases 2 y 3);
+    falta el reproductor de música y vídeo de TV, la conexión con el teléfono (fase 4: `:core:connect`, `:connect`,
+    `:feature:connect`, `docs/connect/PROTOCOLO.md`), la pantalla de bienvenida con QR, el actualizador propio
+    (`Ondara-TV-<versión>.apk` + SHA-256), Baseline Profile y macrobenchmarks de `:tv`. Nada se probó aún en un
+    televisor real.

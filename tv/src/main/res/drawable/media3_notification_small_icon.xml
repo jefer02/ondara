@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generado por branding/scripts/build_brand.py: no editar a mano. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M5.017 19.075 A9.479 9.479 0 1 1 21.7 10.733 A6.458 6.458 0 0 1 9.3 14.35 A2.188 2.188 0 0 1 13.5 13.125 A2.083 2.083 0 0 0 17.5 11.958 A5.104 5.104 0 1 0 8.517 16.45 A2.188 2.188 0 0 1 5.017 19.075 Z" />
+</vector>

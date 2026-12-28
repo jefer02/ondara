@@ -127,6 +127,9 @@ data class UserSettings(
     /** Selección automática de streaming de catálogo. Los valores fijos se conservan para servidores y rutas limpias. */
     val automaticStreamQuality: Boolean = false,
     val automaticStreamQualityMobile: Boolean = false,
+    // --- Ondara TV ---
+    /** Calidad visual de la app de TV: "AUTO", "HIGH", "MEDIUM" o "LOW" (`TvVisualMode`). El teléfono no lo usa. */
+    val tvVisualMode: String = "AUTO",
 ) {
     companion object {
         const val APPEARANCE_THEME = "THEME"

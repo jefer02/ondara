@@ -1,0 +1,149 @@
+package app.ondara.tv
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import app.ondara.core.designsystem.theme.LocalContentColor
+import app.ondara.core.model.PerformanceTier
+import app.ondara.core.tvui.TvTheme
+import app.ondara.tv.home.TvHomeState
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.nio.ByteBuffer
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Capturas de 1920 × 1080 (960 × 540 dp en xhdpi, modo televisor) de cada pantalla en los tres niveles visuales.
+ * Salen en `tv/build/outputs/roborazzi/`. Son de Robolectric: muestran el diseño, no la fluidez.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+class TvScreenshotTest(private val tier: PerformanceTier) {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var loader: ImageLoader? = null
+    private val name = tier.name.lowercase()
+
+    @Before fun preparar() {
+        val warmup = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        warmup.copyPixelsToBuffer(ByteBuffer.allocate(16))
+        warmup.recycle()
+        loader = TestCovers.install()
+    }
+
+    @After fun coil() {
+        SingletonImageLoader.reset()
+        loader?.shutdown()
+    }
+
+    private fun press(key: Key, times: Int = 1) = repeat(times) {
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { pressKey(key) }
+        compose.waitForIdle()
+    }
+
+    private fun shot(file: String) {
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/tv_${file}_$name.png")
+    }
+
+    @Test fun inicioConFocoEnUnaTarjeta() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        shot("inicio")
+    }
+
+    @Test fun inicioConElBotonDestacado() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
+        shot("inicio_destacado")
+    }
+
+    @Test fun barraLateralAbierta() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        press(Key.DirectionLeft, 2)
+        shot("barra_lateral")
+    }
+
+    @Test fun inicioCargando() {
+        compose.setContent { TestTvApp(tier, TvHomeState(loading = true), reduceMotion = false) }
+        shot("inicio_cargando")
+    }
+
+    @Test fun inicioSinInternet() {
+        compose.setContent { TestTvApp(tier, TvHomeState(loading = false, error = "sin red"), reduceMotion = false) }
+        shot("inicio_sin_internet")
+    }
+
+    @Test fun inicioVacio() {
+        compose.setContent { TestTvApp(tier, TvHomeState(loading = false), reduceMotion = false) }
+        shot("inicio_vacio")
+    }
+
+    @Test fun ajustes() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
+        compose.waitForIdle()
+        press(Key.DirectionLeft)
+        press(Key.DirectionDown, 4)
+        press(Key.DirectionCenter)
+        press(Key.DirectionDown)
+        shot("ajustes")
+    }
+
+    @Test fun buscarProximamente() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
+        compose.waitForIdle()
+        press(Key.DirectionLeft)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        shot("buscar")
+    }
+
+    @Test fun salirConMusica() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, playing = true) }
+        compose.waitForIdle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/tv_salir_$name.png")
+    }
+
+    @Test fun primerInicio() {
+        compose.setContent {
+            TvTheme(ondaraSpec, tier = tier, reduceMotion = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides androidx.compose.ui.graphics.Color.White) {
+                    TvIntro(onMeasured = {})
+                }
+            }
+        }
+        shot("primer_inicio")
+    }
+
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun tiers() = PerformanceTier.entries.map { arrayOf<Any>(it) }
+    }
+}

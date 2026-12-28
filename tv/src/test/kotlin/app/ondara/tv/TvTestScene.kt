@@ -1,0 +1,179 @@
+package app.ondara.tv
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.isFocused
+import androidx.test.core.app.ApplicationProvider
+import app.ondara.core.designsystem.theme.ThemeJson
+import app.ondara.core.designsystem.theme.ThemeSpec
+import app.ondara.core.domain.perf.HardwareDecoder
+import app.ondara.core.domain.perf.TvHardware
+import app.ondara.core.domain.perf.TvVisualMode
+import app.ondara.core.domain.perf.VideoCodec
+import app.ondara.core.model.Album
+import app.ondara.core.model.Artist
+import app.ondara.core.model.ArtistRef
+import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PerformanceReason
+import app.ondara.core.model.PerformanceStatus
+import app.ondara.core.model.PerformanceTier
+import app.ondara.core.model.Playlist
+import app.ondara.core.model.Song
+import app.ondara.core.tvui.TvTheme
+import app.ondara.tv.home.TvHomeContent
+import app.ondara.tv.home.TvHomeState
+import app.ondara.tv.home.TvShelf
+import app.ondara.tv.settings.TvSettingsContent
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.intercept.Interceptor
+import coil3.request.ImageResult
+import coil3.request.SuccessResult
+import java.io.File
+import kotlin.coroutines.EmptyCoroutineContext
+
+internal val ondaraSpec: ThemeSpec by lazy {
+    ThemeJson.decode(File("../core/designsystem/src/main/assets/themes/ondara.json").readText())
+}
+
+/** Portadas generadas en memoria (degradados): capturas reproducibles sin red. */
+internal object TestCovers {
+    private val palette = intArrayOf(
+        0xFF8E5BD8.toInt(), 0xFFE0734A.toInt(), 0xFF3F8FC9.toInt(), 0xFF2E9E7A.toInt(), 0xFFD84F7A.toInt(),
+        0xFFC9A13F.toInt(), 0xFF5A6BD8.toInt(), 0xFF7AC94F.toInt(), 0xFFB04FD8.toInt(), 0xFF4FC9C3.toInt(),
+    )
+
+    fun url(i: Int) = "https://prueba.ondara/portada/$i.jpg"
+
+    @OptIn(DelicateCoilApi::class)
+    fun install(): ImageLoader {
+        val loader = ImageLoader.Builder(ApplicationProvider.getApplicationContext())
+            .memoryCache(null)
+            .diskCache(null)
+            .interceptorCoroutineContext(EmptyCoroutineContext)
+            .components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        val request = chain.request
+                        val index = request.data.toString().substringAfterLast('/').substringBefore('.').toIntOrNull() ?: 0
+                        return SuccessResult(cover(index).asImage(), request, DataSource.MEMORY_CACHE)
+                    }
+                })
+            }
+            .build()
+        SingletonImageLoader.setUnsafe(loader)
+        return loader
+    }
+
+    private fun cover(index: Int): Bitmap {
+        val size = 256
+        val a = palette[index % palette.size]
+        val b = palette[(index * 3 + 4) % palette.size]
+        return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
+            val canvas = Canvas(bitmap)
+            val paint = Paint().apply { shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), a, b, Shader.TileMode.CLAMP) }
+            canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+            paint.shader = null
+            paint.color = 0x33FFFFFF
+            canvas.drawCircle(size * 0.7f, size * 0.35f, size * 0.22f, paint)
+        }
+    }
+}
+
+private val titles = listOf(
+    "Otra frecuencia", "Luz de noviembre", "Mar abierto", "Ciudad dormida", "Horizonte", "Marea alta", "Calma",
+    "Norte", "Lluvia de verano", "Satélite", "Faro", "Río lento",
+)
+private val artists = listOf("Aurora Vela", "Los Satélites", "Marea", "Nube Norte", "Clara Fénix", "Delta Sur")
+
+internal fun sampleSong(i: Int) = Song(
+    id = "cancion-$i",
+    title = titles[i % titles.size],
+    artists = listOf(ArtistRef("artista-${i % artists.size}", artists[i % artists.size])),
+    thumbnailUrl = TestCovers.url(i),
+)
+
+internal fun sampleHome(): TvHomeState {
+    val recent = List(10) { MusicItem.SongItem(sampleSong(it)) }
+    val forYou = List(10) { MusicItem.SongItem(sampleSong(it + 20)) }
+    val albums = List(8) { MusicItem.AlbumItem(Album("album-$it", titles[(it + 5) % titles.size], listOf(ArtistRef("a", artists[it % artists.size])), thumbnailUrl = TestCovers.url(it + 40))) }
+    val artistsRow = List(8) { MusicItem.ArtistItem(Artist("artista-$it", artists[it % artists.size], TestCovers.url(it + 60))) }
+    val playlists = List(8) { MusicItem.PlaylistItem(Playlist("lista-$it", "Mix ${titles[it % titles.size]}", author = "Ondara", thumbnailUrl = TestCovers.url(it + 80))) }
+    return TvHomeState(
+        loading = false,
+        featured = recent.first(),
+        shelves = listOf(
+            TvShelf("recent", "Continuar escuchando", recent),
+            TvShelf("feed-0", "Selecciones rápidas", forYou),
+            TvShelf("feed-1", "Álbumes para ti", albums),
+            TvShelf("feed-2", "Artistas que te gustan", artistsRow),
+            TvShelf("feed-3", "Mixes", playlists),
+        ),
+    )
+}
+
+internal fun sampleSnapshot(tier: PerformanceTier, mode: TvVisualMode = TvVisualMode.AUTO) = app.ondara.tv.TvPerformanceSnapshot(
+    mode = mode,
+    status = PerformanceStatus(tier, PerformanceReason.BLUR_PROBE, mode.name, jankPercent = 1.2f),
+    hardware = TvHardware(
+        totalRamBytes = 1_780L * 1024 * 1024,
+        availableRamBytes = 640L * 1024 * 1024,
+        lowRam = false,
+        cores = 4,
+        sdk = 34,
+        refreshHz = 60f,
+        decoders = listOf(
+            HardwareDecoder(VideoCodec.H264, "c2.amlogic.avc", 4096, 2304, 60, 60),
+            HardwareDecoder(VideoCodec.VP9, "c2.amlogic.vp9", 4096, 2304, 60, 60),
+        ),
+        soc = "Amlogic S905X4",
+        model = "Televisor de prueba",
+    ),
+    probePercent = 3f,
+)
+
+/** La app de TV con pantallas sin red: Inicio y Ajustes con datos de prueba, el resto como en la app real. */
+@Composable
+internal fun TestTvApp(
+    tier: PerformanceTier,
+    home: TvHomeState,
+    reduceMotion: Boolean = true,
+    playing: Boolean = false,
+    onExit: (Boolean) -> Unit = {},
+    onPlay: (MusicItem) -> Unit = {},
+) {
+    TvTheme(ondaraSpec, tier = tier, reduceMotion = reduceMotion) {
+        TvShell(isPlaying = { playing }, onExit = onExit, onNavigated = {}) { route, ready, _ ->
+            when (route) {
+                TvRoutes.HOME -> TvHomeContent(home, onPlay = onPlay, onRetry = {}, onContentReady = ready)
+                TvRoutes.SETTINGS -> {
+                    TvSettingsContent(sampleSnapshot(tier), "0.3.25", onMode = {})
+                    LaunchedEffect(Unit) { ready() }
+                }
+                TvRoutes.SEARCH -> Upcoming("Buscar", "Teclado para el control, voz si el televisor la ofrece y texto desde tu teléfono.")
+                TvRoutes.VIDEOS -> Upcoming("Videos", "Estrenos, recomendados y videos de tus artistas a pantalla completa.")
+                else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
+            }
+        }
+    }
+}
+
+/** Texto del elemento con foco (texto propio o descripción fusionada), para las aserciones. */
+internal fun SemanticsNodeInteractionsProvider.focusedLabel(): String {
+    // Con un diálogo abierto hay un foco por ventana: manda el del diálogo (la última raíz).
+    val config = onAllNodes(isFocused()).fetchSemanticsNodes().last().config
+    val text = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.orEmpty()
+    val description = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ").orEmpty()
+    return listOf(description, text).filter { it.isNotBlank() }.joinToString(" | ")
+}

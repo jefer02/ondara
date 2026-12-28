@@ -15,6 +15,14 @@ data class HardwareProfile(
 
 data class SessionPerformance(val tier: PerformanceTier, val jankPercent: Float)
 
+/**
+ * Nivel con el que arranca una sesión. El teléfono usa [initialTier]; la TV inyecta su propio perfil
+ * (`tvInitialTier`) sin tocar el comportamiento del teléfono.
+ */
+fun interface TierStart {
+    fun tier(specs: HardwareProfile, previous: SessionPerformance?, blurProbeJankPercent: Float): PerformanceTier
+}
+
 /** Techo físico y prueba de un solo escalón tras una sesión estable. Tiempo y espacio O(1). */
 fun initialTier(specs: HardwareProfile, previous: SessionPerformance?, blurProbeJankPercent: Float = -1f): PerformanceTier {
     val ceiling = when {
@@ -40,12 +48,13 @@ class GovernorPolicy(
     previous: SessionPerformance?,
     mode: String,
     blurProbeJankPercent: Float = -1f,
+    tierStart: TierStart = TierStart(::initialTier),
     private val clock: () -> Long = System::nanoTime,
 ) {
-    private var autoTier = initialTier(specs, previous, blurProbeJankPercent)
+    private var autoTier = tierStart.tier(specs, previous, blurProbeJankPercent)
     private val reactFast = specs.lowEnd || specs.lowRam
     private var autoReason = when {
-        autoTier != initialTier(specs, previous) -> PerformanceReason.BLUR_PROBE
+        autoTier != tierStart.tier(specs, previous, -1f) -> PerformanceReason.BLUR_PROBE
         previous == null -> PerformanceReason.HARDWARE
         else -> PerformanceReason.PREVIOUS_SESSION
     }

@@ -84,7 +84,8 @@ class PlaybackService : MediaLibraryService() {
         val builder = MediaLibrarySession.Builder(this, withDac(controller.player), LibraryCallback())
             // Notificación y pantalla de bloqueo: las portadas de servidores propios se firman al descargarlas.
             .setBitmapLoader(CacheBitmapLoader(CoverBitmapLoader(DataSourceBitmapLoader.Builder(this).build(), servers::artworkUrl)))
-        packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+        // En la TV solo hay entrada Leanback: getLaunchIntentForPackage devuelve null.
+        (packageManager.getLaunchIntentForPackage(packageName) ?: packageManager.getLeanbackLaunchIntentForPackage(packageName))?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
         session = builder.build()

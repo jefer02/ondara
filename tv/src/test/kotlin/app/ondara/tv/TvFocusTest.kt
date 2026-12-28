@@ -1,0 +1,187 @@
+package app.ondara.tv
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import app.ondara.core.model.MusicItem
+import app.ondara.core.model.PerformanceTier
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Recorrido de Ondara TV solo con cruceta, OK y Atrás (Robolectric, 960 × 540 dp, modo televisor). Comprueba que
+ * siempre hay foco, que vuelve al mismo elemento y que Atrás sigue la regla barra lateral → Inicio → salir.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+class TvFocusTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var loader: ImageLoader? = null
+
+    @Before fun portadas() {
+        loader = TestCovers.install()
+    }
+
+    @After fun coil() {
+        SingletonImageLoader.reset()
+        loader?.shutdown()
+    }
+
+    private fun press(key: Key, times: Int = 1) = repeat(times) {
+        compose.onAllNodes(isFocused()).onLast().performKeyInput { pressKey(key) }
+        compose.waitForIdle()
+    }
+
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    private fun assertFocused(fragment: String) {
+        val label = compose.focusedLabel()
+        assertTrue("Se esperaba foco en «$fragment» y está en «$label»", label.contains(fragment))
+    }
+
+    @Test fun alAbrirElFocoVaAlDestacadoYSeRecorreConLaCruceta() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
+        compose.waitForIdle()
+        assertFocused("Reproducir")
+        // Abajo va a la tarjeta más cercana al botón (búsqueda geométrica, sin saltos inesperados).
+        press(Key.DirectionDown)
+        assertFocused(sampleSong(1).title)
+        press(Key.DirectionLeft)
+        assertFocused(sampleSong(0).title)
+        press(Key.DirectionRight, 2)
+        assertFocused(sampleSong(2).title)
+        // La tarjeta con foco queda alineada al inicio: abajo va a la que está justo debajo.
+        press(Key.DirectionDown)
+        assertFocused(sampleSong(20).title)
+        press(Key.DirectionUp)
+        // La fila de arriba recuerda la tarjeta en la que estaba.
+        assertFocused(sampleSong(2).title)
+    }
+
+    @Test fun izquierdaAbreLaBarraYDerechaVuelveALaMismaTarjeta() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        press(Key.DirectionLeft)
+        assertFocused(sampleSong(0).title)
+        press(Key.DirectionLeft)
+        assertFocused("Inicio")
+        press(Key.DirectionRight)
+        assertFocused(sampleSong(0).title)
+    }
+
+    @Test fun okEnUnaTarjetaReproduce() {
+        var played: MusicItem? = null
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), onPlay = { played = it }) }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals(MusicItem.SongItem(sampleSong(1)), played)
+    }
+
+    @Test fun alVolverAInicioDesdeAjustesElFocoRegresaAlMismoElemento() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
+        compose.waitForIdle()
+        press(Key.DirectionDown, 2)
+        press(Key.DirectionRight, 2)
+        val card = compose.focusedLabel()
+        assertTrue(card, card.contains(sampleSong(22).title))
+        back()
+        assertFocused("Inicio")
+        press(Key.DirectionDown, 4)
+        assertFocused("Ajustes")
+        press(Key.DirectionCenter)
+        // OK abre Ajustes y el foco entra en la opción elegida.
+        assertFocused("Automático")
+        press(Key.DirectionDown)
+        assertFocused("Alto")
+        // Izquierda desde el contenido entra en la barra por el destino elegido, no por el icono más cercano.
+        press(Key.DirectionLeft)
+        assertFocused("Ajustes")
+        press(Key.DirectionRight)
+        assertFocused("Alto")
+        back()
+        assertFocused("Ajustes")
+        back()
+        // Atrás desde la barra en otra pantalla vuelve a Inicio, con el foco en la barra.
+        assertFocused("Inicio")
+        press(Key.DirectionRight)
+        assertEquals(card, compose.focusedLabel())
+    }
+
+    @Test fun atrasDesdeInicioSaleYAvisaSiSuenaMusica() {
+        var exits = 0
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), onExit = { exits++ }) }
+        compose.waitForIdle()
+        back()
+        assertFocused("Inicio")
+        assertEquals(0, exits)
+        back()
+        assertEquals(1, exits)
+    }
+
+    @Test fun conMusicaSonandoSalirPregunta() {
+        var exit: Boolean? = null
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), playing = true, onExit = { exit = it }) }
+        compose.waitForIdle()
+        back()
+        back()
+        assertEquals(null, exit)
+        // El diálogo enfoca la primera acción: seguir escuchando en segundo plano.
+        assertFocused("Seguir escuchando")
+        press(Key.DirectionRight)
+        assertFocused("Detener y salir")
+        press(Key.DirectionCenter)
+        assertEquals(true, exit)
+    }
+
+    @Test fun siLaListaCambiaElFocoNoSePierde() {
+        var home by mutableStateOf(sampleHome())
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, home) }
+        compose.waitForIdle()
+        press(Key.DirectionDown, 3)
+        assertFocused("Marea alta")
+        // Llega un inicio nuevo sin esa fila: el foco sigue en algún elemento de la pantalla.
+        home = home.copy(shelves = home.shelves.take(2))
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        compose.waitForIdle()
+        compose.onNode(isFocused()).assertExists()
+    }
+
+    @Test fun pantallasSinContenidoDejanElFocoEnLaBarra() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
+        compose.waitForIdle()
+        back()
+        press(Key.DirectionDown)
+        assertFocused("Buscar")
+        press(Key.DirectionCenter)
+        assertFocused("Buscar")
+        press(Key.DirectionRight)
+        compose.onNode(isFocused()).assertExists()
+    }
+}

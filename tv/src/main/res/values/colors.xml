@@ -1,0 +1,6 @@
+<resources>
+    <!-- Mismos valores que app/src/main/res/values/colors.xml (identidad «Espira», branding/BRAND.md). -->
+    <color name="ic_launcher_background">#041A20</color>
+    <color name="ic_launcher_mark">#E8E8EC</color>
+    <color name="tv_background">#000000</color>
+</resources>

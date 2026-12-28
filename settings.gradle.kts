@@ -30,3 +30,5 @@ include(
     ":feature:settings", ":feature:themes", ":feature:news", ":feature:radio", ":feature:account",
 )
 include(":benchmark")
+// Ondara TV (Android TV, Google TV y Fire TV con Fire OS).
+include(":tv", ":core:tvui")

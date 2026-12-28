@@ -1,0 +1,8 @@
+<resources>
+    <!-- Ventana negra desde el primer fotograma: sin destello blanco al abrir en un televisor a oscuras. -->
+    <style name="Theme.OndaraTv" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/tv_background</item>
+        <item name="android:colorBackground">@color/tv_background</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
