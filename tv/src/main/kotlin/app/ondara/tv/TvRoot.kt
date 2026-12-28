@@ -52,6 +52,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import app.ondara.tv.settings.TvSettingsScreen
 import app.ondara.tv.videos.TvVideosScreen
+import androidx.hilt.navigation.compose.hiltViewModel
+import app.ondara.tv.library.TvLibraryScreen
+import app.ondara.tv.search.TvSearchEntryViewModel
+import app.ondara.tv.search.TvSearchScreen
 
 /** Destinos de la barra lateral, en el orden del encargo. */
 object TvRoutes {
@@ -113,14 +117,24 @@ fun TvRoot(
         TvIntro(onProbe)
         return
     }
-    TvShell(isPlaying, onExit, onNavigated, hasQueue = hasQueue, openPlayer = openPlayer, dialogOpen = dialogOpen) { route, contentReady, notices ->
+    // Texto que llega del teléfono: se escribe en Buscar y, si estaba en otra pantalla, la abre.
+    val searchEntry: TvSearchEntryViewModel = hiltViewModel()
+    TvShell(
+        isPlaying,
+        onExit,
+        onNavigated,
+        hasQueue = hasQueue,
+        openPlayer = openPlayer,
+        openSearch = searchEntry.open,
+        dialogOpen = dialogOpen,
+    ) { route, contentReady, notices ->
         when (route) {
             TvRoutes.NOW -> TvNowPlayingScreen(onContentReady = contentReady)
             TvRoutes.HOME -> TvHomeScreen(onContentReady = contentReady, onMessage = notices::show)
             TvRoutes.SETTINGS -> TvSettingsScreen(version, onContentReady = contentReady, onMessage = notices::show)
-            TvRoutes.SEARCH -> Upcoming("Buscar", "Teclado para el control, voz si el televisor la ofrece y texto desde tu teléfono.")
+            TvRoutes.SEARCH -> TvSearchScreen(onContentReady = contentReady, onMessage = notices::show)
             TvRoutes.VIDEOS -> TvVideosScreen(onContentReady = contentReady)
-            else -> Upcoming("Biblioteca", "Lo guardado en este televisor y, con tu teléfono conectado, sus playlists.")
+            else -> TvLibraryScreen(onContentReady = contentReady, onMessage = notices::show)
         }
     }
     overlay()
@@ -135,6 +149,8 @@ fun TvShell(
     initialRoute: String = TvRoutes.HOME,
     hasQueue: Boolean = false,
     openPlayer: Flow<Long> = emptyFlow(),
+    /** Llegó texto para Buscar (del teléfono): se abre Buscar. */
+    openSearch: Flow<Unit> = emptyFlow(),
     /** Hay un diálogo de fuera (actualización) con el foco: el guardián no debe quitárselo. */
     dialogOpen: Boolean = false,
     screen: @Composable (route: String, contentReady: () -> Unit, notices: TvNoticeState) -> Unit,
@@ -171,6 +187,25 @@ fun TvShell(
             if (lastKeyAt > requestedAt) return@collect
             if (selected != TvRoutes.NOW) {
                 selected = TvRoutes.NOW
+                onNavigated()
+            }
+            pendingContentFocus = true
+        }
+    }
+    LaunchedEffect(openSearch) {
+        openSearch.collect {
+            if (selected != TvRoutes.SEARCH) {
+                selected = TvRoutes.SEARCH
+                onNavigated()
+            }
+            pendingContentFocus = true
+        }
+    }
+    // Una pantalla lleva a otro destino (la Biblioteca vacía ofrece Buscar y Ajustes), como si se eligiera en la barra.
+    val navigate: (String) -> Unit = remember(onNavigated) {
+        { key ->
+            if (key != selected) {
+                selected = key
                 onNavigated()
             }
             pendingContentFocus = true
@@ -229,7 +264,7 @@ fun TvShell(
                 label = "pantalla",
             ) { route ->
                 Box(Modifier.fillMaxSize().focusRequester(screenEntries.getValue(route)).focusGroup()) {
-                    CompositionLocalProvider(LocalTvImmersive provides immersive) {
+                    CompositionLocalProvider(LocalTvImmersive provides immersive, LocalTvNavigate provides navigate) {
                         holder.SaveableStateProvider(route) { screen(route, contentReady, notices) }
                     }
                 }
@@ -289,5 +324,8 @@ internal fun Upcoming(title: String, body: String) {
  * marco (barra lateral) se desvanece con sus controles.
  */
 val LocalTvImmersive = staticCompositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
+
+/** Ir a otro destino de la barra lateral desde una pantalla (con el foco en su contenido). */
+val LocalTvNavigate = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 private const val SIDEBAR_FADE_MS = 500

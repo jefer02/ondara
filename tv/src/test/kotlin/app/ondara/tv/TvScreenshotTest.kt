@@ -110,13 +110,80 @@ class TvScreenshotTest(private val tier: PerformanceTier) {
         shot("ajustes")
     }
 
-    @Test fun buscarProximamente() {
-        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false) }
+    @Test fun buscarVacio() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.SEARCH, voice = true) }
         compose.waitForIdle()
-        press(Key.DirectionLeft)
-        press(Key.DirectionDown)
-        press(Key.DirectionCenter)
         shot("buscar")
+    }
+
+    @Test fun buscarEscribiendo() {
+        compose.setContent {
+            TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.SEARCH, search = sampleTyping(), searchQuery = "aur", voice = true)
+        }
+        compose.waitForIdle()
+        // Derecha al final de la fila sale del teclado a las sugerencias.
+        press(Key.DirectionRight, 10)
+        shot("buscar_escribiendo")
+    }
+
+    @Test fun buscarResultados() {
+        compose.setContent {
+            TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.SEARCH, search = sampleResults("aurora"), searchQuery = "aurora")
+        }
+        compose.waitForIdle()
+        press(Key.DirectionDown, 5)
+        press(Key.DirectionRight)
+        shot("buscar_resultados")
+    }
+
+    @Test fun buscarCargando() {
+        val loading = sampleResults("aurora").let { panel ->
+            panel.copy(results = app.ondara.tv.search.TvSearchResults.build(app.ondara.tv.search.TvResultKind.entries.associateWith { app.ondara.tv.search.TvRowLoad.Loading }))
+        }
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.SEARCH, search = loading, searchQuery = "aurora") }
+        compose.waitForIdle()
+        shot("buscar_cargando")
+    }
+
+    @Test fun buscarSinResultados() {
+        compose.setContent {
+            TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.SEARCH, search = sampleNoResults("zqxv"), searchQuery = "zqxv")
+        }
+        compose.waitForIdle()
+        shot("buscar_sin_resultados")
+    }
+
+    @Test fun biblioteca() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.LIBRARY) }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        shot("biblioteca")
+    }
+
+    @Test fun bibliotecaVacia() {
+        val empty = app.ondara.tv.library.TvLibraryState.build(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.LIBRARY, library = empty) }
+        compose.waitForIdle()
+        shot("biblioteca_vacia")
+    }
+
+    @Test fun detalleDeAlbum() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.LIBRARY) }
+        compose.waitForIdle()
+        press(Key.DirectionDown, 2)
+        press(Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        shot("detalle_album")
+    }
+
+    @Test fun detalleDeArtista() {
+        compose.setContent { TestTvApp(tier, sampleHome(), reduceMotion = false, initial = TvRoutes.LIBRARY) }
+        compose.waitForIdle()
+        press(Key.DirectionDown, 3)
+        press(Key.DirectionCenter)
+        shot("detalle_artista")
     }
 
     @Test fun salirConMusica() {

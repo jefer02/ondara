@@ -187,12 +187,120 @@ class TvFocusTest {
         compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome()) }
         compose.waitForIdle()
         back()
-        press(Key.DirectionDown)
-        assertFocused("Buscar")
+        press(Key.DirectionDown, 2)
+        assertFocused("Videos")
         press(Key.DirectionCenter)
-        assertFocused("Buscar")
+        assertFocused("Videos")
         press(Key.DirectionRight)
         compose.onNode(isFocused()).assertExists()
+    }
+
+    private fun settle() {
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+    }
+
+    @Test fun buscarEscribeConElTecladoYAtrasVuelveDeLosResultadosAlTeclado() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), initial = TvRoutes.SEARCH) }
+        compose.waitForIdle()
+        assertEquals("A", compose.focusedLabel())
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        press(Key.DirectionLeft)
+        press(Key.DirectionCenter)
+        compose.onAllNodesWithContentDescription("Búsqueda: ba").onFirst().assertExists()
+        // Abajo por índice hasta la fila de acciones y a la derecha hasta Buscar.
+        press(Key.DirectionDown, 4)
+        assertEquals("Espacio", compose.focusedLabel())
+        press(Key.DirectionRight, 3)
+        assertEquals("Buscar", compose.focusedLabel())
+        press(Key.DirectionCenter)
+        settle()
+        press(Key.DirectionDown)
+        val card = compose.focusedLabel()
+        assertTrue("El foco debería estar en una canción y está en «$card»", (0 until 10).any { card.contains(sampleSong(it).title) })
+        press(Key.DirectionRight)
+        // Atrás desde los resultados vuelve a la última tecla, no a la barra.
+        back()
+        assertEquals("Buscar", compose.focusedLabel())
+        press(Key.DirectionLeft)
+        assertEquals("Limpiar", compose.focusedLabel())
+        // Desde el teclado, Atrás sigue la regla general: barra lateral.
+        back()
+        press(Key.DirectionDown)
+        assertFocused("Videos")
+    }
+
+    @Test fun bibliotecaAbreUnaPlaylistYAtrasVuelveALaMismaTarjeta() {
+        var played: MusicItem? = null
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), initial = TvRoutes.LIBRARY, onPlay = { played = it }) }
+        compose.waitForIdle()
+        assertFocused(sampleSong(30).title)
+        press(Key.DirectionDown)
+        assertFocused("Mix Otra frecuencia")
+        press(Key.DirectionRight)
+        assertFocused("Mix Luz de noviembre")
+        press(Key.DirectionCenter)
+        settle()
+        assertFocused("Reproducir")
+        compose.onAllNodesWithText("PLAYLIST · YOUTUBE MUSIC").onFirst().assertExists()
+        press(Key.DirectionDown, 2)
+        assertFocused(sampleSong(11).title)
+        press(Key.DirectionCenter)
+        assertEquals(MusicItem.SongItem(sampleSong(11).copy(durationSec = 201)), played)
+        back()
+        settle()
+        assertFocused("Mix Luz de noviembre")
+        back()
+        assertFocused("Biblioteca")
+    }
+
+    @Test fun unArtistaAbreUnAlbumYAtrasDesandaElCamino() {
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), initial = TvRoutes.SEARCH) }
+        compose.waitForIdle()
+        // Del teclado a «Abiertos hace poco»: el artista.
+        press(Key.DirectionDown, 5)
+        assertFocused(sampleArtist(0).name)
+        press(Key.DirectionCenter)
+        settle()
+        assertFocused("Reproducir")
+        // Cinco populares y, debajo, la fila de álbumes.
+        press(Key.DirectionDown, 6)
+        val album = compose.focusedLabel()
+        assertTrue(album, (0 until 6).any { album.startsWith(sampleAlbum(it).title + ",") })
+        press(Key.DirectionCenter)
+        settle()
+        assertFocused("Reproducir")
+        compose.onAllNodesWithText("ÁLBUM").onFirst().assertExists()
+        back()
+        settle()
+        assertEquals(album, compose.focusedLabel())
+        back()
+        settle()
+        assertFocused(sampleArtist(0).name)
+    }
+
+    @Test fun bibliotecaVaciaLlevaABuscar() {
+        val empty = app.ondara.tv.library.TvLibraryState.build(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), initial = TvRoutes.LIBRARY, library = empty) }
+        compose.waitForIdle()
+        assertFocused("Buscar música")
+        press(Key.DirectionRight)
+        assertFocused("Abrir Ajustes")
+        press(Key.DirectionLeft)
+        press(Key.DirectionCenter)
+        settle()
+        assertEquals("A", compose.focusedLabel())
+    }
+
+    @Test fun elTextoDelTelefonoAbreBuscar() {
+        val open = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        compose.setContent { TestTvApp(PerformanceTier.LIGHT, sampleHome(), openSearch = open) }
+        compose.waitForIdle()
+        assertFocused("Reproducir")
+        open.tryEmit(Unit)
+        settle()
+        assertEquals("A", compose.focusedLabel())
     }
 
     @Test fun reproducirAbreReproduciendoYLosBotonesFuncionanConLaCruceta() {

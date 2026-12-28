@@ -1068,3 +1068,61 @@ los tres niveles y recorridos de foco), no con Google ni Spotify reales.
     clave (antes, la primera petición podía salir sin cookie y guardarse como anónima). En el teléfono, la siguiente
     carga del Inicio tras iniciar sesión ya es la de la cuenta (antes podía servirse la anónima hasta 30 min). `TvPlayActions` reproduce las playlists locales
     (espejos) desde Room y las virtuales (`mix_*`) desde `PersonalRepository`: con su id, YouTube no las encuentra.
+
+## Decisiones TV (fase 2: Buscar, Biblioteca y detalles, 2026-12-28)
+
+Nada de esta sección se probó todavía en un televisor: solo en tests JVM y Robolectric (960 × 540 dp).
+
+147. **Buscar** (`tv/.../search/`) — *Claude*. Teclado propio de 10 columnas en orden alfabético con Ñ, `&'-`, números y
+    Espacio · Borrar · Limpiar · Buscar; nunca abre el teclado del sistema. Las flechas se resuelven por índice
+    (`TvKeyboard.move`, puro): mantener una flecha recorre la rejilla al ritmo de `KeyRepeatThrottle` y al salir por un
+    borde se deja a la búsqueda de foco normal (barra, sugerencias, resultados); `focusRestorer` devuelve la última
+    tecla. OK actúa al bajar la tecla (más rápido que al soltarla) y Borrar se repite mientras se mantiene. El teclado
+    no lee la consulta: escribir solo recompone el campo de texto. Un teclado físico o los números del mando también
+    escriben. Voz: el botón aparece solo si `queryIntentActivities(ACTION_RECOGNIZE_SPEECH)` encuentra un reconocedor
+    (`<queries>` en el manifiesto; Robolectric no tiene, así que los tests no lo ven). Sugerencias en vivo con
+    `debounce` de 250 ms, sin repetir la consulta normalizada, `mapLatest` y LRU de 50 (`liveSuggestions`, probado con
+    tiempo virtual); con la consulta vacía, las búsquedas recientes y «Abiertos hace poco». Al buscar se piden en
+    paralelo **solo las primeras páginas** de Canciones, Videos (tarjetas 16:9), Álbumes, Artistas y Playlists: 5
+    peticiones por búsqueda, ninguna por tecla. `:tv` no tiene `paging-compose`: `firstPage` usa un
+    `PagingDataPresenter` mínimo (API pública de `paging-common`, que ya llega por `:core:domain`) y se cancela tras
+    la primera carga; un fallo de la fuente se propaga. Cada fila muestra su esqueleto hasta llegar; si todas fallan,
+    «No se pudo buscar» con Reintentar; si ninguna trae nada, «Sin resultados». La búsqueda se guarda en el historial y
+    lo abierto en `recentSearchItems`. Atrás desde resultados o sugerencias vuelve a la última tecla; desde el teclado,
+    regla general. Editar la consulta oculta los resultados anteriores (como en el teléfono).
+148. **Texto desde el teléfono** — *Claude*. `search/TvTextInbox.kt` tiene el contenido exacto acordado con el agente
+    de la conexión (el suyo será idéntico). `TvSearchEntryViewModel` (lo crea `TvRoot`) lo escucha mientras la app está
+    abierta: deja el texto en `TvSearchRequests` (un `StateFlow` que Buscar recoge una vez, así no se pierde si Buscar
+    aún no existía) y `TvShell(openSearch)` abre Buscar con el foco dentro. El texto se limpia (una línea, espacios
+    colapsados, 80 caracteres) y se busca al momento. La voz usa el mismo camino (`TvSearchViewModel.external`).
+149. **Biblioteca y detalles** (`tv/.../library/`, `tv/.../browse/`) — *Claude*. Filas en el orden del encargo:
+    Favoritas, Tus playlists, Álbumes guardados, Artistas guardados, Escuchado recientemente y Descargas (solo
+    terminadas); las vacías no salen (`TvLibraryState.build`, puro). Las playlists dicen su origen (Ondara, YouTube
+    Music, Spotify); si ninguna viene de una cuenta, la fila lo indica («Las de tu cuenta, en Ajustes › Cuentas»).
+    Vacía: explica qué aparecerá y que las playlists de la cuenta se ven iniciando sesión en Ajustes › Cuentas, con
+    «Buscar música» y «Abrir Ajustes» (navegan de verdad por `LocalTvNavigate`, que da `TvShell`). OK en Favoritas o
+    Descargas suena la lista desde esa canción; en lo escuchado, la canción sola; en álbumes, playlists y artistas abre
+    su detalle. **Todas las playlists de la biblioteca son locales** (`isLocal`, también los espejos de las cuentas):
+    el detalle las lee de Room (`playlist` + `playlistSongs`), no del catálogo; las de búsqueda, del catálogo (solo la
+    primera página de canciones: falta pedir las continuaciones). Detalle: cabecera con la portada desenfocada a todo
+    el ancho (`SoftBlurArtwork` + `vividDim(0.78)` en capa fuera de pantalla con máscara, igual que el cartel de
+    Inicio), portada nítida de 200 dp (redonda en artistas), Reproducir y Aleatorio, lista de canciones (álbum con
+    número de pista, playlist con miniatura; OK suena desde esa) y, en artistas, «Canciones populares» (10) y hasta 6
+    filas del catálogo (álbumes, sencillos, vídeos en 16:9…). Mientras carga, Reproducir ya se puede pulsar: empieza al
+    llegar las canciones (así siempre hay foco y no hay botón muerto); sin canciones no hay botones y sale «Volver».
+    `TvPlayActions.playList` (nuevo, aditivo) reproduce una lista cargada y abre «Reproduciendo» con la misma regla de
+    `started`. Un único `TvDetailViewModel` con LRU de 8 estados (`stateIn` con 5 s): volver a un detalle no recarga.
+150. **Pila de detalles y foco** (`TvBrowseHost`, `TvBrowseStack`) — *Claude*. Buscar y Biblioteca llevan su propia
+    pila (artista → álbum → …, tope 6, se guarda con `rememberSaveable` y sobrevive a cambiar de destino). Solo se
+    compone el nivel visible; cada nivel guarda lista y `TvFocusMemory` en un `SaveableStateHolder`, y al cerrarse se
+    libera su estado (`removeState`). Al abrir o cerrar, el foco entra en el nivel nuevo con `requestFocus` y su
+    `focusProperties.onEnter` lo lleva al último elemento (la tarjeta desde la que se abrió) o a Reproducir. Atrás
+    cierra el detalle solo con el foco en el contenido; desde la barra lateral sigue la regla barra → Inicio → salir.
+    `TvRoot.kt` solo cambia las rutas de Buscar y Biblioteca, `openSearch` y `LocalTvNavigate`. Rendimiento: listas
+    perezosas con claves estables y `contentType`, portadas al tamaño exacto en píxeles (44 dp en filas de canciones),
+    el teclado no recompone al escribir y la cabecera del detalle se pinta una vez en una capa. Tests: lógica pura
+    (`TvSearchLogicTest`, `TvBrowseLogicTest`), recorridos de foco (teclado → resultados → Atrás; Biblioteca → detalle
+    → Atrás a la misma tarjeta; artista → álbum → Atrás dos veces; Biblioteca vacía → Buscar; texto del teléfono abre
+    Buscar) y capturas en los tres niveles (Buscar vacío, escribiendo, cargando, resultados, sin resultados, Biblioteca
+    llena y vacía, detalle de álbum y de artista). Pendiente: probar en la TX8 (fluidez del teclado con la flecha
+    pulsada y de las filas de resultados), continuaciones de playlists largas del catálogo y un teclado con acentos.
