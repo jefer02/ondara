@@ -675,10 +675,16 @@ private fun AppScaffold(
         navStyle == NavStyle.BOTTOM_BAR -> 58.dp
         else -> 0.dp
     }
-    // Ondara Connect: mientras se controla un televisor, la mini barra es la del televisor.
+    // Ondara Connect: mientras la música suena en un televisor, la mini barra y el reproductor son los del televisor.
+    // Si se eligió la TV desde el reproductor completo se sigue viendo el reproductor (el de la TV), como en Spotify.
     val connect = rememberConnectController()
     val tvConnected = connect.isConnected()
-    LaunchedEffect(tvConnected) { if (tvConnected) playerExpanded = false }
+    LaunchedEffect(tvConnected) {
+        if (tvConnected) {
+            if (playerExpanded) connect.openRemote()
+            playerExpanded = false
+        }
+    }
     val hasPlayer = (state.nowPlaying.songId != null || tvConnected) && !fullscreen
     // Lo que las listas deben dejar libre abajo: barra + mini-reproductor + márgenes.
     val miniHeight = when {

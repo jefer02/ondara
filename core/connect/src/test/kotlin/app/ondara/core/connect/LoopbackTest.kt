@@ -9,6 +9,7 @@ import app.ondara.core.connect.net.PairingPrompt
 import app.ondara.core.connect.protocol.Command
 import app.ondara.core.connect.protocol.ErrorCode
 import app.ondara.core.connect.protocol.Event
+import app.ondara.core.connect.protocol.Protocol
 import app.ondara.core.connect.protocol.Track
 import app.ondara.core.connect.ws.WsFrames
 import app.ondara.core.connect.ws.WsHandshake
@@ -132,6 +133,13 @@ class LoopbackTest {
         assertEquals(Event.Ack(8, ok = false, error = ErrorCode.UNSUPPORTED), phone.events.next())
         client.send(Command.Transfer(9, List(100) { Track("dQw4w9WgXcQ", "t".repeat(300), "a".repeat(300)) }, 50, 1_000))
         assertTrue(tv.commands.next() is Command.Transfer)
+        // v2: el teléfono sabe por el saludo que la TV entiende las órdenes de cola.
+        assertEquals(Protocol.VERSION, client.tvVersion)
+        val track = Track("dQw4w9WgXcQ", "Canción")
+        assertTrue(client.send(Command.QueueAdd(10, listOf(track))))
+        assertEquals(Command.QueueAdd(10, listOf(track)), tv.commands.next())
+        assertTrue(client.send(Command.QueueNext(11, listOf(track, track))))
+        assertEquals(Command.QueueNext(11, listOf(track, track)), tv.commands.next())
 
         // La TV publica a todos los teléfonos autenticados.
         server.broadcast(Event.Position(5_000, 200_000, playing = true))

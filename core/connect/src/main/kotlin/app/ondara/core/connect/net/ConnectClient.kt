@@ -66,7 +66,8 @@ class ConnectClient(
     @Volatile private var ws: WsConnection? = null
 
     @Volatile private var cipher: SessionCipher? = null
-    private var hello: Handshake.Hello? = null
+
+    @Volatile private var hello: Handshake.Hello? = null
     private var key: ByteArray? = null
     private var exchange: Spake2? = null
     private var failure: ClientClose? = null
@@ -74,6 +75,9 @@ class ConnectClient(
     @Volatile private var closedByUser = false
 
     val isAuthenticated: Boolean get() = cipher != null && ws?.isOpen == true
+
+    /** Versión del protocolo que habla la TV (de su saludo), o 0 si aún no saludó. */
+    val tvVersion: Int get() = hello?.v ?: 0
 
     /**
      * Conecta con la TV en [host]:[port]. Con [pairingKey] se autentica; sin él, pide emparejar si [pair].

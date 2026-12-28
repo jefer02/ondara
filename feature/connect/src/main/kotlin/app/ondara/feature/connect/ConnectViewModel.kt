@@ -6,6 +6,7 @@ import app.ondara.connect.PhoneConnect
 import app.ondara.connect.PhoneConnectState
 import app.ondara.connect.RemoteTv
 import app.ondara.connect.TvDevice
+import app.ondara.connect.TvNowPlaying
 import app.ondara.core.domain.PlayerController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -29,6 +30,9 @@ class ConnectViewModel @Inject constructor(
     val remote: StateFlow<RemoteTv?> = connect.remote
     val searching: StateFlow<Boolean> = connect.searching
     val notices: SharedFlow<String> = connect.notices
+
+    /** Lo que suena en el televisor mientras la música va allí (`null`: suena en el teléfono). */
+    val nowPlaying: StateFlow<TvNowPlaying?> = connect.nowPlaying
 
     /** El teléfono tiene algo que pasar al televisor. */
     val phoneHasQueue: StateFlow<Boolean> = player.state.map { it.current != null }.distinctUntilChanged()

@@ -8,6 +8,7 @@ import app.ondara.core.connect.protocol.Event
 import app.ondara.core.connect.protocol.Limits
 import app.ondara.core.connect.protocol.Track
 import app.ondara.core.data.ApplicationScope
+import app.ondara.core.domain.PlaybackRedirectSlot
 import app.ondara.core.domain.PlayerController
 import app.ondara.core.model.Song
 import android.os.SystemClock
@@ -21,9 +22,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -33,7 +37,9 @@ data class TvDevice(val id: String, val name: String, val host: String, val port
 /** Estado de la conexión del teléfono con un televisor. */
 sealed interface PhoneConnectState {
     data object Idle : PhoneConnectState
-    data class Connecting(val tv: TvDevice) : PhoneConnectState
+
+    /** [reconnecting]: la sesión se cortó por la red y se reintenta; la música sigue yendo al televisor. */
+    data class Connecting(val tv: TvDevice, val reconnecting: Boolean = false) : PhoneConnectState
 
     /** La TV muestra el código: el teléfono lo pide. [wrongCode]: el anterior no era. */
     data class AwaitingCode(val tv: TvDevice, val expiresAtMs: Long, val sending: Boolean = false) : PhoneConnectState
@@ -53,6 +59,10 @@ data class RemoteTv(val state: Event.State, val positionMs: Long, val positionAt
  * El teléfono como mando de Ondara TV (como Spotify Connect). Una sola conexión a la vez; mientras no se use, no hay
  * sockets, búsquedas ni hilos: el teléfono funciona exactamente igual que sin esta función.
  *
+ * Elegir un televisor **transfiere** (decisión 164): al autenticarse se pasa la cola del teléfono y el teléfono se
+ * pausa cuando la TV confirma. Mientras dura la sesión, toda reproducción pedida en el teléfono va al televisor por
+ * [ConnectRedirector], instalado en el [PlaybackRedirectSlot] que consulta el reproductor (decisión 163).
+ *
  * Seguridad: solo salen órdenes y datos públicos (ids de YouTube Music, títulos, posiciones). Las canciones locales o de
  * servidores propios no se transfieren: su id no es público y su portada podría llevar un token.
  */
@@ -62,6 +72,7 @@ class PhoneConnect @Inject constructor(
     private val nsd: ConnectNsd,
     private val pairedTvs: PairedTvs,
     private val player: PlayerController,
+    redirects: PlaybackRedirectSlot,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow<PhoneConnectState>(PhoneConnectState.Idle)
@@ -75,9 +86,25 @@ class PhoneConnect @Inject constructor(
     @Volatile private var job: Job? = null
 
     @Volatile private var reconnecting = false
+    private val transferOnConnect = TransferOnConnect()
 
     val state: StateFlow<PhoneConnectState> = _state.asStateFlow()
     val remote: StateFlow<RemoteTv?> = _remote.asStateFlow()
+
+    /** Lo que suena en el televisor mientras la música va allí; `null` si suena en el teléfono. */
+    val nowPlaying: StateFlow<TvNowPlaying?> = combine(_state, _remote, TvNowPlaying::of)
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        redirects.current = ConnectRedirector(
+            session = { _state.value },
+            remote = { _remote.value?.state },
+            remotePositionMs = { _remote.value?.positionNow(now()) ?: 0 },
+            tvVersion = { client?.tvVersion ?: 0 },
+            send = ::sendRedirected,
+            notify = { _notices.tryEmit(it) },
+        )
+    }
 
     /** Avisos breves para el usuario (en español). */
     val notices: SharedFlow<String> = _notices.asSharedFlow()
@@ -99,6 +126,7 @@ class PhoneConnect @Inject constructor(
     /** Conecta (o empareja si no hay secreto). Corta la conexión anterior si la había. */
     fun connect(tv: TvDevice, forcePairing: Boolean = false) {
         disconnect(silent = true)
+        transferOnConnect.arm()
         _state.value = PhoneConnectState.Connecting(tv)
         job = scope.launch(Dispatchers.IO) {
             val key = if (forcePairing) null else pairedTvs.key(tv.id)
@@ -117,8 +145,13 @@ class PhoneConnect @Inject constructor(
         disconnect()
     }
 
+    /**
+     * Cierra la sesión. La TV sigue sonando (como Spotify al soltar un altavoz) y el teléfono queda con su cola
+     * local en pausa: desde aquí todo vuelve a sonar en el teléfono.
+     */
     fun disconnect(silent: Boolean = false) {
         reconnecting = false
+        transferOnConnect.disarm()
         val previous = client
         client = null
         previous?.close()
@@ -160,6 +193,13 @@ class PhoneConnect @Inject constructor(
         }
     }
 
+    /** Órdenes del reproductor del teléfono desviadas al televisor ([ConnectRedirector]). */
+    private fun sendRedirected(command: Command): Boolean {
+        val sent = send { command.withRef(it) }
+        if (sent && command is Command.Seek) _remote.update { it?.copy(positionMs = command.positionMs, positionAtMs = now()) }
+        return sent
+    }
+
     /** Escribe en Buscar del televisor. `false` si el texto no es válido o no hay conexión. */
     fun searchOnTv(text: String): Boolean {
         val clean = text.filterNot { it.isISOControl() }.trim().take(Limits.SEARCH_CHARS)
@@ -169,7 +209,8 @@ class PhoneConnect @Inject constructor(
 
     /**
      * «Reproducir en el televisor»: manda la cola del teléfono (hasta 100 pistas alrededor de la actual) con la posición;
-     * si la TV la acepta, el teléfono se pausa. Lo local o de servidores propios se queda fuera.
+     * si la TV la acepta, el teléfono se pausa. Lo local o de servidores propios se queda fuera. Es lo mismo que pasa
+     * solo al elegir el televisor; queda como reintento en el mando cuando en la TV no suena nada.
      */
     fun transferQueue(): Boolean {
         val playback = player.state.value
@@ -177,9 +218,35 @@ class PhoneConnect @Inject constructor(
             _notices.tryEmit("Nada de esta cola se puede reproducir en el televisor: son canciones del teléfono o de tus servidores.")
             return false
         }
+        return sendTransfer(transfer)
+    }
+
+    /** Transferencia que, confirmada (o rechazada), deja el teléfono en pausa: la música es del televisor. */
+    private fun sendTransfer(transfer: Command.Transfer): Boolean {
         val ref = refs.incrementAndGet() and Int.MAX_VALUE
         synchronized(pendingTransfers) { pendingTransfers += ref }
-        return client?.send(transfer.copy(ref = ref)) == true
+        val sent = client?.send(transfer.copy(ref = ref)) == true
+        if (!sent) synchronized(pendingTransfers) { pendingTransfers -= ref }
+        return sent
+    }
+
+    /**
+     * Al elegir el televisor (no al reconectar): si el teléfono tiene cola, pasa a la TV tal cual (pista, posición,
+     * sonando o en pausa); si no tiene nada, se adopta lo de la TV. Hilo principal (lee el reproductor).
+     */
+    private fun startSession(tv: TvDevice) {
+        val playback = player.state.value
+        when (val start = ConnectStart.of(playback.queue, playback.currentIndex, player.positionMs(), playback.isPlayingOrBuffering)) {
+            is ConnectStart.Transfer -> if (!sendTransfer(start.command)) {
+                _notices.tryEmit("No se pudo pasar la música a ${tv.name}.")
+                player.pauseHere()
+            }
+            is ConnectStart.AdoptLocalOnly -> {
+                _notices.tryEmit(start.notice)
+                player.pauseHere()
+            }
+            ConnectStart.Adopt -> player.pauseHere()
+        }
     }
 
     private suspend fun run(tv: TvDevice, key: ByteArray?) {
@@ -210,7 +277,9 @@ class PhoneConnect @Inject constructor(
         override fun onAuthenticated(tvId: String, tvName: String) {
             if (!current) return
             reconnecting = false
-            _state.value = PhoneConnectState.Connected(tv.copy(name = tvName, paired = true))
+            val connected = tv.copy(name = tvName, paired = true)
+            _state.value = PhoneConnectState.Connected(connected)
+            if (transferOnConnect.consume()) scope.launch(Dispatchers.Main) { startSession(connected) }
         }
 
         override fun onEvent(event: Event) {
@@ -227,11 +296,10 @@ class PhoneConnect @Inject constructor(
 
         private fun onAck(ack: Event.Ack) {
             val transfer = synchronized(pendingTransfers) { pendingTransfers.remove(ack.ref) }
+            // Tras una transferencia el teléfono calla siempre: si la TV la rechazó, sigue con lo suyo y se avisa.
+            if (transfer) scope.launch(Dispatchers.Main) { player.pauseHere() }
             when {
-                transfer && ack.ok -> scope.launch(Dispatchers.Main) {
-                    if (player.state.value.isPlayingOrBuffering) player.togglePlayPause()
-                    _notices.tryEmit("Sonando en ${tv.name}")
-                }
+                transfer && ack.ok -> _notices.tryEmit("Sonando en ${tv.name}")
                 !ack.ok -> _notices.tryEmit(ackMessage(ack.error))
             }
         }
@@ -247,7 +315,7 @@ class PhoneConnect @Inject constructor(
             // Un corte de red con la sesión abierta se reintenta una vez (cambio de Wi-Fi, TV que despierta).
             if (wasConnected && reason.code == ClientClose.NETWORK && !reconnecting) {
                 reconnecting = true
-                _state.value = PhoneConnectState.Connecting(tv)
+                _state.value = PhoneConnectState.Connecting(tv, reconnecting = true)
                 job = scope.launch(Dispatchers.IO) {
                     delay(RECONNECT_DELAY_MS)
                     val key = pairedTvs.key(tv.id)
@@ -272,6 +340,7 @@ class PhoneConnect @Inject constructor(
         ErrorCode.UNSUPPORTED -> "El televisor no deja cambiar el volumen desde Ondara."
         ErrorCode.NOT_FOUND -> "El televisor no encontró ese contenido."
         ErrorCode.UNAVAILABLE -> "El televisor no pudo hacerlo ahora. Inténtalo de nuevo."
+        ErrorCode.UNKNOWN_TYPE -> "Actualiza Ondara en el televisor para usar esta función."
         else -> "El televisor rechazó la orden."
     }
 

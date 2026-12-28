@@ -42,6 +42,14 @@ interface PlayerController {
     fun playNext(song: Song)
     fun addToQueue(songs: List<Song>)
     fun togglePlayPause()
+
+    /**
+     * Pausa el reproductor de este aparato aunque haya una [PlaybackRedirect] activa (Ondara Connect lo usa cuando la
+     * música ya suena en el televisor). Sin redirección equivale a pausar.
+     */
+    fun pauseHere() {
+        if (state.value.isPlayingOrBuffering) togglePlayPause()
+    }
     fun next()
     fun previous()
     fun seekTo(positionMs: Long)

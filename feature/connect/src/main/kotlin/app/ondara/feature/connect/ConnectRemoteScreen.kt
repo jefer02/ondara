@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondara.connect.RemoteTv
 import app.ondara.connect.TvDevice
+import app.ondara.connect.TvNowPlaying
 import app.ondara.core.connect.protocol.Track
 import app.ondara.core.designsystem.component.ButtonStyle
 import app.ondara.core.designsystem.component.OndaraButton
@@ -48,13 +49,16 @@ import app.ondara.core.ui.Artwork
 import java.util.Locale
 
 /**
- * Mando del televisor: portada, título, progreso (arrastrar busca en la TV), Anterior · Play · Siguiente, volumen si la
- * TV lo deja, texto para Buscar en la TV, «Pasar lo que suena en este teléfono» y lo que viene en la cola de la TV.
+ * Reproductor del teléfono mientras la música suena en el televisor: portada, título, progreso en vivo (arrastrar
+ * busca en la TV), Anterior · Play · Siguiente, volumen si la TV lo deja, lo que viene en su cola y, como extra,
+ * escribir en Buscar de la TV. Lo principal es que buscar o tocar cualquier cosa en el teléfono ya suena allí, así que
+ * el antiguo «Pasar lo que suena en este teléfono» solo queda como reintento cuando en la TV no suena nada.
  * Todo lo que se ve sale del estado que manda la TV; nada se inventa mientras no llega.
  */
 @Composable
-internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, tv: TvDevice, onClose: () -> Unit, onDevices: () -> Unit) {
-    val remote by viewModel.remote.collectAsStateWithLifecycle()
+internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, nowPlaying: TvNowPlaying, onClose: () -> Unit, onDevices: () -> Unit) {
+    val tv = nowPlaying.tv
+    val remote = nowPlaying.remote
     val hasQueue by viewModel.phoneHasQueue.collectAsStateWithLifecycle()
     BackHandler(onBack = onClose)
     val colors = OndaraTheme.colors
@@ -66,12 +70,12 @@ internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, tv: TvDevice, onCl
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth().padding(vertical = spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                OndaraIconButton(OndaraIcons.ChevronDown, "Cerrar el mando", onClose)
+                OndaraIconButton(OndaraIcons.ChevronDown, "Cerrar el reproductor", onClose)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Controlando", style = OndaraTheme.type.caption, color = colors.onMuted)
+                    Text(if (nowPlaying.reconnecting) "Reconectando con" else "Sonando en", style = OndaraTheme.type.caption, color = colors.onMuted)
                     Text(tv.name, style = OndaraTheme.type.bodyStrong, color = colors.accent, maxLines = 1)
                 }
-                OndaraIconButton(OndaraIcons.Cast, "Cambiar de dispositivo", onDevices, tint = colors.accent)
+                OndaraIconButton(OndaraIcons.Cast, "${nowPlaying.label}. Cambiar de dispositivo", onDevices, tint = colors.accent)
             }
             val current = remote
             val state = current?.state
@@ -86,7 +90,11 @@ internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, tv: TvDevice, onCl
             )
             Spacer(Modifier.height(spacing.xl))
             when {
-                current == null -> Text("Recibiendo el estado del televisor…", style = OndaraTheme.type.body, color = colors.onMuted)
+                current == null -> Text(
+                    if (nowPlaying.reconnecting) "Reconectando con ${tv.name}…" else "Recibiendo el estado del televisor…",
+                    style = OndaraTheme.type.body,
+                    color = colors.onMuted,
+                )
                 track == null -> NothingPlaying(tv, hasQueue, viewModel)
                 else -> NowPlaying(current, track, viewModel)
             }
@@ -103,12 +111,6 @@ internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, tv: TvDevice, onCl
                     OndaraIconButton(OndaraIcons.Add, "Subir volumen", { viewModel.volume(volume.level + 1) }, enabled = volume.level < volume.max)
                 }
             }
-            Spacer(Modifier.height(spacing.xl))
-            SearchOnTv(viewModel)
-            if (hasQueue && track != null) {
-                Spacer(Modifier.height(spacing.lg))
-                OndaraButton("Pasar lo que suena en este teléfono", { viewModel.transferQueue() }, style = ButtonStyle.TONAL, icon = OndaraIcons.Cast)
-            }
             state?.upcoming?.takeIf { it.isNotEmpty() }?.let { upcoming ->
                 Spacer(Modifier.height(spacing.xl))
                 Text("A continuación en ${tv.name}", Modifier.fillMaxWidth(), style = OndaraTheme.type.title)
@@ -117,6 +119,8 @@ internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, tv: TvDevice, onCl
                     UpNextRow(item) { viewModel.skipTo(state.index + 1 + offset) }
                 }
             }
+            Spacer(Modifier.height(spacing.xl))
+            SearchOnTv(viewModel)
             Spacer(Modifier.height(spacing.xl))
             OndaraButton("Desconectar", viewModel::disconnect, style = ButtonStyle.GHOST)
             Spacer(Modifier.height(spacing.huge))
@@ -128,14 +132,14 @@ internal fun ConnectRemoteScreen(viewModel: ConnectViewModel, tv: TvDevice, onCl
 private fun NothingPlaying(tv: TvDevice, hasQueue: Boolean, viewModel: ConnectViewModel) {
     Text("Nada sonando en ${tv.name}", style = OndaraTheme.type.title)
     Spacer(Modifier.height(OndaraTheme.spacing.md))
+    Text(
+        "Busca o toca cualquier canción en este teléfono y sonará en ${tv.name}.",
+        style = OndaraTheme.type.body,
+        color = OndaraTheme.colors.onMuted,
+    )
     if (hasQueue) {
-        OndaraButton("Reproducir en el televisor", { viewModel.transferQueue() }, icon = OndaraIcons.Cast)
-    } else {
-        Text(
-            "Pon algo en este teléfono y pásalo al televisor, o busca desde aquí abajo.",
-            style = OndaraTheme.type.body,
-            color = OndaraTheme.colors.onMuted,
-        )
+        Spacer(Modifier.height(OndaraTheme.spacing.md))
+        OndaraButton("Pasar lo que suena en este teléfono", { viewModel.transferQueue() }, style = ButtonStyle.TONAL, icon = OndaraIcons.Cast)
     }
 }
 

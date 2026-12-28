@@ -1,4 +1,4 @@
-# Ondara Connect — protocolo v1
+# Ondara Connect — protocolo v2
 
 El teléfono (o cualquier cliente: una futura app de webOS) controla Ondara TV como Spotify Connect. Este documento
 basta para implementar un cliente compatible. La implementación de referencia está en `core/connect` (Kotlin, JVM pura)
@@ -20,7 +20,7 @@ Principios:
 | Tipo de servicio | `_ondara._tcp` (dominio `local.`) |
 | Nombre de instancia | nombre del televisor (≤ 40 caracteres, p. ej. «Sala») |
 | Puerto | 47810 si está libre; si no, uno cualquiera (usar siempre el del registro SRV) |
-| TXT `v` | versión del protocolo que habla la TV (`1`) |
+| TXT `v` | versión del protocolo que habla la TV (`2`; las de la primera entrega dicen `1`) |
 | TXT `id` | id aleatorio de la TV: 32 caracteres hexadecimales en minúscula |
 
 La TV anuncia el servicio mientras la app está a la vista o suena música (se deja de anunciar tras 60 s sin ninguna de
@@ -81,6 +81,11 @@ Ejemplo: `{"t":"hello","v":1,"min":1,"id":"fedcba9876543210fedcba9876543210","na
 Versiones: el cliente rechaza la TV si `min` > su versión; la TV responde `version` si el `v` del cliente es menor que
 su `min`. Dentro de una versión mayor se pueden añadir campos: **los campos desconocidos se ignoran**, los tipos
 desconocidos se rechazan.
+
+| Versión | Cambios |
+|---|---|
+| 1 | Primera entrega. |
+| 2 | Órdenes `queue_add` y `queue_next`; campo `radio` en `transfer`. La TV saluda con `v: 2, min: 1`: sigue aceptando clientes v1. Un cliente v2 **no** manda órdenes de cola a una TV cuyo `hello.v` sea 1 (respondería `unknown_type` sin `ref`); en su lugar avisa de que hay que actualizar la TV, o usa `transfer` si en la TV no suena nada. |
 
 ## 4. Emparejamiento (SPAKE2 con un código de 6 dígitos)
 
@@ -202,7 +207,9 @@ Todas llevan `ref` (entero ≥ 0 que elige el cliente) y la TV responde `ack` co
 | `seek` | `positionMs` 0–86 400 000 | Busca (se ajusta a la duración) |
 | `volume` | `level` 0–100 | Volumen del televisor de 0 a `volume.max`; `unsupported` si es fijo |
 | `play_media` | `kind` (`song`, `video`, `album`, `playlist`), `id`, `track` opcional | Reproduce contenido público de YouTube Music. `song`/`video`: id de 11; `album`: `MPREb_…`; `playlist`: `[A-Za-z0-9_-]{2,80}`. Si va `track`, su `id` debe ser el mismo |
-| `transfer` | `items` (1–100 pistas, todas con `id`), `index`, `positionMs`, `playing` | Sustituye la cola de la TV y sigue en `index`/`positionMs`. El teléfono se pausa cuando llega el `ack` correcto |
+| `transfer` | `items` (1–100 pistas, todas con `id`), `index`, `positionMs`, `playing`, `radio` (v2, por defecto `false`) | Sustituye la cola de la TV y sigue en `index`/`positionMs`. El teléfono se pausa cuando llega el `ack`. Con `radio` (solo con 1 pista) la TV arranca su propia radio de esa canción, como el teléfono; una TV v1 ignora el campo y reproduce la pista con su cola extensible |
+| `queue_add` (v2) | `items` (1–100 pistas, todas con `id`) | «Añadir a la cola»: al final de la cola de la TV. Si la TV no tiene cola, empieza a sonar |
+| `queue_next` (v2) | `items` (1–100 pistas, todas con `id`) | «Reproducir a continuación»: las pistas, en su orden, justo después de la actual. Sin cola, empiezan a sonar |
 | `search_text` | `text` 1–120 caracteres sin controles | Abre Buscar en la TV y escribe el texto |
 | `state_request` | — | La TV manda `state` |
 
@@ -217,6 +224,24 @@ Todas llevan `ref` (entero ≥ 0 que elige el cliente) y la TV responde `ack` co
 
 `state` se manda al autenticar, en cada cambio (como mucho 4 por segundo) y cuando se pide; entre `position` el
 cliente extrapola la posición con su reloj si `playing`.
+
+### Comportamiento del cliente de referencia (teléfono, como Spotify Connect)
+
+No forma parte del formato, pero una app de webOS debería imitarlo para que se sienta igual:
+
+- **Elegir el televisor transfiere**: al autenticarse tras elegirlo (o emparejarlo), si el cliente tiene cola manda
+  `transfer` con la pista, la posición y si sonaba o no, y se pausa cuando llega el `ack` (también si la TV la
+  rechaza: la música ya es de la TV). Si no tiene nada, adopta lo que suena en la TV. Una **reconexión automática**
+  de la misma sesión (corte de red) no vuelve a transferir.
+- **Mientras dura la sesión todo va a la TV**: tocar una canción de una lista (búsqueda, álbum, playlist, Inicio,
+  Biblioteca…) manda `transfer` con esa lista (hasta 100 pistas alrededor) y la tocada en `index`; Aleatorio sortea
+  la lista; una radio manda `transfer` de una pista con `radio`; «Añadir a la cola» y «Reproducir a continuación»
+  usan `queue_add`/`queue_next`; play/pausa, siguiente, anterior y buscar van como órdenes. Nada suena en el cliente.
+- **Lo que no puede salir no sale**: canciones locales o de servidores propios no tienen id público. Si la tocada es
+  una de ellas, el cliente avisa («Esta canción solo puede sonar en el teléfono») y no la reproduce a escondidas; en
+  una lista, las no públicas se saltan.
+- **Soltar la TV** (desconectar o cerrar la app del cliente) no la para: sigue sonando y el cliente vuelve a su
+  estado local, en pausa.
 
 ## 7. Códigos de error
 
